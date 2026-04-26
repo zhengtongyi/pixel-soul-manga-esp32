@@ -1,98 +1,107 @@
 # AGENTS.md
 
-This repository contains the firmware and product documentation for Pixel Soul Manga, an ESP32-S3 1-bit black-and-white manga-style desktop AI pet terminal.
+本文件面向 Codex、AI 编码助手和后续开发工程师，定义 Pixel Soul Manga 项目的强约束开发规则。
 
-## Read First
+## 1. 项目上下文
 
-Before making code changes, read:
+Pixel Soul Manga 是一个 ESP32-S3 端云协同桌面 AI 宠物项目：
 
-1. `docs/PRD.md`
-2. `docs/UI_SPEC.md`
-3. `docs/ACCEPTANCE.md`
-4. `docs/ARCHITECTURE.md`
+- 设备端：ESP-IDF、FreeRTOS、LVGL、400×300 横屏 1bit RLCD、KEY + BOOT_KEY、多外设、音频和 UI。
+- 云端：自研 Pixel Soul Cloud，负责 ASR、LLM、TTS、会话管理、设备认证和角色人格。
+- 目标：形成可演示、可维护、可写入简历的嵌入式 + 云端 AI 项目。
 
-Do not expand the MVP scope unless the user explicitly requests it.
+开发前必须阅读：
 
-## Project Constraints
+- `docs/PRD.md`
+- `docs/TECHNICAL_DESIGN.md`
+- `docs/CLOUD_ARCHITECTURE.md`
+- `docs/CLOUD_PROTOCOL.md`
+- `docs/UI_SPEC.md`
+- `docs/ACCEPTANCE.md`
 
-- Display is 400x300 landscape.
-- Display output is effectively 1-bit black/white.
-- Do not rely on grayscale, gradients, shadows, transparency, antialiasing, or full-screen rich bitmap illustrations.
-- Prefer LVGL primitives: labels, rectangles, lines, simple icons, and small sprite bitmaps.
-- Use thick 2-3 px borders and large readable text.
-- Chinese text must remain readable on a 1-bit screen; avoid tiny fonts.
-- Animation must be low frame rate and resource-light.
+## 2. MVP 边界
 
-## UI Page Model
+P0 阶段只实现设备端产品壳闭环：
 
-MVP pages:
+- DisplayService
+- ButtonService using `espressif/button`
+- EventBus
+- PageManager
+- Home / Chat / Game / Info 静态或半动态页面
+- MockAIClient
 
-- Home
-- Chat
-- Game
-- Info
+P0 不实现真实云端 AI、完整 SoftAP 配网、流式音频、OTA、复杂 Settings、角色养成系统和整屏复杂图片 UI。
 
-Global navigation:
+## 3. 架构规则
 
-- Home --KEY short--> Game --KEY short--> Info --KEY short--> Home
-- Any page --BOOT long--> Chat
-- Any page --BOOT double click--> Home
-- Chat --BOOT short--> previous page
+必须遵守依赖方向：
 
-## Button Model
+```text
+Page -> Controller -> Service -> Driver
+```
 
-- KEY is the current page action key.
-- BOOT_KEY is the global navigation key.
-- BOOT short press: back one level.
-- BOOT long press: enter Chat.
-- BOOT double click: return Home.
+禁止：
 
-Recommended detection thresholds:
+- Page 直接访问底层 Driver。
+- Button 回调直接操作 LVGL。
+- esp_timer 回调直接操作 LVGL。
+- Wi-Fi 回调直接操作页面。
+- Controller 直接操作 codec、mic、speaker。
+- ChatPage 直接访问 WebSocket 或云端 API。
 
-- Debounce: 30 ms
-- Double-click window: 250-300 ms
-- Long-press threshold: 800 ms
+## 4. 事件规则
 
-Long press must not also trigger short press.
+所有外部输入都必须转换为 AppEvent：按键、传感器、RTC、Wi-Fi、AI、音频、游戏操作均进入 EventBus。页面只响应事件和状态，不直接轮询硬件。
 
-## Suggested Firmware Modules
+## 5. UI 规则
 
-- `ButtonManager`: debounce, short/long/double click recognition.
-- `PageManager`: page stack, previous page, Home fallback.
-- `EventBus`: button events, sensor events, AI state events, system state events.
-- `UiStatusBar`: top status bar component.
-- `UiFooterBar`: bottom KEY/BOOT hint component.
-- `UiMascot`: mascot sprite/state component.
-- `SensorService`: SHTC3 temperature/humidity.
-- `RtcService`: PCF85063 time.
-- `NetworkService`: Wi-Fi and SoftAP/Web provisioning.
-- `AudioService`: mic input and speaker/TTS playback.
-- `AiService`: xiaozhi-compatible AI conversation layer.
+- 屏幕固定为 400×300 横屏。
+- 仅使用 1bit 黑白视觉。
+- 禁止依赖灰阶、渐变、透明、阴影、抗锯齿细节。
+- 中文正文最小字号 16px。
+- 普通边框 2px，重点边框 3px。
+- 每页最多一个主要插画元素。
+- 角色 sprite 建议 64×64 或 96×96。
+- 动画帧数建议 2-4 帧。
+- 不使用整屏复杂 bitmap 作为 UI 主体。
 
-## Build and Test
+## 6. 按键规则
 
-Use ESP-IDF. If build commands are added, document them here and in `README.md`.
+底层采用 `espressif/button`。项目层封装 `ButtonService`。
 
-Do not assume a desktop simulator unless one is explicitly added to the project.
+| 按键 | 操作 | AppEvent | 行为 |
+|---|---|---|---|
+| KEY | 短按 | `APP_EVENT_KEY_SHORT` | 当前页面主操作 |
+| KEY | 长按 | `APP_EVENT_KEY_LONG` | 当前页面增强操作 |
+| BOOT | 短按 | `APP_EVENT_BOOT_BACK` | 返回上一级 |
+| BOOT | 长按 | `APP_EVENT_BOOT_CHAT` | 进入 Chat |
+| BOOT | 双击 | `APP_EVENT_BOOT_HOME` | 返回 Home |
 
-## Coding Expectations
+Button 回调中只允许投递 AppEvent。
 
-- Keep page code small and modular.
-- Put shared UI components in reusable modules.
-- Avoid hard-coding generated full-screen images for UI pages.
-- Use configuration constants for screen dimensions, button thresholds, refresh intervals, and page IDs.
-- Add clear logs for state transitions and button events.
+## 7. AI 规则
 
-## MVP Priority
+真实 AI 后端为自研 Pixel Soul Cloud，不接入小智作为目标后端。
 
-Build order:
+设备端必须使用：
 
-1. Display + LVGL initialization
-2. ButtonManager
-3. PageManager with empty pages
-4. Shared UI components
-5. Home
-6. Info
-7. Game
-8. Chat UI state machine
-9. AI integration
+```text
+AIService -> AIClient -> MockAIClient / CustomCloudAIClient
+```
+
+P0 使用 `MockAIClient`。P3 使用 `CustomCloudAIClient` 对接 Pixel Soul Cloud。ChatController 和 ChatPage 不允许感知具体 AI 后端。
+
+## 8. 云端规则
+
+云端采用分阶段实现：
+
+- Cloud P0：Mock WebSocket Server。
+- Cloud P1：文本 LLM。
+- Cloud P2：非流式语音 ASR + LLM + TTS。
+- Cloud P3：流式语音。
+
+第三方 AI API Key 禁止写入 ESP32 固件，必须保存在云端。
+
+## 9. 提交规则
+
+每次新增功能必须检查：是否符合 PRD、UI_SPEC、是否绕过 PageManager / EventBus / Service 层、是否需要更新验收标准或风险登记表、是否扩大 MVP 范围。

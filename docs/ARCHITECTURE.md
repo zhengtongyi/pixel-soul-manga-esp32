@@ -1,173 +1,76 @@
-# Pixel Soul Manga Technical Architecture
+# Pixel Soul Manga 架构摘要
 
-## 1. Overview
+本文档是架构快速摘要。完整技术方案见 `docs/TECHNICAL_DESIGN.md`，云端方案见 `docs/CLOUD_ARCHITECTURE.md`。
 
-The firmware should be structured as an event-driven embedded UI application. Hardware inputs, sensor readings, AI states, and system status updates are converted into events. Page-level UI logic consumes these events and updates the 1-bit LVGL UI.
+## 1. 总体架构
 
-## 2. Layered Architecture
+```text
+ESP32 Device
+  UI Pages
+  Controllers
+  Services
+  Drivers
+  ESP-IDF / FreeRTOS / LVGL
+      |
+      | WebSocket / HTTPS
+      v
+Pixel Soul Cloud
+  Gateway
+  Session Manager
+  Orchestrator
+  ASR / LLM / TTS Adapters
+  Device Registry
+  Persona Config
+```
+
+## 2. 设备端架构
 
 ```text
 Application Layer
-├── PageManager
-├── HomePage
-├── ChatPage
-├── GamePage
-├── InfoPage
-├── MascotStateMachine
-└── MiniGameController
+  PageManager / ChatController / GameController / InfoController / PetStateMachine
 
 Service Layer
-├── EventBus
-├── ButtonManager
-├── SensorService
-├── RtcService
-├── NetworkService
-├── AudioService
-├── AiService
-└── StorageService
+  EventBus / ButtonService / DisplayService / UIService / SensorService / RTCService
+  AudioService / NetworkService / StorageService / AIService
 
-Driver / Port Layer
-├── Display/RLCD Port
-├── LVGL Port
-├── GPIO Key Driver
-├── SHTC3 Driver
-├── PCF85063 Driver
-├── ES7210 Mic Path
-├── ES8311 Speaker Path
-├── SD/FATFS
-└── Wi-Fi
+Driver Layer
+  RLCD / SHTC3 / PCF85063 / ES8311 / ES7210 / SD / KEY / BOOT / Wi-Fi
+
+Platform Layer
+  ESP-IDF / FreeRTOS / LVGL / ESP Components
 ```
 
-## 3. Event Model
+## 3. 核心原则
 
-Recommended event types:
+- 成熟组件负责底层通用能力。
+- 自研模块负责产品逻辑和状态流转。
+- 所有外部输入都转换为 AppEvent。
+- 页面不直接访问底层驱动。
+- Chat 不直接访问云端，通过 AIService 和 AIClient。
+- P0 使用 MockAIClient，P3 接入 CustomCloudAIClient。
 
-```c
-typedef enum {
-    EVT_KEY_SHORT,
-    EVT_KEY_LONG,
-    EVT_BOOT_SHORT,
-    EVT_BOOT_LONG,
-    EVT_BOOT_DOUBLE,
-    EVT_SENSOR_UPDATE,
-    EVT_RTC_MINUTE_TICK,
-    EVT_WIFI_STATUS,
-    EVT_AI_LISTENING,
-    EVT_AI_THINKING,
-    EVT_AI_SPEAKING,
-    EVT_AI_ERROR,
-    EVT_AUDIO_DONE,
-    EVT_SYSTEM_ERROR,
-} app_event_type_t;
-```
+## 4. 关键组件
 
-## 4. Page Manager
-
-Responsibilities:
-
-- Track current page.
-- Track previous page when entering Chat.
-- Route events to the active page.
-- Enforce global BOOT behavior.
-- Avoid page-specific code duplicating navigation behavior.
-
-Recommended page enum:
-
-```c
-typedef enum {
-    PAGE_HOME,
-    PAGE_CHAT,
-    PAGE_GAME,
-    PAGE_INFO,
-} page_id_t;
-```
-
-## 5. Navigation Rules
-
-```text
-KEY short:
-- Home -> Game
-- Game -> Info
-- Info -> Home
-- Chat -> continue/interrupt based on Chat state
-
-BOOT short:
-- Chat -> previous page
-- Other nested pages -> parent page
-- Home -> no-op or hint
-
-BOOT long:
-- Any page -> Chat
-
-BOOT double:
-- Any page -> Home
-```
-
-## 6. Chat State Machine
-
-```mermaid
-stateDiagram-v2
-    [*] --> Idle
-    Idle --> Listening: enter chat / boot long
-    Listening --> Thinking: speech captured
-    Thinking --> Speaking: AI response ready
-    Speaking --> Listening: KEY continue / auto next
-    Speaking --> Idle: playback done
-    Listening --> Error: mic/network failure
-    Thinking --> Error: AI failure
-    Speaking --> Error: audio failure
-    Error --> Idle: acknowledge
-```
-
-## 7. Mascot State Model
-
-Recommended states:
-
-- Normal
-- Happy
-- Listening
-- Thinking
-- Speaking
-- Hot
-- Dry
-- Sleep
-- Error
-
-The mascot state should be driven by events, not hard-coded inside each page.
-
-## 8. UI Rendering Strategy
-
-Recommended:
-
-- Use LVGL primitives for panels, labels, lines, and simple shapes.
-- Use small 1-bit bitmap sprites for mascot and icons.
-- Use reusable components: status bar, footer bar, card, speech bubble.
-
-Avoid:
-
-- Full-screen generated bitmap pages.
-- RGB565 full-screen image assets as the core UI.
-- Heavy animation or frame-by-frame full-screen refresh.
-
-## 9. Suggested Development Order
-
-1. Bring up display and LVGL flush.
-2. Implement ButtonManager.
-3. Implement PageManager with blank pages.
-4. Implement shared status/footer components.
-5. Implement Home static UI.
-6. Add RTC and sensor data.
-7. Implement Info static and live status.
-8. Implement Game page and KEY action.
-9. Implement Chat UI state machine.
-10. Integrate AI/audio pipeline.
-
-## 10. Risks
-
-| Risk | Mitigation |
+| 能力 | 组件/模块 |
 |---|---|
-| 1-bit visual quality lower than concept art | Use native 1-bit UI rules in UI_SPEC.md |
-| Button gesture conflict | Strict event recognition and tests |
-| AI integration delays | Build Chat UI state machine first with mock data |
-| Full-screen refresh overhead | Keep animation rate low, reduce full redraws if needed |
-| Chinese font readability | Test font early on real screen |
+| 按键 | `espressif/button` + ButtonService |
+| UI | LVGL + 1bit UI Components |
+| 页面 | PageManager |
+| 事件 | EventBus |
+| AI | AIService + MockAIClient / CustomCloudAIClient |
+| 音频 | AudioService |
+| 网络 | NetworkService |
+| 存储 | NVS + FATFS/SD |
+
+## 5. 分阶段
+
+| 阶段 | 目标 |
+|---|---|
+| P0 | 固件产品壳闭环 |
+| P1 | 本地外设数据闭环 |
+| P2 | 音频与资源闭环 |
+| P3 | 自研云端 AI 接入 |
+| Cloud P0 | Mock WebSocket Server |
+| Cloud P1 | 文本 LLM |
+| Cloud P2 | 非流式语音 |
+| Cloud P3 | 流式语音 |

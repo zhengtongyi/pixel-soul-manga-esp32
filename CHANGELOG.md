@@ -1,10 +1,24 @@
 # Changelog
 
-## v0.1 - MVP Planning Baseline Frozen
+## v0.4-cn
 
-- Defined product positioning: 1-bit manga-style ESP32-S3 desktop AI pet.
-- Frozen MVP pages: Home, Chat, Game, Info.
-- Frozen global button model: KEY page action; BOOT short back, long Chat, double Home.
-- Replaced Settings with Info for MVP.
-- Added 1-bit UI constraints and prototypes.
-- Added acceptance criteria and architecture baseline.
+- 将核心架构文档中文化，便于后续仓库维护和开发协作。
+- 新增/更新中文版本：README、AGENTS、PRD、TECHNICAL_DESIGN、CLOUD_ARCHITECTURE、CLOUD_PROTOCOL、CLOUD_API、UI_SPEC、ACCEPTANCE、RISK_REGISTER、DECISIONS。
+- 明确：项目不以小智作为目标 AI 后端，改为自研 Pixel Soul Cloud。
+- 明确：P0 使用 MockAIClient，P3 使用 CustomCloudAIClient。
+- 明确：ESP32 固件端不得保存第三方 AI API Key。
+
+## v0.3
+
+- 新增自研云端架构、云端协议与 API 草案。
+- 将真实 AI 目标切换为 CustomCloudAIClient + Pixel Soul Cloud。
+
+## v0.2
+
+- 新增设备端技术架构与风险登记。
+- 明确采用 espressif/button。
+- 明确 AIClient 抽象和 MockAIClient 分阶段策略。
+
+## v0.1
+
+- 冻结 MVP PRD、UI 规范、验收标准和初版文档包。

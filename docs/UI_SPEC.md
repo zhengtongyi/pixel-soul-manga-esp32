@@ -1,234 +1,132 @@
-# Pixel Soul Manga UI Specification
+# Pixel Soul Manga 1bit UI 规范
 
-| Field | Value |
+| 字段 | 内容 |
 |---|---|
-| Version | v0.1 |
-| Status | Frozen for MVP Development |
-| Target Display | 400x300 landscape, 1-bit black/white |
-| UI Framework | LVGL recommended |
+| 文档版本 | v0.4-cn |
+| 屏幕 | 400×300 横屏 |
+| 色彩 | 1bit 黑白 |
+| UI 框架 | LVGL |
 
-## 1. Design Principle
+## 1. 设计原则
 
-The UI must be designed as a native 1-bit interface. Do not design a grayscale interface and rely on threshold conversion. The product style is best described as:
+本项目 UI 必须面向真实 1bit 黑白屏设计，而不是灰阶屏或彩屏设计。
 
-> Game Boy + manga speech bubbles + simple desktop AI pet.
+禁止依赖：
 
-## 2. Screen Layout
+- 灰阶
+- 渐变
+- 半透明
+- 阴影
+- 抗锯齿细节
+- 复杂背景纹理
+- AI 生成整屏插图直接转 bitmap
 
-All MVP pages use the same root layout:
+推荐使用：
+
+- 纯黑线条
+- 纯白留白
+- 粗边框
+- 大字号
+- 简单图标
+- 少量可控网点
+- 小尺寸 1bit sprite
+
+## 2. 页面结构
+
+所有页面采用三段式布局：
 
 ```text
-┌────────────────────────────────────────┐
-│ Top Status Bar                         │ 32 px approx
-├────────────────────────────────────────┤
-│ Main Content Area                      │ 216-220 px approx
-├────────────────────────────────────────┤
-│ Bottom Footer / Key Hint Bar           │ 44-52 px approx
-└────────────────────────────────────────┘
+Top Status Bar
+Main Content Area
+Bottom Footer Hint Bar
 ```
 
-Recommended dimensions:
+建议尺寸：
 
-| Region | Height |
+| 区域 | 高度 |
 |---|---:|
-| Top status bar | 28-32 px |
-| Main area | 216-224 px |
-| Footer bar | 44-52 px |
+| Top Status Bar | 28-32 px |
+| Main Content | 224-236 px |
+| Footer Bar | 36-44 px |
 
-## 3. Color Rules
+## 3. 字体规范
 
-Allowed:
-
-- Black: foreground, filled title bar, borders, icons, mascot suit.
-- White: background and internal panel fill.
-- Optional sparse 1-bit pattern tiles for decorative corners only.
-
-Forbidden:
-
-- Gray fills.
-- Gradients.
-- Shadow blur.
-- Transparency.
-- Antialiased soft edges as core design dependency.
-
-## 4. Typography Rules
-
-| Usage | Minimum Size | Notes |
-|---|---:|---|
-| Top status time | 18-24 px | Pixel/bitmap style preferred |
-| Page title | 18-24 px | Centered in top bar |
-| Chinese body text | >= 16 px | Avoid dense text |
-| Large time | 48-72 px | Main numeric focus |
-| Footer hints | 16-20 px | Must be readable |
-| Bubble labels | 12-16 px | Use black capsule with white text |
-
-Chinese text must be tested on real device because thresholded glyphs can lose detail.
-
-## 5. Line and Border Rules
-
-| Element | Width |
+| 内容 | 建议字号 |
 |---|---:|
-| Main panel border | 2-3 px |
-| Card border | 2 px |
-| Speech bubble border | 2 px |
-| Internal separator | 1-2 px |
-| Decorative speed line | 2 px preferred |
+| 顶部状态栏 | 12-16 px |
+| 页面标题 | 14-18 px |
+| 中文正文 | >= 16 px |
+| 气泡文字 | 18-24 px |
+| 主时间 | 40-56 px |
+| 底部按键提示 | >= 16 px |
 
-Avoid clusters of many 1 px lines.
+中文不应小于 16px。
 
-## 6. Component Library
+## 4. 线条规范
 
-### Top Status Bar
+| 元素 | 建议 |
+|---|---|
+| 普通边框 | 2px |
+| 重点边框 | 3px |
+| 分割线 | 1px 或虚线 |
+| 气泡边框 | 2px |
+| 装饰线 | 少量、粗线 |
 
-Required on all pages:
+## 5. 图标规范
 
-- Left: time.
-- Center: page title.
-- Right: Wi-Fi icon and battery icon.
+推荐尺寸：16×16 或 24×24。
 
-### Footer Bar
+图标范围：Wi-Fi、电池、温度、湿度、麦克风、SD、AI、返回、KEY、BOOT。
 
-Required on all pages:
+图标必须 1bit 原生绘制，不使用灰阶图标。
 
-- Left action: KEY.
-- Right action: BOOT.
-- Center divider.
+## 6. 角色 Sprite 规范
 
-### Card
+推荐尺寸：
 
-Usage:
+| 尺寸 | 1bit 数据量 |
+|---|---:|
+| 64×64 | 512 bytes |
+| 96×96 | 1152 bytes |
 
-- Time/date card.
-- Environment card.
-- Score card.
-- Info list container.
+推荐状态：Idle、Happy、Hot、Dry、Sleep、Listening、Thinking、Speaking、Error。
 
-Card rules:
+每个状态 1-4 帧。P0 可以只做 Idle / Listening / Thinking / Speaking。
 
-- 2 px border.
-- White background.
-- No shadow.
-- Use separators instead of visual depth.
+## 7. 页面规范
 
-### Speech Bubble
+### Home
 
-Usage:
+- 左侧角色 + 气泡。
+- 右侧日期时间卡 + 温湿度卡。
+- 背景尽量留白。
 
-- Mascot greeting.
-- Chat user/AI messages.
+### Chat
 
-Rules:
+- 只显示最近一轮用户问题和 AI 回复。
+- 显示状态条：LISTENING / THINKING / SPEAKING / ERROR。
+- 不做长聊天记录。
 
-- 2 px border.
-- Large text.
-- One or two lines maximum in MVP.
-- Avoid long paragraphs.
+### Game
 
-### Mascot Sprite
+- 木鱼图标必须简化。
+- 保留功德 +1、连击、得分。
+- 装饰线少量使用。
 
-Recommended sizes:
+### Info
 
-- Home mascot: 96x96 to 128x128 area.
-- Chat mascot: 80x100 to 100x120 area.
-- Footer/Info mascot: small peek 48x48 to 64x64.
+- 以列表为主。
+- 可作为设备诊断页。
+- 优先保证可读性。
 
-Sprite format should be 1-bit or an efficient indexed/bitmap format, not full-screen RGB assets.
+## 8. 刷新建议
 
-## 7. Page Specifications
+| 内容 | 建议刷新频率 |
+|---|---:|
+| Home 待机动画 | 1-2 fps |
+| Chat 嘴型动画 | 4-6 fps |
+| 时间 | 每分钟 |
+| 温湿度 | 3-5 秒 |
+| Game 敲击反馈 | 事件触发 |
 
-### 7.1 Home
-
-Layout:
-
-- Left large mascot panel.
-- Right stacked date/time and environment cards.
-- Footer: `KEY 下一页` and `BOOT长按 对话`.
-
-Implementation risk:
-
-- Keep background sparse.
-- Avoid dense city/manga backgrounds.
-- Character and text must dominate.
-
-### 7.2 Chat
-
-Layout:
-
-- Left: two speech bubbles, user and AI.
-- Right: mascot state.
-- Bottom center: status pill.
-- Footer: `KEY 继续` and `BOOT 返回`.
-
-States:
-
-- LISTENING
-- THINKING
-- SPEAKING
-- ERROR
-
-Only show the latest exchange in MVP.
-
-### 7.3 Game
-
-Layout:
-
-- Main illustration: simplified wooden fish and mascot.
-- Burst text: `功德 +1`.
-- Score card: combo and score.
-- Footer: `KEY 敲击` and `BOOT 返回`.
-
-Avoid detailed wood grain and heavy manga texture.
-
-### 7.4 Info
-
-Layout:
-
-- Single large status list.
-- Optional mascot peek.
-- Footer: `KEY 切换` and `BOOT 返回`.
-
-This is the most stable page for 1-bit implementation.
-
-## 8. Animation Rules
-
-| Animation | Max FPS | Notes |
-|---|---:|---|
-| Home idle blink | 1-2 fps | Optional |
-| Chat speaking mouth | 4-6 fps | Two-frame loop enough |
-| Chat thinking dots | 1-2 fps | Simple text/icon toggle |
-| Game impact | event-based | One or two impact frames |
-
-Avoid continuous high-frame animation.
-
-## 9. Asset Rules
-
-Recommended asset structure:
-
-```text
-assets/
-├── sprites/
-│   ├── pet_idle_0.bin
-│   ├── pet_idle_1.bin
-│   ├── pet_listen_0.bin
-│   ├── pet_think_0.bin
-│   ├── pet_speak_0.bin
-│   └── pet_speak_1.bin
-├── icons/
-│   ├── wifi.bin
-│   ├── battery.bin
-│   ├── temp.bin
-│   ├── humidity.bin
-│   ├── mic.bin
-│   └── sd.bin
-└── fonts/
-```
-
-Do not use full-screen generated images as runtime UI pages.
-
-## 10. Prototype Images
-
-- `docs/ui/home_1bit.png`
-- `docs/ui/chat_1bit.png`
-- `docs/ui/game_1bit.png`
-- `docs/ui/info_1bit.png`
-- `docs/ui/1bit_risk_simulation.png`
+不追求高帧率动画。

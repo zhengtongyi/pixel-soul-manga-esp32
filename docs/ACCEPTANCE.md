@@ -1,99 +1,91 @@
-# Pixel Soul Manga Acceptance Criteria
+# Pixel Soul Manga 验收标准
 
-| Field | Value |
+| 字段 | 内容 |
 |---|---|
-| Version | v0.1 |
-| Status | Frozen for MVP Development |
+| 文档版本 | v0.4-cn |
+| 范围 | MVP P0-P3 |
 
-## 1. Button Acceptance
+## 1. P0 产品壳验收
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-KEY-001 | KEY and BOOT_KEY input must be debounced. | P0 |
-| AC-KEY-002 | BOOT short press returns one level or exits current mode. | P0 |
-| AC-KEY-003 | BOOT long press enters Chat from Home, Game, or Info. | P0 |
-| AC-KEY-004 | BOOT double click returns Home from any page. | P0 |
-| AC-KEY-005 | BOOT long press must not also trigger BOOT short press. | P0 |
-| AC-KEY-006 | KEY short press performs the current page primary action. | P0 |
-| AC-KEY-007 | KEY long press performs the current page secondary action where defined. | P1 |
+| 编号 | 标准 |
+|---|---|
+| AC-P0-001 | 设备启动后默认进入 Home 页面。 |
+| AC-P0-002 | Home 页面在 1bit 屏上清晰可读。 |
+| AC-P0-003 | KEY 短按可循环 Home → Game → Info → Home。 |
+| AC-P0-004 | 任意页面 BOOT 长按进入 Chat。 |
+| AC-P0-005 | Chat 页面 BOOT 短按返回来源页。 |
+| AC-P0-006 | 任意页面 BOOT 双击返回 Home。 |
+| AC-P0-007 | Chat 使用 MockAIClient 显示 LISTENING / THINKING / SPEAKING。 |
+| AC-P0-008 | Button 回调不直接操作 LVGL。 |
+| AC-P0-009 | 页面切换只通过 PageManager。 |
+| AC-P0-010 | P0 不依赖真实云端即可完整演示主流程。 |
 
-## 2. Page Navigation Acceptance
+## 2. 按键验收
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-NAV-001 | Device boots into Home page after initialization. | P0 |
-| AC-NAV-002 | KEY short press cycles Home -> Game -> Info -> Home. | P0 |
-| AC-NAV-003 | Chat records previous page when entered. | P0 |
-| AC-NAV-004 | BOOT short press in Chat returns to previous page. | P0 |
-| AC-NAV-005 | BOOT double click always returns Home. | P0 |
-| AC-NAV-006 | Page switch response time is less than 300 ms under normal conditions. | P1 |
+| 编号 | 标准 |
+|---|---|
+| AC-KEY-001 | KEY 短按触发 `APP_EVENT_KEY_SHORT`。 |
+| AC-KEY-002 | KEY 长按触发 `APP_EVENT_KEY_LONG`。 |
+| AC-KEY-003 | BOOT 短按触发 `APP_EVENT_BOOT_BACK`。 |
+| AC-KEY-004 | BOOT 长按触发 `APP_EVENT_BOOT_CHAT`。 |
+| AC-KEY-005 | BOOT 双击触发 `APP_EVENT_BOOT_HOME`。 |
+| AC-KEY-006 | 长按不应误触发短按。 |
+| AC-KEY-007 | 双击不应触发两次短按。 |
 
-## 3. Home Acceptance
+## 3. 页面验收
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-HOME-001 | Home displays top status bar with time, title, Wi-Fi, and battery. | P0 |
-| AC-HOME-002 | Home displays mascot and greeting bubble. | P0 |
-| AC-HOME-003 | Home displays date and large time card. | P0 |
-| AC-HOME-004 | Home displays temperature and humidity card. | P0 |
-| AC-HOME-005 | Time updates at least once per minute. | P0 |
-| AC-HOME-006 | Sensor values update every 3-5 seconds or show last known value. | P1 |
-| AC-HOME-007 | If sensor read fails, temperature/humidity display uses `--`. | P1 |
+### Home
 
-## 4. Chat Acceptance
+- 显示时间、日期、Wi-Fi、电池、温度、湿度和角色。
+- 底部提示按键含义。
+- 温湿度无数据时显示 `--`。
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-CHAT-001 | Chat displays user bubble, AI bubble, mascot, status pill, and footer. | P0 |
-| AC-CHAT-002 | Chat supports LISTENING state. | P0 |
-| AC-CHAT-003 | Chat supports THINKING state. | P0 |
-| AC-CHAT-004 | Chat supports SPEAKING state. | P0 |
-| AC-CHAT-005 | Chat supports ERROR state when AI/network/audio fails. | P0 |
-| AC-CHAT-006 | Only latest user/AI exchange is displayed in MVP. | P1 |
-| AC-CHAT-007 | BOOT short press exits Chat without crash. | P0 |
-| AC-CHAT-008 | BOOT long press inside Chat restarts listening. | P1 |
+### Chat
 
-## 5. Game Acceptance
+- 显示用户气泡和 AI 气泡。
+- 支持 LISTENING / THINKING / SPEAKING / ERROR。
+- BOOT 短按返回来源页。
+- 真实 AI 离线时不死机。
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-GAME-001 | Game displays wooden fish, mascot, combo, score, and footer. | P0 |
-| AC-GAME-002 | KEY short press increments combo and score. | P0 |
-| AC-GAME-003 | UI shows `功德 +1` feedback after KEY tap. | P0 |
-| AC-GAME-004 | KEY long press resets current round if implemented. | P1 |
-| AC-GAME-005 | BOOT short press exits Game. | P0 |
+### Game
 
-## 6. Info Acceptance
+- KEY 敲击后分数增加。
+- 页面显示功德 +1、连击、得分。
+- BOOT 返回逻辑正常。
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-INFO-001 | Info displays Wi-Fi status. | P0 |
-| AC-INFO-002 | Info displays IP address when available. | P0 |
-| AC-INFO-003 | Info displays AI service status. | P0 |
-| AC-INFO-004 | Info displays SD card status. | P0 |
-| AC-INFO-005 | Info displays Mic status. | P0 |
-| AC-INFO-006 | Info displays Sensor value/status. | P0 |
-| AC-INFO-007 | Info displays Battery status if available; otherwise uses placeholder. | P1 |
-| AC-INFO-008 | KEY short press switches info group if multiple groups exist. | P1 |
+### Info
 
-## 7. UI Acceptance
+- 显示 Wi-Fi、IP、AI、SD、Mic、Sensor、Battery。
+- 异常状态显示 Error / Offline / `--`。
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-UI-001 | UI is designed for 400x300 landscape. | P0 |
-| AC-UI-002 | UI uses pure black/white rendering and does not depend on grayscale. | P0 |
-| AC-UI-003 | Text remains readable on real device. | P0 |
-| AC-UI-004 | Ordinary borders are at least 2 px wide. | P1 |
-| AC-UI-005 | Chinese body text is no smaller than the chosen readable bitmap font baseline. | P0 |
-| AC-UI-006 | Full-screen RGB image assets are not used as the main runtime UI implementation. | P1 |
+## 4. 云端验收
 
-## 8. System Acceptance
+### Cloud P0
 
-| ID | Criteria | Priority |
-|---|---|---|
-| AC-SYS-001 | Device can run for at least 2 hours during MVP demo without crash. | P0 |
-| AC-SYS-002 | Wi-Fi disconnect does not freeze UI. | P0 |
-| AC-SYS-003 | SD card missing does not prevent Home from loading. | P0 |
-| AC-SYS-004 | Sensor failure does not crash UI. | P0 |
-| AC-SYS-005 | AI failure can be surfaced in Chat and Info. | P0 |
-| AC-SYS-006 | Logs include page transitions and button events for debugging. | P1 |
+| 编号 | 标准 |
+|---|---|
+| AC-CLOUD-P0-001 | WebSocket 服务可启动。 |
+| AC-CLOUD-P0-002 | 设备发送 hello 后收到 hello_ack。 |
+| AC-CLOUD-P0-003 | chat_start 后云端依次返回 listening、thinking、speaking。 |
+| AC-CLOUD-P0-004 | 云端返回固定 user_text 和 ai_text。 |
+
+### Cloud P1
+
+- 云端支持文本输入。
+- LLM 返回 display_text 和 speak_text。
+- display_text 长度适合 1bit 屏。
+
+### Cloud P2
+
+- 设备上传音频后云端完成 ASR / LLM / TTS。
+- 设备可播放云端返回音频。
+
+## 5. 稳定性验收
+
+| 编号 | 标准 |
+|---|---|
+| AC-SYS-001 | 连续运行 2 小时不崩溃。 |
+| AC-SYS-002 | Wi-Fi 断开时页面仍可操作。 |
+| AC-SYS-003 | SD 缺失时设备仍能进入 Home。 |
+| AC-SYS-004 | AI 超时时可返回 Home。 |
+| AC-SYS-005 | 页面切换响应时间小于 300ms。 |

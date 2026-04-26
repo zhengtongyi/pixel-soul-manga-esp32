@@ -1,0 +1,10 @@
+flowchart TD
+    Device[ESP32 设备\nCustomCloudAIClient] -->|WebSocket/HTTPS| Gateway[Cloud Gateway]
+    Gateway --> Session[Session Manager]
+    Session --> Orchestrator[Conversation Orchestrator]
+    Orchestrator --> ASR[ASR Adapter]
+    Orchestrator --> LLM[LLM Adapter]
+    Orchestrator --> TTS[TTS Adapter]
+    Orchestrator --> Persona[Persona Config]
+    Gateway --> Registry[Device Registry]
+    Gateway --> Logs[Logs / Metrics]

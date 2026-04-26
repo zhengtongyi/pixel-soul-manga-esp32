@@ -1,320 +1,157 @@
-# Pixel Soul Manga MVP PRD
+# Pixel Soul Manga MVP 产品需求文档
 
-| Field | Value |
+| 字段 | 内容 |
 |---|---|
-| Product | Pixel Soul Manga |
-| Version | v0.1 |
-| Status | Frozen for MVP Development |
-| Hardware | ESP32-S3-RLCD-4.2 class device |
-| Screen | 400x300 landscape, 1-bit black/white |
-| Inputs | KEY + BOOT_KEY |
-| Target | Personal embedded AI portfolio project |
+| 文档版本 | v0.4-cn |
+| 状态 | MVP 基线，已中文化 |
+| 产品版本 | MVP v0.1 |
+| 硬件 | ESP32-S3-RLCD-4.2 类设备 |
+| 屏幕 | 400×300 横屏，1bit 黑白 |
+| 输入 | KEY + BOOT_KEY |
+| AI 后端 | 自研 Pixel Soul Cloud |
 
-## 1. Product Background
+## 1. 产品定位
 
-Many ESP32 AI assistant projects focus on voice conversation and basic status display. Pixel Soul Manga aims to turn that capability into a more complete product prototype: a small desktop AI pet with a 1-bit manga-style UI, a visible character, basic environmental awareness, and lightweight local interaction.
+Pixel Soul Manga 是一款基于 ESP32-S3 的 1bit 黑白漫画风桌面 AI 宠物终端。它不是普通信息屏，也不是单纯语音音箱，而是通过像素角色、漫画气泡、环境感知、实体按键和 AI 对话，形成一个具备陪伴感和可演示性的嵌入式 AI 产品。
 
-The project is intended both as a practical embedded learning project and as a portfolio-quality demonstration of product thinking, firmware architecture, UI implementation, and multi-peripheral integration.
+项目面向个人开发求职展示，目标是体现嵌入式多外设整合、1bit UI 设计、双按键交互、端云协同 AI 架构、需求文档和验收管理能力。
 
-## 2. Product Positioning
+## 2. 产品目标
 
-Pixel Soul Manga is a black-and-white manga-style desktop AI pet terminal. It is not just a clock, sensor display, or voice speaker. It presents AI as a character on a small reflective display, combining:
+### 用户目标
 
-- Desk companion presence
-- Time and environment information
-- Quick AI voice interaction
-- Lightweight mini-game interaction
-- Device self-diagnosis/status display
+- 用户可以将设备放在桌面，快速查看时间、日期、温湿度和设备状态。
+- 用户可以通过长按 BOOT_KEY 快速进入 AI 对话。
+- 用户可以通过 KEY 与角色和小游戏进行轻量互动。
+- 用户可以通过 Info 页面查看 Wi-Fi、AI、SD、Mic、Sensor、Battery 等状态。
 
-## 3. Product Goals
+### 项目目标
 
-### User Goals
+- 建立完整的 ESP32-S3 端侧产品壳。
+- 建立稳定的 PageManager、EventBus、ButtonService 架构。
+- 在 P0 使用 MockAIClient 完成 Chat 页面闭环。
+- 在 P3 接入自研 Pixel Soul Cloud 完成真实 AI 对话。
+- 形成可展示、可复现、可维护的 GitHub 求职项目。
 
-1. See time, date, temperature, humidity, Wi-Fi, and battery status at a glance.
-2. Interact with a visible mascot character instead of a plain information screen.
-3. Enter AI conversation quickly from any page.
-4. Play a simple button-based mini game when idle.
-5. View device status without connecting a debugger.
+## 3. MVP 范围
 
-### Project Goals
+### MVP 包含
 
-1. Validate multi-peripheral integration on ESP32-S3.
-2. Validate a practical 1-bit LVGL UI design for a 400x300 screen.
-3. Combine local character state with AI conversation state.
-4. Produce a project suitable for GitHub, demo video, and interview discussion.
-
-## 4. Target Users and Use Cases
-
-### Target Users
-
-- Embedded development learners
-- Desk gadget enthusiasts
-- Users interested in small AI pet devices
-- Recruiters/interviewers evaluating embedded portfolio projects
-
-### Typical Scenarios
-
-| Scenario | Description |
+| 模块 | 内容 |
 |---|---|
-| Desk glance | User checks time, temperature, humidity, and mascot state on Home. |
-| Quick AI question | User long-presses BOOT to enter Chat and asks a question. |
-| Idle interaction | User presses KEY in Game to tap the cyber wooden fish. |
-| Debug/status check | User enters Info to verify Wi-Fi, AI, SD, Mic, Sensor, and Battery status. |
+| 页面 | Home / Chat / Game / Info |
+| 输入 | KEY 短按/长按，BOOT 短按/长按/双击 |
+| UI | 400×300 横屏 1bit 黑白 UI |
+| Home | 时间、日期、温湿度、角色、状态栏 |
+| Chat | Listening / Thinking / Speaking / Error 状态 |
+| Game | 赛博木鱼：敲击、功德 +1、连击、得分 |
+| Info | Wi-Fi、AI、SD、Mic、Sensor、Battery 状态 |
+| AI | P0 MockAIClient，P3 CustomCloudAIClient |
+| 云端 | Pixel Soul Cloud 分阶段实现 |
 
-## 5. MVP Scope
+### MVP 不包含
 
-### Included in MVP
+- 设备端复杂 Settings。
+- 设备端输入 Wi-Fi 密码。
+- 复杂多轮聊天记录。
+- 角色养成系统。
+- 多角色商店。
+- OTA。
+- 流式语音对话作为 P0 目标。
+- 复杂灰阶漫画背景。
+- 整屏复杂图片 UI。
 
-1. Four pages: Home, Chat, Game, Info.
-2. Global KEY + BOOT_KEY interaction model.
-3. Home page with mascot, time/date, temperature/humidity, Wi-Fi and battery indicators.
-4. Chat page with Listening / Thinking / Speaking / Error states.
-5. Game page with KEY tapping, combo, score, and simple mascot reaction.
-6. Info page showing network, AI, storage, mic, sensor, and battery status.
-7. SoftAP/Web provisioning as the recommended Wi-Fi configuration path.
-8. 1-bit native UI style suitable for real 400x300 black/white display.
+## 4. 页面需求
 
-### Excluded from MVP
+### Home 页面
 
-1. Full Settings page with on-device password entry.
-2. Complex multi-round chat history.
-3. Character growth/leveling system.
-4. Multi-character store or skin marketplace.
-5. Complex grayscale manga backgrounds.
-6. Heavy full-screen bitmap UI resources.
-7. Mobile app or BLE provisioning.
+目标：作为常驻主页面，展示角色、时间、日期、温湿度和基础设备状态。
 
-## 6. Information Architecture
+展示内容：顶部状态栏、左侧角色区域、右侧日期/时间/温湿度卡片、底部操作栏。
 
-MVP pages:
-
-```text
-Home -> Game -> Info -> Home
-Any page --BOOT long--> Chat
-Any page --BOOT double click--> Home
-Chat --BOOT short--> previous page
-```
-
-Chat is a global mode, not just a peer page. It can be entered from any page and returns to the source page when exited.
-
-## 7. Global Interaction Rules
-
-| Input | Meaning |
+| 操作 | 行为 |
 |---|---|
-| KEY short press | Current page primary action |
-| KEY long press | Current page secondary action |
-| BOOT short press | Back one level / exit current mode |
-| BOOT long press | Enter Chat from any page |
-| BOOT double click | Return Home from any page |
+| KEY 短按 | 切换到 Game |
+| KEY 长按 | 触发角色互动 |
+| BOOT 短按 | 提示“已在主页”或无动作 |
+| BOOT 长按 | 进入 Chat |
+| BOOT 双击 | 保持 Home |
 
-Recommended button thresholds:
+### Chat 页面
 
-| Event | Threshold |
+目标：承载 AI 对话流程，展示用户问题、AI 回复和当前 AI 状态。
+
+状态：IDLE、LISTENING、THINKING、SPEAKING、ERROR。
+
+| 操作 | 行为 |
 |---|---|
-| Debounce | 30 ms |
-| Long press | 800 ms |
-| Double click | 250-300 ms |
+| KEY 短按 | 继续下一轮 / 打断播报 |
+| KEY 长按 | 清空当前对话显示 |
+| BOOT 短按 | 返回来源页 |
+| BOOT 长按 | 重新监听 |
+| BOOT 双击 | 返回 Home |
 
-Long press must not also trigger short press.
+### Game 页面
 
-## 8. Page Requirements
+目标：提供轻量娱乐互动，验证按键、音效、动画和状态更新能力。
 
-### 8.1 Home Page
-
-**Goal:** Default desktop companion page.
-
-**Display Content:**
-
-- Top status bar: time, page title, Wi-Fi icon, battery icon.
-- Left mascot panel with speech bubble.
-- Right top card: date and large current time.
-- Right bottom card: temperature and humidity.
-- Bottom footer: KEY and BOOT hints.
-
-**Interaction:**
-
-| Input | Behavior |
+| 操作 | 行为 |
 |---|---|
-| KEY short | Next page: Game |
-| KEY long | Trigger mascot idle interaction |
-| BOOT short | Show “already Home” hint or no-op |
-| BOOT long | Enter Chat |
-| BOOT double | Stay/return Home |
+| KEY 短按 | 敲击 |
+| KEY 长按 | 重置本轮 |
+| BOOT 短按 | 返回上一级 |
+| BOOT 长按 | 进入 Chat |
+| BOOT 双击 | 返回 Home |
 
-**Acceptance Summary:** Home must be usable without Wi-Fi and must show time, mascot, and last available sensor values.
+### Info 页面
 
-### 8.2 Chat Page
+目标：展示设备运行状态，用于用户查看和开发调试。
 
-**Goal:** Display AI conversation state and recent exchange.
+展示内容：Wi-Fi、IP、AI、SD、Mic、Sensor、Battery。
 
-**Display Content:**
-
-- Top status bar with title Chat.
-- User bubble with latest user question.
-- AI bubble with latest AI answer.
-- Mascot listening/thinking/speaking visual state.
-- Status pill: LISTENING / THINKING / SPEAKING / ERROR.
-- Bottom footer: KEY continue, BOOT back.
-
-**States:**
-
-| State | Meaning |
+| 操作 | 行为 |
 |---|---|
-| Idle | Chat page opened, waiting for conversation start. |
-| Listening | Device is recording or waiting for user speech. |
-| Thinking | AI request is being processed. |
-| Speaking | TTS/audio reply is being played. |
-| Error | AI, network, mic, or audio failure occurred. |
+| KEY 短按 | 切换信息分组 |
+| KEY 长按 | 刷新 / 自检 |
+| BOOT 短按 | 返回上一级 |
+| BOOT 长按 | 进入 Chat |
+| BOOT 双击 | 返回 Home |
 
-**Interaction:**
+## 5. 全局按键规则
 
-| Input | Behavior |
-|---|---|
-| KEY short | Continue next round / interrupt playback depending on state |
-| KEY long | Clear current exchange |
-| BOOT short | Return to previous page |
-| BOOT long | Restart listening |
-| BOOT double | Return Home |
-
-### 8.3 Game Page
-
-**Goal:** Provide lightweight interaction using only KEY.
-
-**Display Content:**
-
-- Cyber wooden-fish icon.
-- Mascot cheering.
-- “功德 +1” burst when tapped.
-- Combo count.
-- Score.
-- Footer controls.
-
-**Interaction:**
-
-| Input | Behavior |
-|---|---|
-| KEY short | Tap wooden fish, combo +1, score increases |
-| KEY long | Reset current round |
-| BOOT short | Return previous/Home |
-| BOOT long | Enter Chat |
-| BOOT double | Return Home |
-
-### 8.4 Info Page
-
-**Goal:** Device diagnostic/status display.
-
-**Display Content:**
-
-- Wi-Fi status
-- IP address
-- AI service status
-- SD card status
-- Mic status
-- Sensor status
-- Battery status
-
-**Interaction:**
-
-| Input | Behavior |
-|---|---|
-| KEY short | Switch info group/page |
-| KEY long | Refresh/self-check |
-| BOOT short | Return previous/Home |
-| BOOT long | Enter Chat |
-| BOOT double | Return Home |
-
-## 9. UI Prototypes
-
-The MVP uses low-complexity 1-bit UI prototypes. These are implementation targets, not rich grayscale concept art.
-
-| Page | Prototype |
-|---|---|
-| Home | `docs/ui/home_1bit.png` |
-| Chat | `docs/ui/chat_1bit.png` |
-| Game | `docs/ui/game_1bit.png` |
-| Info | `docs/ui/info_1bit.png` |
-
-## 10. Visual Style Requirements
-
-The UI must be designed as native 1-bit black/white, not as grayscale art converted after the fact.
-
-Required style:
-
-- Pure black and pure white.
-- Thick borders and clear panel structure.
-- Large readable text.
-- Sparse manga accents.
-- Simple mascot sprites.
-- Minimal or no halftone.
-
-Forbidden for MVP:
-
-- Gradients.
-- Soft shadows.
-- Transparent overlays.
-- Complex grayscale backgrounds.
-- Dense screentone covering large areas.
-- Full-screen static bitmap UI as the main implementation method.
-
-## 11. Configuration Strategy
-
-MVP should not implement complex on-device Settings. Wi-Fi provisioning should be done using SoftAP/Web configuration.
-
-When not configured, the screen should show setup instructions such as:
-
-```text
-Wi-Fi 未连接
-连接热点: PixelSoul_Setup
-浏览器打开: 192.168.4.1
-```
-
-Info displays current configuration state but does not require complex editing on the device.
-
-## 12. Exception and Error States
-
-| Error | UI Behavior | System Behavior |
+| 按键 | 操作 | 全局含义 |
 |---|---|---|
-| Wi-Fi disconnected | Wi-Fi icon indicates disconnected; Info shows Not Connected | Chat unavailable or falls back to local response |
-| AI offline | Chat shows AI Offline/Error | Do not crash; return to previous page allowed |
-| SD card missing | Info shows SD Error | Use built-in default assets |
-| Sensor read failed | Home shows `--` for readings | Retry periodically |
-| Mic unavailable | Info shows Mic Error | Chat shows mic error |
-| Low battery | Battery icon low; optional warning bubble | Reduce refresh rate if implemented |
+| KEY | 短按 | 当前页面主操作 |
+| KEY | 长按 | 当前页面增强操作 |
+| BOOT_KEY | 短按 | 返回上一级 |
+| BOOT_KEY | 长按 | 进入 Chat |
+| BOOT_KEY | 双击 | 返回 Home |
 
-## 13. Non-Functional Requirements
+## 6. 云端 AI 范围
 
-| Requirement | Target |
+项目不以小智作为目标 AI 后端。真实 AI 接入目标为自研 Pixel Soul Cloud。
+
+| 阶段 | 内容 |
 |---|---|
-| Page switch response | < 300 ms |
-| Button debounce | Stable, no double-trigger |
-| Home refresh | Time every minute; sensor every 3-5 s |
-| Mascot idle animation | <= 2 fps |
-| Chat animation | <= 6 fps |
-| Continuous operation | MVP should run for at least 2 hours without crash |
-| UI readability | Chinese text readable on 400x300 1-bit screen |
+| P0 | 设备端 MockAIClient，无真实云端依赖 |
+| Cloud P0 | Mock WebSocket Server，返回固定状态和文本 |
+| Cloud P1 | 文本 LLM 对话 |
+| Cloud P2 | 非流式 ASR + LLM + TTS |
+| Cloud P3 | 流式语音对话 |
 
-## 14. Version Plan
+ESP32 固件不得保存第三方 AI API Key。
 
-### MVP v0.1
+## 7. 异常状态
 
-- Four pages.
-- Button navigation.
-- 1-bit UI.
-- Basic sensor/time/status display.
-- Basic Chat UI state.
-- Game tap interaction.
-- Info diagnostic page.
+| 异常 | 页面表现 | 系统行为 |
+|---|---|---|
+| Wi-Fi 未连接 | Wi-Fi Offline | Chat 显示网络不可用 |
+| AI 离线 | AI Offline | Chat 进入 ERROR |
+| SD 缺失 | SD Error | 使用内置默认资源 |
+| 传感器失败 | 温湿度显示 `--` | 角色进入错误或困惑状态 |
+| 语音失败 | 没听清 / Error | 可重新监听 |
+| 云端超时 | Timeout | 可 BOOT 返回 Home |
 
-### v0.2
+## 8. 验收概览
 
-- AI conversation integration.
-- TTS/audio state sync.
-- SoftAP/Web provisioning.
-- Improved mascot states.
-
-### v0.3
-
-- SD-card resource packs.
-- More character expressions.
-- More robust error handling.
-- Demo polish and README documentation.
+MVP P0 通过标准：设备启动进入 Home；KEY 可循环 Home → Game → Info → Home；任意页面 BOOT 长按进入 Chat；Chat 中 BOOT 短按返回来源页；任意页面 BOOT 双击返回 Home；Chat Mock 能显示 Listening / Thinking / Speaking；1bit UI 在实机可读；不依赖真实云端即可演示产品主流程。
