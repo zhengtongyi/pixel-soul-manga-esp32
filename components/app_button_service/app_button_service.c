@@ -10,6 +10,7 @@
 static const char *TAG = "button_service";
 static button_handle_t s_key_button;
 static button_handle_t s_boot_button;
+static int64_t s_last_key_long_post_ms;
 
 static void post_button_event(app_event_type_t type)
 {
@@ -28,6 +29,7 @@ static void key_single_click_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
+    ESP_LOGI(TAG, "KEY single click cb");
     post_button_event(APP_EVENT_KEY_SHORT);
 }
 
@@ -35,6 +37,23 @@ static void key_long_press_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
+    ESP_LOGI(TAG, "KEY long press start cb");
+    s_last_key_long_post_ms = esp_timer_get_time() / 1000;
+    post_button_event(APP_EVENT_KEY_LONG);
+}
+
+static void key_long_press_hold_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+    if (now_ms - s_last_key_long_post_ms < APP_KEY_LONG_REPEAT_MS) {
+        return;
+    }
+
+    s_last_key_long_post_ms = now_ms;
+    ESP_LOGI(TAG, "KEY long press hold cb");
     post_button_event(APP_EVENT_KEY_LONG);
 }
 
@@ -63,7 +82,7 @@ static esp_err_t create_gpio_button(int gpio_num, button_handle_t *out_button)
 {
     const button_config_t button_cfg = {
         .long_press_time = APP_BUTTON_LONG_PRESS_MS,
-        .short_press_time = APP_BUTTON_DOUBLE_CLICK_MS,
+        .short_press_time = APP_BUTTON_SHORT_PRESS_MS,
     };
     const button_gpio_config_t gpio_cfg = {
         .gpio_num = gpio_num,
@@ -91,6 +110,7 @@ esp_err_t app_button_service_init(void)
 
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_SINGLE_CLICK, NULL, key_single_click_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_START, NULL, key_long_press_cb, NULL));
+    ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_HOLD, NULL, key_long_press_hold_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_SINGLE_CLICK, NULL, boot_single_click_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_LONG_PRESS_START, NULL, boot_long_press_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_DOUBLE_CLICK, NULL, boot_double_click_cb, NULL));

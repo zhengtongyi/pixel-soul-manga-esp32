@@ -1,5 +1,6 @@
 #include "app_page_manager.h"
 
+#include "app_footer_bar.h"
 #include "app_types.h"
 #include "app_ui.h"
 #include "esp_log.h"
@@ -13,6 +14,7 @@ static void switch_to_page(app_page_t page)
 {
     if (s_current_page == page) {
         app_ui_show_page(page);
+        app_footer_bar_set_page(page);
         return;
     }
 
@@ -21,12 +23,13 @@ static void switch_to_page(app_page_t page)
              app_page_to_str(page));
     s_current_page = page;
     app_ui_show_page(page);
+    app_footer_bar_set_page(page);
 }
 
-static void handle_key_short(void)
+static void switch_to_next_page(void)
 {
     if (s_current_page == APP_PAGE_CHAT) {
-        ESP_LOGI(TAG, "KEY_SHORT ignored in CHAT for Day 2");
+        switch_to_page(s_previous_page);
         return;
     }
 
@@ -44,31 +47,36 @@ static void handle_key_short(void)
     }
 }
 
+static void handle_key_short(void)
+{
+    switch (s_current_page) {
+    case APP_PAGE_GAME:
+        app_ui_game_add_merit();
+        break;
+    case APP_PAGE_HOME:
+    case APP_PAGE_INFO:
+    case APP_PAGE_CHAT:
+    default:
+        ESP_LOGI(TAG, "KEY_SHORT page action reserved");
+        break;
+    }
+}
+
 static void handle_boot_back(void)
 {
-    if (s_current_page == APP_PAGE_CHAT) {
-        switch_to_page(s_previous_page);
-        return;
-    }
-
-    switch_to_page(APP_PAGE_HOME);
+    switch_to_next_page();
 }
 
 static void handle_boot_chat(void)
 {
-    if (s_current_page == APP_PAGE_CHAT) {
-        ESP_LOGI(TAG, "already in CHAT");
-        return;
-    }
-
-    s_previous_page = s_current_page;
-    switch_to_page(APP_PAGE_CHAT);
+    ESP_LOGI(TAG, "BOOT_CHAT reserved for chat overlay");
 }
 
 esp_err_t app_page_manager_init(void)
 {
     s_current_page = APP_PAGE_HOME;
     s_previous_page = APP_PAGE_HOME;
+    app_footer_bar_set_page(APP_PAGE_HOME);
     ESP_LOGI(TAG, "page manager init ok");
     return ESP_OK;
 }
@@ -85,7 +93,11 @@ void app_page_manager_handle_event(const app_event_t *event)
         handle_key_short();
         break;
     case APP_EVENT_KEY_LONG:
-        ESP_LOGI(TAG, "KEY_LONG reserved for page action");
+        if (s_current_page == APP_PAGE_GAME) {
+            app_ui_game_add_merit();
+        } else {
+            ESP_LOGI(TAG, "KEY_LONG reserved for page action");
+        }
         break;
     case APP_EVENT_BOOT_BACK:
         handle_boot_back();

@@ -1,6 +1,7 @@
 #include "app_core.h"
 
 #include "app_button_service.h"
+#include "app_chat_overlay_controller.h"
 #include "app_display_service.h"
 #include "app_event_bus.h"
 #include "app_page_manager.h"
@@ -17,6 +18,7 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(app_display_service_init(), TAG, "display service init failed");
     ESP_RETURN_ON_ERROR(app_ui_init(), TAG, "ui init failed");
     ESP_RETURN_ON_ERROR(app_page_manager_init(), TAG, "page manager init failed");
+    ESP_RETURN_ON_ERROR(app_chat_overlay_controller_init(), TAG, "chat overlay init failed");
     ESP_RETURN_ON_ERROR(app_button_service_init(), TAG, "button service init failed");
 
     app_ui_show_page(APP_PAGE_HOME);
@@ -24,6 +26,9 @@ esp_err_t app_core_start(void)
     while (true) {
         app_event_t event;
         if (app_event_bus_receive(&event, 1000)) {
+            if (app_chat_overlay_controller_handle_event(&event)) {
+                continue;
+            }
             app_page_manager_handle_event(&event);
         }
     }

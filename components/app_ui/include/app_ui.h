@@ -9,6 +9,7 @@ extern "C" {
 
 esp_err_t app_ui_init(void);
 void app_ui_show_page(app_page_t page);
+void app_ui_game_add_merit(void);
 
 #ifdef __cplusplus
 }
