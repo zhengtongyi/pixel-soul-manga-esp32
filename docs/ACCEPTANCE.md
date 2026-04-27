@@ -1,91 +1,71 @@
-# Pixel Soul Manga 验收标准
+# Pixel Soul Manga 验收标准 v0.5-interaction
 
-| 字段 | 内容 |
+## 1. 按键验收
+
+| 编号 | 验收项 |
 |---|---|
-| 文档版本 | v0.4-cn |
-| 范围 | MVP P0-P3 |
+| AC-KEY-001 | KEY 和 BOOT_KEY 均使用 `espressif/button` 组件识别事件。 |
+| AC-KEY-002 | BOOT 单击在普通状态下切换到下一页。 |
+| AC-KEY-003 | BOOT 双击在任意状态返回 Home。 |
+| AC-KEY-004 | BOOT 长按在任意主页面打开 AI Footer。 |
+| AC-KEY-005 | AI Footer 激活时，BOOT 单击关闭/取消 AI Footer，不执行下一页。 |
+| AC-KEY-006 | AI Footer 激活时，BOOT 双击停止 AI 会话并返回 Home。 |
+| AC-KEY-007 | AI Footer 激活时，BOOT 长按重新进入 LISTENING。 |
+| AC-KEY-008 | Game 页 KEY 单击得分 +1。 |
+| AC-KEY-009 | Game 页 KEY 长按触发连击/连续得分。 |
+| AC-KEY-010 | Button 回调中不得直接调用 LVGL API。 |
 
-## 1. P0 产品壳验收
+## 2. 页面验收
 
-| 编号 | 标准 |
+| 编号 | 验收项 |
 |---|---|
-| AC-P0-001 | 设备启动后默认进入 Home 页面。 |
-| AC-P0-002 | Home 页面在 1bit 屏上清晰可读。 |
-| AC-P0-003 | KEY 短按可循环 Home → Game → Info → Home。 |
-| AC-P0-004 | 任意页面 BOOT 长按进入 Chat。 |
-| AC-P0-005 | Chat 页面 BOOT 短按返回来源页。 |
-| AC-P0-006 | 任意页面 BOOT 双击返回 Home。 |
-| AC-P0-007 | Chat 使用 MockAIClient 显示 LISTENING / THINKING / SPEAKING。 |
-| AC-P0-008 | Button 回调不直接操作 LVGL。 |
-| AC-P0-009 | 页面切换只通过 PageManager。 |
-| AC-P0-010 | P0 不依赖真实云端即可完整演示主流程。 |
+| AC-PAGE-001 | 设备启动后默认进入 Home。 |
+| AC-PAGE-002 | 页面循环为 Home -> Game -> Info -> Home。 |
+| AC-PAGE-003 | v0.5 不存在独立 Chat 页面。 |
+| AC-PAGE-004 | Home 显示时间、环境信息和角色区域。 |
+| AC-PAGE-005 | Game 显示得分、连击、角色反馈。 |
+| AC-PAGE-006 | Info 显示设备状态列表。 |
+| AC-PAGE-007 | AI Footer 打开时不切换当前主页面。 |
 
-## 2. 按键验收
+## 3. AI Footer 验收
 
-| 编号 | 标准 |
+| 编号 | 验收项 |
 |---|---|
-| AC-KEY-001 | KEY 短按触发 `APP_EVENT_KEY_SHORT`。 |
-| AC-KEY-002 | KEY 长按触发 `APP_EVENT_KEY_LONG`。 |
-| AC-KEY-003 | BOOT 短按触发 `APP_EVENT_BOOT_BACK`。 |
-| AC-KEY-004 | BOOT 长按触发 `APP_EVENT_BOOT_CHAT`。 |
-| AC-KEY-005 | BOOT 双击触发 `APP_EVENT_BOOT_HOME`。 |
-| AC-KEY-006 | 长按不应误触发短按。 |
-| AC-KEY-007 | 双击不应触发两次短按。 |
+| AC-AI-001 | BOOT 长按后 FooterBar 切换为 AI Footer。 |
+| AC-AI-002 | AI Footer 初始显示 `LISTENING...`。 |
+| AC-AI-003 | MockAIClient 可模拟 LISTENING -> THINKING -> SPEAKING -> RESULT。 |
+| AC-AI-004 | 收到 AI 回复后 Footer 显示 `AI: <display_text>`。 |
+| AC-AI-005 | AI Error 时 Footer 显示错误状态，设备不可死机。 |
+| AC-AI-006 | AI Footer 可被 BOOT 单击关闭。 |
+| AC-AI-007 | AI Footer 可被 BOOT 双击强制关闭并回 Home。 |
 
-## 3. 页面验收
+## 4. 唤醒词验收
 
-### Home
-
-- 显示时间、日期、Wi-Fi、电池、温度、湿度和角色。
-- 底部提示按键含义。
-- 温湿度无数据时显示 `--`。
-
-### Chat
-
-- 显示用户气泡和 AI 气泡。
-- 支持 LISTENING / THINKING / SPEAKING / ERROR。
-- BOOT 短按返回来源页。
-- 真实 AI 离线时不死机。
-
-### Game
-
-- KEY 敲击后分数增加。
-- 页面显示功德 +1、连击、得分。
-- BOOT 返回逻辑正常。
-
-### Info
-
-- 显示 Wi-Fi、IP、AI、SD、Mic、Sensor、Battery。
-- 异常状态显示 Error / Offline / `--`。
-
-## 4. 云端验收
-
-### Cloud P0
-
-| 编号 | 标准 |
+| 编号 | 验收项 |
 |---|---|
-| AC-CLOUD-P0-001 | WebSocket 服务可启动。 |
-| AC-CLOUD-P0-002 | 设备发送 hello 后收到 hello_ack。 |
-| AC-CLOUD-P0-003 | chat_start 后云端依次返回 listening、thinking、speaking。 |
-| AC-CLOUD-P0-004 | 云端返回固定 user_text 和 ai_text。 |
+| AC-WAKE-001 | 系统定义默认唤醒词“你好，小智”。 |
+| AC-WAKE-002 | P0 可不实现真实唤醒词，但必须保留 WakeWordService 接口。 |
+| AC-WAKE-003 | P1 可通过测试事件模拟 `APP_EVENT_WAKE_WORD_DETECTED`。 |
+| AC-WAKE-004 | 唤醒词事件行为必须等同于 BOOT 长按。 |
+| AC-WAKE-005 | AI 会话期间 WakeWordService 应暂停监听，避免麦克风资源冲突。 |
 
-### Cloud P1
+## 5. Footer 长文本验收
 
-- 云端支持文本输入。
-- LLM 返回 display_text 和 speak_text。
-- display_text 长度适合 1bit 屏。
-
-### Cloud P2
-
-- 设备上传音频后云端完成 ASR / LLM / TTS。
-- 设备可播放云端返回音频。
-
-## 5. 稳定性验收
-
-| 编号 | 标准 |
+| 编号 | 验收项 |
 |---|---|
-| AC-SYS-001 | 连续运行 2 小时不崩溃。 |
-| AC-SYS-002 | Wi-Fi 断开时页面仍可操作。 |
-| AC-SYS-003 | SD 缺失时设备仍能进入 Home。 |
-| AC-SYS-004 | AI 超时时可返回 Home。 |
-| AC-SYS-005 | 页面切换响应时间小于 300ms。 |
+| AC-FOOTER-001 | P0 超长文本可以截断显示。 |
+| AC-FOOTER-002 | P1 支持分段轮播显示长文本。 |
+| AC-FOOTER-003 | P2 可实现水平滚动，若性能不足可回退到分段轮播。 |
+| AC-FOOTER-004 | 云端 `display_text` 不应超过 40 个中文字符。 |
+| AC-FOOTER-005 | Footer 滚动或轮播不得影响按键响应。 |
+
+## 6. 系统验收
+
+| 编号 | 验收项 |
+|---|---|
+| AC-SYS-001 | P0 连续运行 30 分钟不死机。 |
+| AC-SYS-002 | 页面切换响应时间小于 300ms。 |
+| AC-SYS-003 | AI Footer 打开/关闭响应时间小于 300ms。 |
+| AC-SYS-004 | UI 在 1bit 屏上清晰可读。 |
+| AC-SYS-005 | 所有 UI 更新必须在 LVGL/UI Task 中执行。 |
+

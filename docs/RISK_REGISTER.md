@@ -1,41 +1,40 @@
-# Pixel Soul Manga 风险登记表
+# 风险登记表 v0.5-interaction
 
-| 字段 | 内容 |
-|---|---|
-| 文档版本 | v0.4-cn |
-| 状态 | 中文风险基线 |
+| 编号 | 风险 | 概率 | 影响 | 等级 | 应对措施 | 验证方式 | 状态 |
+|---|---|---:|---:|---|---|---|---|
+| R-001 | 1bit UI 实机可读性不足 | 高 | 高 | P0 | 使用降维 UI、限制字体和边框、避免灰阶 | P0 UI Spike | Open |
+| R-002 | RLCD 刷新性能不足 | 中 | 高 | P0 | 降低动画帧率，Footer 滚动后置 | 页面切换与 Footer Mock 测试 | Open |
+| R-003 | Footer 水平滚动导致卡顿 | 中 | 中 | P1/P2 | P0 截断，P1 分段轮播，P2 再滚动 | Footer 文本压力测试 | Open |
+| R-004 | BOOT 单击与 AI Footer 关闭逻辑冲突 | 中 | 中 | P0 | AI Footer 激活时 BOOT 单击优先关闭，不翻页 | 按键验收 AC-KEY-005 | Open |
+| R-005 | 唤醒词误触发 | 中 | 中 | P2 | 阈值调试，增加确认音效，支持关闭唤醒词 | WakeWordService 测试 | Open |
+| R-006 | 唤醒词占用 Mic，和 AI 录音冲突 | 高 | 高 | P2 | AudioService 统一仲裁，AI 会话期间暂停唤醒词 | Mic 资源测试 | Open |
+| R-007 | 用户说出唤醒词后第一句话丢失 | 中 | 中 | P2 | MVP 采用唤醒后再说问题；高级版再做连续捕获 | 语音流程测试 | Open |
+| R-008 | 云端回复过长，Footer 显示不下 | 高 | 中 | P3 | 云端限制 display_text <= 40 中文字符 | 协议测试 | Open |
+| R-009 | 自研云端范围膨胀 | 高 | 高 | P3 | Cloud P0-P3 分阶段，不在 P0 做真实 AI | 里程碑审查 | Open |
+| R-010 | 音频链路调试复杂 | 高 | 高 | P2 | 先 WAV 播放，再 Mic RMS，再 AI 音频 | Audio Spike | Open |
+| R-011 | WebSocket 协议漂移 | 中 | 高 | P3 | 先冻结 CLOUD_PROTOCOL.md，变更必须记录 ADR | 协议兼容测试 | Open |
+| R-012 | API Key 泄露 | 中 | 高 | P3 | 第三方 AI Key 只保存在云端，ESP32 不保存 | 代码审查 | Open |
+| R-013 | LVGL 线程安全问题 | 中 | 高 | P0 | 只允许 UI Task 调用 LVGL API | 静态检查/代码审查 | Open |
+| R-014 | KEY 长按连击刷分过快影响 UI | 中 | 低 | P0 | 连击限速 150-200ms 或改为一次性 +5 | Game 测试 | Open |
+| R-015 | Info 页状态过多导致拥挤 | 中 | 低 | P1 | P0 只做核心状态，后续分组 | UI 验收 | Open |
 
-## 风险清单
+## 风险处理优先级
 
-| ID | 风险 | 概率 | 影响 | 等级 | 缓解策略 | 验证方式 | 状态 |
-|---|---|---|---|---|---|---|---|
-| R-001 | 1bit UI 实机可读性不足 | 高 | 高 | P0 | 使用降维 UI；中文 >=16px；边框 2-3px | P0 UI Spike | Open |
-| R-002 | RLCD flush 性能不足 | 中 | 高 | P0 | 降低动画帧率；少用整屏刷新 | 页面切换与动画测试 | Open |
-| R-003 | Button 短按/长按/双击误触 | 中 | 中 | P0 | 使用 `espressif/button`；串口验证事件 | Button Spike | Open |
-| R-004 | 模块耦合失控 | 中 | 高 | P0 | 强制 EventBus + Service/Controller 分层 | Code Review | Open |
-| R-005 | LVGL 线程安全问题 | 中 | 高 | P0 | 只有 LVGL Task 操作 UI；回调只投递事件 | 压力测试 | Open |
-| R-006 | 音频链路调试困难 | 高 | 高 | P2 | 先 WAV 播放，再 Mic RMS，再 AI 音频 | Audio Spike | Open |
-| R-007 | 自研云端范围膨胀 | 高 | 高 | Cloud | 分 Cloud P0-P3，不一开始做流式 | 里程碑检查 | Open |
-| R-008 | 端云协议漂移 | 中 | 高 | Cloud | 冻结 CLOUD_PROTOCOL；协议版本化 | 协议兼容测试 | Open |
-| R-009 | API Key 泄露 | 中 | 高 | Cloud | Key 只保存在云端；固件不存第三方 Key | 代码审查 | Open |
-| R-010 | ASR/LLM/TTS 延迟过高 | 中 | 中 | Cloud P2 | MVP 接受非流式；后续流式优化 | 延迟统计 | Open |
-| R-011 | SoftAP 配网复杂 | 中 | 中 | P2 | P0 写死配置；P2 再做 SoftAP | 配网 Spike | Open |
-| R-012 | SD 卡缺失导致崩溃 | 中 | 中 | P2 | StorageService 提供默认内置资源 | 拔卡测试 | Open |
-| R-013 | 资源过大占用 Flash/RAM | 中 | 中 | P1/P2 | 禁止整屏复杂图片；使用小 sprite | 资源预算检查 | Open |
-| R-014 | 真实云端 AI 阻塞 P0 | 高 | 高 | P0 | P0 必须使用 MockAIClient | P0 验收 | Mitigated |
-| R-015 | Info 替代 Settings 导致配置能力不足 | 中 | 低 | MVP | 配置通过 SoftAP/Web 完成，Info 仅展示 | PRD 审查 | Accepted |
+P0 必须优先验证：
 
-## 优先验证 Spike
+1. R-001：1bit UI 可读性。
+2. R-002：页面刷新性能。
+3. R-004：BOOT 交互冲突。
+4. R-013：LVGL 线程安全。
 
-1. **UI Spike**：实机显示 Home 1bit 静态页。
-2. **Button Spike**：验证 KEY / BOOT 的短按、长按、双击事件。
-3. **PageManager Spike**：跑通 Home / Game / Info / Chat 流转。
-4. **Cloud P0 Spike**：WebSocket Mock Server 返回固定 AI 状态和文本。
-5. **Audio Spike**：KEY 播放 WAV，Mic 输出 RMS。
+P2 前必须验证：
 
-## 风险管理原则
+1. R-006：Mic 资源仲裁。
+2. R-010：音频链路。
 
-- P0 阶段只验证产品壳，不接真实云端。
-- 每个高风险模块必须先做 Spike，再进入正式实现。
-- 新增需求必须评估是否扩大 MVP 范围。
-- 风险状态应随开发推进更新。
+P3 前必须验证：
+
+1. R-008：display_text 长度。
+2. R-011：协议稳定性。
+3. R-012：API Key 安全。
+

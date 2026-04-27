@@ -1,348 +1,333 @@
-# Pixel Soul Manga 技术架构设计
-
-| 字段 | 内容 |
-|---|---|
-| 文档版本 | v0.4-cn |
-| 状态 | 中文架构基线 |
-| 产品版本 | MVP v0.1+ |
-| 硬件 | ESP32-S3-RLCD-4.2 类设备 |
-| 屏幕 | 400×300 横屏，1bit 黑白 |
-| AI 后端 | 自研 Pixel Soul Cloud |
+# Pixel Soul Manga 技术架构设计 v0.5-interaction
 
 ## 1. 架构目标
 
-固件架构必须满足已冻结的 MVP PRD，同时保持嵌入式求职项目的可实现性、可解释性和可扩展性。
+本版本围绕新的交互模型重新定义设备端架构：
 
-核心目标：
+- 三主页面：Home / Game / Info。
+- AI 不再是独立 Chat 页面，而是全局底部 AI Footer / ChatOverlay。
+- AI 可由 BOOT 长按或唤醒词“你好，小智”触发。
+- BOOT 单击用于页面循环，双击用于返回 Home。
+- KEY 只作为当前页面操作键。
+- P0 使用 MockAIClient，P3 接入自研 Pixel Soul Cloud。
 
-1. 支持 Home、Chat、Game、Info 四个 MVP 页面。
-2. 保证 UI 可在 400×300 1bit 屏幕上实现。
-3. 采用成熟 ESP-IDF / Espressif 组件解决底层通用能力。
-4. 自研产品逻辑：页面流、角色状态、交互、AI 状态映射。
-5. P0 可在无云端 AI 情况下通过 MockAIClient 跑通。
-6. P3 可替换为 CustomCloudAIClient，对接自研 Pixel Soul Cloud。
-7. 保持 Driver、Service、Controller、Page 解耦。
-
-## 2. 技术路线
-
-```text
-ESP-IDF + FreeRTOS
-  -> 成熟平台组件
-  -> 项目服务层
-  -> 应用控制器 / 状态机
-  -> LVGL 1bit UI 页面
-```
-
-### 2.1 成熟组件选型
-
-| 能力 | 组件 / API | 阶段 | 决策 |
-|---|---|---|---|
-| 按键事件 | `espressif/button` | P0 | 采用 |
-| UI 框架 | LVGL v9 | P0 | 采用 |
-| 显示驱动 | 官方 RLCD Demo 驱动，封装为 `DisplayService` | P0 | MVP 采用 |
-| 定时器 | `esp_timer` | P0 | 采用 |
-| 小配置存储 | NVS | P1 | 采用 |
-| 文件存储 | FATFS / SD | P1/P2 | 采用 |
-| Wi-Fi 状态 | ESP-IDF Wi-Fi + `esp_event` | P1/P2 | 采用 |
-| 配网 | SoftAP/Web 或 `wifi_provisioning` | P2 | 计划 |
-| 音频 Codec | `esp_codec_dev` 候选 | P2 | 先评估 |
-| OTA | `esp_https_ota` | V1.x | 暂缓 |
-
-### 2.2 自研项目模块
-
-以下模块属于项目核心，不应直接替换为示例代码：
-
-- EventBus
-- ButtonService
-- DisplayService
-- UIService
-- PageManager
-- PetStateMachine
-- ChatController
-- GameController
-- InfoController
-- AIService 与 AIClient 抽象
-- 1bit UI 组件库
-
-## 3. 系统分层
+## 2. 总体架构
 
 ```text
 Application Layer
-  PageManager / ChatController / GameController / InfoController / PetStateMachine
+  PageManager
+  ChatOverlayController
+  GameController
+  InfoController
+  PetStateMachine
 
 Service Layer
-  EventBus / ButtonService / DisplayService / UIService / SensorService / RTCService
-  AudioService / NetworkService / StorageService / AIService
+  EventBus
+  ButtonService
+  UIService
+  FooterBarManager
+  AIService
+  AudioService
+  WakeWordService
+  SensorService
+  RTCService
+  StorageService
+  NetworkService
 
-Driver Layer
-  RLCD / KEY / BOOT / SHTC3 / PCF85063 / ES8311 / ES7210 / SD / Wi-Fi
+Driver / Component Layer
+  espressif/button
+  LVGL
+  RLCD Driver
+  esp_timer
+  nvs_flash
+  FATFS / SD
+  Wi-Fi / esp_event
+  esp_codec_dev candidate
 
-Platform Layer
-  ESP-IDF / FreeRTOS / LVGL / ESP Components
+Platform
+  ESP-IDF + FreeRTOS
 ```
 
-### 分层职责
+## 3. 页面架构调整
 
-- **Platform Layer**：系统基础能力，包括 FreeRTOS、ESP-IDF 初始化、NVS、Wi-Fi 栈、esp_timer、esp_event。
-- **Driver Layer**：具体硬件访问，不关心页面和产品逻辑。
-- **Service Layer**：将硬件能力封装成可复用服务，并向上投递事件。
-- **Application Layer**：产品逻辑、页面切换、AI 状态、游戏逻辑和角色状态机。
-- **UI Layer**：页面和组件，只负责展示，不直接访问硬件。
-
-## 4. 事件驱动架构
-
-所有输入源都必须转换为 AppEvent，并进入 EventBus：
-
-- 按键输入
-- 传感器更新
-- RTC tick
-- Wi-Fi 状态变化
-- AI 状态变化
-- 音频状态变化
-- 游戏操作
-- 页面超时
-
-```text
-Hardware / External Event
-        ↓
-Service Layer
-        ↓
-AppEvent
-        ↓
-EventBus
-        ↓
-Controller / PageManager / PetStateMachine
-        ↓
-UI Update
-```
-
-建议事件类型：
-
-```c
-typedef enum {
-    APP_EVENT_NONE = 0,
-    APP_EVENT_KEY_SHORT,
-    APP_EVENT_KEY_LONG,
-    APP_EVENT_BOOT_BACK,
-    APP_EVENT_BOOT_CHAT,
-    APP_EVENT_BOOT_HOME,
-    APP_EVENT_PAGE_CHANGED,
-    APP_EVENT_RTC_TICK,
-    APP_EVENT_SENSOR_UPDATED,
-    APP_EVENT_WIFI_CONNECTED,
-    APP_EVENT_WIFI_DISCONNECTED,
-    APP_EVENT_IP_ACQUIRED,
-    APP_EVENT_SD_MOUNTED,
-    APP_EVENT_SD_ERROR,
-    APP_EVENT_AUDIO_PLAY_START,
-    APP_EVENT_AUDIO_PLAY_DONE,
-    APP_EVENT_AUDIO_RECORD_LEVEL,
-    APP_EVENT_AI_ONLINE,
-    APP_EVENT_AI_OFFLINE,
-    APP_EVENT_AI_LISTENING,
-    APP_EVENT_AI_THINKING,
-    APP_EVENT_AI_SPEAKING,
-    APP_EVENT_AI_USER_TEXT,
-    APP_EVENT_AI_REPLY_TEXT,
-    APP_EVENT_AI_ERROR,
-    APP_EVENT_GAME_HIT,
-    APP_EVENT_GAME_RESET,
-    APP_EVENT_PET_STATE_CHANGED,
-} app_event_type_t;
-```
-
-## 5. 页面架构
-
-页面枚举：
+### 3.1 页面枚举
 
 ```c
 typedef enum {
     PAGE_HOME = 0,
-    PAGE_CHAT,
     PAGE_GAME,
     PAGE_INFO,
 } page_id_t;
 ```
 
-页面接口：
+`PAGE_CHAT` 不进入 MVP。Chat 由 `ChatOverlayController` 以 Footer Overlay 形式呈现。
 
-```c
-typedef struct {
-    page_id_t id;
-    void (*on_enter)(void *param);
-    void (*on_exit)(void);
-    void (*on_event)(const app_event_t *event);
-    void (*render)(void);
-} page_t;
-```
-
-页面流转：
+### 3.2 页面循环
 
 ```text
-Home --KEY_SHORT--> Game
-Game --KEY_SHORT--> Info
-Info --KEY_SHORT--> Home
-
-任意页面：
-BOOT_LONG   -> Chat
-BOOT_DOUBLE -> Home
-
-Chat：
-BOOT_SHORT  -> 返回 previous_page
-BOOT_DOUBLE -> Home
-BOOT_LONG   -> 重新监听
+Home --BOOT_SINGLE--> Game
+Game --BOOT_SINGLE--> Info
+Info --BOOT_SINGLE--> Home
 ```
 
-## 6. 按键架构
+### 3.3 全局 Home
 
-底层采用 `espressif/button`，项目层封装 `ButtonService`。
+```text
+任意页面 / 任意状态 --BOOT_DOUBLE--> Home
+```
 
-| Button 组件事件 | 项目事件 | 产品行为 |
+如果 AI Footer 正在工作，BOOT 双击应先停止 AI 会话、停止音频、收起 Footer，再回 Home。
+
+## 4. 按键架构
+
+### 4.1 技术选型
+
+按键底层采用 `espressif/button` 组件。
+
+`ButtonService` 负责：
+
+- 注册 KEY 和 BOOT_KEY。
+- 接收 Button 组件事件。
+- 转换为项目 AppEvent。
+- 投递到 EventBus。
+
+### 4.2 BOOT 事件映射
+
+| Button 事件 | AppEvent | 行为 |
 |---|---|---|
-| BOOT Single Click | `APP_EVENT_BOOT_BACK` | 返回上一级 |
-| BOOT Long Press Start | `APP_EVENT_BOOT_CHAT` | 进入 Chat |
-| BOOT Double Click | `APP_EVENT_BOOT_HOME` | 返回 Home |
-| KEY Single Click | `APP_EVENT_KEY_SHORT` | 当前页面主操作 |
-| KEY Long Press Start | `APP_EVENT_KEY_LONG` | 当前页面增强操作 |
+| Single Click | `APP_EVENT_BOOT_NEXT_PAGE` | 下一页 |
+| Double Click | `APP_EVENT_BOOT_HOME` | 返回 Home |
+| Long Press Start | `APP_EVENT_BOOT_AI_CHAT` | 打开 AI Footer |
 
-规则：Button 回调中禁止直接操作 LVGL、页面或音频，只能投递 AppEvent。
+### 4.3 KEY 事件映射
 
-## 7. UI 架构
+| Button 事件 | AppEvent | 行为 |
+|---|---|---|
+| Single Click | `APP_EVENT_KEY_ACTION` | 当前页面主操作 |
+| Long Press Start | `APP_EVENT_KEY_LONG_ACTION` | 当前页面增强操作 |
 
-采用 LVGL + 官方 RLCD flush 封装 + 1bit 原生视觉规范。P0 不强制迁移到 `esp_lvgl_port`，先沿用官方 Demo 能跑通的初始化和刷新逻辑。
-
-UI 组件库建议：
-
-- ui_status_bar
-- ui_footer_bar
-- ui_card
-- ui_speech_bubble
-- ui_info_row
-- ui_mascot_sprite
-- ui_icon
-- ui_page_title
-
-三段式布局：
-
-```text
-Top Status Bar
-Main Content Area
-Bottom Footer Hint Bar
-```
-
-约束：只使用黑白；不依赖灰阶、透明、阴影、渐变；中文最小 16px；边框 2-3px；每页最多一个主要插画元素。
-
-## 8. 角色状态机
-
-角色状态：
+## 5. EventBus 事件模型
 
 ```c
 typedef enum {
-    PET_STATE_IDLE,
-    PET_STATE_HAPPY,
-    PET_STATE_HOT,
-    PET_STATE_DRY,
-    PET_STATE_SLEEP,
-    PET_STATE_LISTENING,
-    PET_STATE_THINKING,
-    PET_STATE_SPEAKING,
-    PET_STATE_SURPRISED,
-    PET_STATE_ERROR,
-} pet_state_t;
+    APP_EVENT_NONE = 0,
+
+    APP_EVENT_KEY_ACTION,
+    APP_EVENT_KEY_LONG_ACTION,
+
+    APP_EVENT_BOOT_NEXT_PAGE,
+    APP_EVENT_BOOT_HOME,
+    APP_EVENT_BOOT_AI_CHAT,
+
+    APP_EVENT_WAKE_WORD_DETECTED,
+    APP_EVENT_AI_ACTIVATE,
+
+    APP_EVENT_PAGE_CHANGED,
+
+    APP_EVENT_AI_OVERLAY_OPEN,
+    APP_EVENT_AI_OVERLAY_CLOSE,
+    APP_EVENT_AI_LISTENING,
+    APP_EVENT_AI_UPLOADING,
+    APP_EVENT_AI_THINKING,
+    APP_EVENT_AI_SPEAKING,
+    APP_EVENT_AI_REPLY_TEXT,
+    APP_EVENT_AI_DONE,
+    APP_EVENT_AI_ERROR,
+
+    APP_EVENT_RTC_TICK,
+    APP_EVENT_SENSOR_UPDATED,
+    APP_EVENT_WIFI_CONNECTED,
+    APP_EVENT_WIFI_DISCONNECTED,
+    APP_EVENT_AUDIO_PLAY_START,
+    APP_EVENT_AUDIO_PLAY_DONE,
+    APP_EVENT_GAME_HIT,
+    APP_EVENT_GAME_COMBO,
+} app_event_type_t;
 ```
 
-优先级：AI Speaking / Listening / Thinking > Error > Game Happy > Hot/Dry > Sleep > Idle。
+## 6. AI 激活统一入口
 
-## 9. Chat / AI 架构
-
-真实 AI 后端为自研 Pixel Soul Cloud。固件端通过 AIClient 抽象保证 Mock 与真实云端兼容。
+BOOT 长按和唤醒词都应进入统一事件：
 
 ```text
-AIService
-  ├── MockAIClient       # P0
-  └── CustomCloudAIClient # P3，对接 Pixel Soul Cloud
+APP_EVENT_BOOT_AI_CHAT
+APP_EVENT_WAKE_WORD_DETECTED
+        ↓
+APP_EVENT_AI_ACTIVATE
+        ↓
+ChatOverlayController.open()
 ```
 
-ChatController 状态机：
+这样 ChatOverlayController 不关心用户是通过按键还是语音唤醒。
+
+## 7. ChatOverlayController
+
+### 7.1 职责
+
+- 打开 / 关闭 AI Footer。
+- 管理 AI 会话状态。
+- 将 AI 状态映射到 FooterBar 显示。
+- 调用 AIService 启动 / 停止会话。
+- 协调 AudioService 开始/停止录音和播放。
+- 接收云端返回文本并触发 Footer 滚动/轮播。
+
+### 7.2 状态机
 
 ```text
-IDLE -> LISTENING -> THINKING -> SPEAKING -> IDLE
+CLOSED
+  ↓ AI_ACTIVATE
+LISTENING
+  ↓ user speech end
+UPLOADING
+  ↓ upload done
+THINKING
+  ↓ ai text / audio ready
+SPEAKING
+  ↓ audio done
+RESULT
+  ↓ timeout / BOOT_SINGLE
+CLOSED
+
 任意状态 -> ERROR
 ```
 
-P0 MockAIClient 必须通过同样的 `APP_EVENT_AI_*` 事件驱动 ChatPage。
+### 7.3 AI Footer 激活时按键行为
 
-## 10. 音频架构
+| 状态 | BOOT 单击 | BOOT 双击 | BOOT 长按 |
+|---|---|---|---|
+| Listening | 取消并收起 | 停止并 Home | 重新监听 |
+| Uploading | 取消并收起 | 停止并 Home | 重新监听 |
+| Thinking | 取消并收起 | 停止并 Home | 重新监听 |
+| Speaking | 停止播放并收起 | 停止并 Home | 重新监听 |
+| Result | 收起 | Home | 重新监听 |
+| Error | 收起 | Home | 重新监听 |
 
-`AudioService` 是唯一允许操作音频输入输出的项目服务。
+## 8. FooterBarManager
 
-职责：
+FooterBar 从普通提示栏升级为核心交互组件。
 
-1. 初始化 ES8311 / ES7210。
-2. 播放本地 WAV 音效。
-3. 播放 AI TTS 音频。
-4. 采集麦克风音频。
-5. 输出 RMS 音量事件。
-6. 管理音频资源互斥。
+### 8.1 Footer 模式
 
-任何 Controller 不允许直接操作 codec。
+```c
+typedef enum {
+    FOOTER_MODE_DEFAULT,
+    FOOTER_MODE_AI_LISTENING,
+    FOOTER_MODE_AI_UPLOADING,
+    FOOTER_MODE_AI_THINKING,
+    FOOTER_MODE_AI_SPEAKING,
+    FOOTER_MODE_AI_TEXT_SCROLL,
+    FOOTER_MODE_AI_ERROR,
+} footer_mode_t;
+```
 
-## 11. 网络与配网
+### 8.2 默认模式
 
-`NetworkService` 负责 Wi-Fi 初始化、连接、事件监听、IP 状态、AI 网络可用性判断和 Info 状态输出。
+根据页面显示操作提示：
 
-分阶段：
+- Home：`BOOT下一页  双击HOME  长按AI`
+- Game：`KEY得分  长按连击  BOOT下一页`
+- Info：`BOOT下一页  双击HOME  长按AI`
 
-| 阶段 | 配网方式 |
+### 8.3 AI 模式
+
+| 模式 | 文本 |
 |---|---|
-| P0 | 不接 Wi-Fi / 写死配置 |
-| P1 | NVS 保存 Wi-Fi |
-| P2 | SoftAP Web 配网 |
-| P3 | 真实云端 AI 依赖网络状态 |
+| LISTENING | `LISTENING...` |
+| UPLOADING | `UPLOADING...` |
+| THINKING | `THINKING...` |
+| SPEAKING | `SPEAKING...` 或 AI 文本 |
+| TEXT_SCROLL | `AI: <display_text>` |
+| ERROR | `AI ERROR` / `NET ERROR` |
 
-## 12. 存储与资源
+## 9. WakeWordService
 
-| 类型 | 存储位置 |
+### 9.1 职责
+
+- 在空闲状态监听唤醒词。
+- 默认唤醒词：“你好，小智”。
+- 检测成功后投递 `APP_EVENT_WAKE_WORD_DETECTED`。
+- 在 AI 会话期间暂停监听，避免与录音会话争抢 Mic。
+- 会话结束后恢复监听。
+
+### 9.2 阶段实现
+
+| 阶段 | 实现 |
 |---|---|
-| Wi-Fi、音量、角色选择 | NVS |
-| sprite、WAV、persona.json | SD / FATFS |
-| 默认资源 | 固件内置 |
+| P0 | 不实现真实唤醒词，只保留接口 |
+| P1 | 串口/测试事件模拟唤醒词 |
+| P2 | 接入本地唤醒词检测 |
+| P3 | 唤醒词 + 云端音频流会话闭环 |
 
-MVP 不使用整屏图片作为 UI 主体。
+## 10. AudioService 资源仲裁
 
-## 13. FreeRTOS 任务模型
+音频输入必须统一仲裁：
 
-目标任务模型：
+```text
+Idle: WakeWordService 使用 Mic 监听
+AI Session: WakeWordService 暂停，ChatOverlay/AudioService 使用 Mic 录音
+Session End: 恢复 WakeWordService
+```
 
-| Task | 职责 | 阶段 |
-|---|---|---|
-| LVGL Task | UI tick、页面渲染、UI 更新 | P0 |
-| Event Task | 消费 EventBus，分发给 Controller | P0 |
-| Sensor Task | 周期读取温湿度、RTC | P1 |
-| Audio Task | 播放/录音队列处理 | P2 |
-| Network Task | Wi-Fi / 云端网络状态 | P1/P3 |
-| AI Task | 真实 AI 会话处理 | P3 |
+所有音频输出也必须通过 AudioService：
 
-线程安全规则：只有 LVGL Task 可以直接调用 LVGL API；Button、timer、Wi-Fi、Audio 回调均只允许投递事件。
+- Game 音效。
+- 系统提示音。
+- AI TTS。
 
-## 14. 分阶段实施路线
+## 11. AIService 与 AIClient
 
-### P0：产品壳闭环
+### 11.1 AIClient 类型
 
-DisplayService、ButtonService、EventBus、PageManager、四页 UI、MockAIClient。
+```text
+AIService
+  ├── MockAIClient        P0
+  └── CustomCloudAIClient P3
+```
 
-### P1：本地外设数据闭环
+### 11.2 MockAIClient
 
-SHTC3、RTC、Wi-Fi 状态、NVS、Info 真实状态。
+P0 使用 MockAIClient 模拟：
 
-### P2：音频与资源闭环
+```text
+LISTENING -> THINKING -> SPEAKING -> RESULT
+```
 
-SD/FATFS、WAV、ES8311、ES7210、Game 音效、Mic RMS。
+返回固定文本，如：
 
-### P3：真实云端 AI 接入
+```json
+{
+  "display_text": "记得带伞",
+  "speak_text": "今天可能会下雨，出门记得带伞哦。"
+}
+```
 
-CustomCloudAIClient、WebSocket、Pixel Soul Cloud、ASR/LLM/TTS、错误恢复。
+### 11.3 CustomCloudAIClient
 
-## 15. 架构结论
+P3 对接 Pixel Soul Cloud：
 
-本架构用成熟 ESP 组件解决底层能力，用事件驱动和分层架构保证系统可扩展，用 MockAIClient 保证 P0 可落地，用 CustomCloudAIClient 保证未来自研云端 AI 接入兼容。
+- WebSocket 连接。
+- 音频上传。
+- 状态接收。
+- display_text / speak_text 接收。
+- TTS 音频接收或下载。
+
+## 12. 阶段路线
+
+| 阶段 | 目标 |
+|---|---|
+| P0 | 三页面 + Button + AI Footer Mock |
+| P1 | 真实 RTC/SHTC3/Info，Footer 分段轮播 |
+| P2 | AudioService、WakeWordService、Footer 滚动 |
+| P3 | CustomCloudAIClient + Pixel Soul Cloud |
+
+## 13. 线程安全规则
+
+1. Button 回调只投递事件。
+2. WakeWord 回调只投递事件。
+3. esp_timer 回调只投递事件。
+4. LVGL API 只在 UI Task 调用。
+5. Audio 回调不直接改 UI。
+6. 网络回调不直接改 UI。
+7. Controller 不直接访问 Driver。
+8. Page 不直接访问 Service 之外的底层对象。
+

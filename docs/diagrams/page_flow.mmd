@@ -1,14 +1,14 @@
 flowchart LR
-    Home[Home] -- KEY short --> Game[Game]
-    Game -- KEY short --> Info[Info]
-    Info -- KEY short --> Home
+    HOME[Home] -->|BOOT 单击| GAME[Game]
+    GAME -->|BOOT 单击| INFO[Info]
+    INFO -->|BOOT 单击| HOME
 
-    Home -- BOOT long --> Chat[Chat]
-    Game -- BOOT long --> Chat
-    Info -- BOOT long --> Chat
+    HOME -->|BOOT 双击| HOME
+    GAME -->|BOOT 双击| HOME
+    INFO -->|BOOT 双击| HOME
 
-    Chat -- BOOT short --> Previous[Previous Page]
-    Home -- BOOT double --> Home
-    Game -- BOOT double --> Home
-    Info -- BOOT double --> Home
-    Chat -- BOOT double --> Home
+    HOME -->|BOOT 长按 / 唤醒词| AI[AI Footer]
+    GAME -->|BOOT 长按 / 唤醒词| AI
+    INFO -->|BOOT 长按 / 唤醒词| AI
+    AI -->|BOOT 单击| CURRENT[关闭并回当前页]
+    AI -->|BOOT 双击| HOME

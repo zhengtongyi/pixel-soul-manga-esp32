@@ -1,76 +1,57 @@
-# Pixel Soul Manga 架构摘要
+# Pixel Soul Manga 架构摘要 v0.5-interaction
 
-本文档是架构快速摘要。完整技术方案见 `docs/TECHNICAL_DESIGN.md`，云端方案见 `docs/CLOUD_ARCHITECTURE.md`。
+## 1. 当前架构结论
 
-## 1. 总体架构
-
-```text
-ESP32 Device
-  UI Pages
-  Controllers
-  Services
-  Drivers
-  ESP-IDF / FreeRTOS / LVGL
-      |
-      | WebSocket / HTTPS
-      v
-Pixel Soul Cloud
-  Gateway
-  Session Manager
-  Orchestrator
-  ASR / LLM / TTS Adapters
-  Device Registry
-  Persona Config
-```
-
-## 2. 设备端架构
+v0.5 的核心架构是：
 
 ```text
-Application Layer
-  PageManager / ChatController / GameController / InfoController / PetStateMachine
-
-Service Layer
-  EventBus / ButtonService / DisplayService / UIService / SensorService / RTCService
-  AudioService / NetworkService / StorageService / AIService
-
-Driver Layer
-  RLCD / SHTC3 / PCF85063 / ES8311 / ES7210 / SD / KEY / BOOT / Wi-Fi
-
-Platform Layer
-  ESP-IDF / FreeRTOS / LVGL / ESP Components
+Home / Game / Info 三主页面
++ 全局 AI Footer / ChatOverlay
++ BOOT 单击下一页、双击 Home、长按 AI
++ 唤醒词“你好，小智”触发同一 AI 激活流程
++ Pixel Soul Cloud 自研云端
 ```
 
-## 3. 核心原则
+## 2. 固件端模块
 
-- 成熟组件负责底层通用能力。
-- 自研模块负责产品逻辑和状态流转。
-- 所有外部输入都转换为 AppEvent。
-- 页面不直接访问底层驱动。
-- Chat 不直接访问云端，通过 AIService 和 AIClient。
-- P0 使用 MockAIClient，P3 接入 CustomCloudAIClient。
+```text
+ButtonService
+EventBus
+PageManager
+FooterBarManager
+ChatOverlayController
+AIService
+MockAIClient
+CustomCloudAIClient
+AudioService
+WakeWordService
+UIService
+SensorService
+RTCService
+StorageService
+NetworkService
+```
 
-## 4. 关键组件
+## 3. 云端模块
 
-| 能力 | 组件/模块 |
-|---|---|
-| 按键 | `espressif/button` + ButtonService |
-| UI | LVGL + 1bit UI Components |
-| 页面 | PageManager |
-| 事件 | EventBus |
-| AI | AIService + MockAIClient / CustomCloudAIClient |
-| 音频 | AudioService |
-| 网络 | NetworkService |
-| 存储 | NVS + FATFS/SD |
+```text
+Gateway
+Session Manager
+Conversation Orchestrator
+ASR Adapter
+LLM Adapter
+TTS Adapter
+Device Registry
+Persona Config
+Logs / Metrics
+```
 
-## 5. 分阶段
+## 4. 最重要的架构边界
 
-| 阶段 | 目标 |
-|---|---|
-| P0 | 固件产品壳闭环 |
-| P1 | 本地外设数据闭环 |
-| P2 | 音频与资源闭环 |
-| P3 | 自研云端 AI 接入 |
-| Cloud P0 | Mock WebSocket Server |
-| Cloud P1 | 文本 LLM |
-| Cloud P2 | 非流式语音 |
-| Cloud P3 | 流式语音 |
+- Chat 不作为页面，而是 Footer Overlay。
+- 唤醒词和 BOOT 长按统一进入 `APP_EVENT_AI_ACTIVATE`。
+- Footer 显示短文本，长文本采用渐进策略。
+- AIClient 抽象不变，P0 Mock，P3 Cloud。
+- 音频输入由 AudioService 统一仲裁。
+- UI 更新只在 LVGL/UI Task 中进行。
+

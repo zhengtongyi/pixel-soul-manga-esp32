@@ -1,107 +1,95 @@
 # AGENTS.md
 
-本文件面向 Codex、AI 编码助手和后续开发工程师，定义 Pixel Soul Manga 项目的强约束开发规则。
+本文件面向 Codex、AI 编码助手与后续开发工程师。开发时必须优先读取：
 
-## 1. 项目上下文
+1. `docs/PRD.md`
+2. `docs/TECHNICAL_DESIGN.md`
+3. `docs/UI_SPEC.md`
+4. `docs/ACCEPTANCE.md`
+5. `docs/CLOUD_PROTOCOL.md`
 
-Pixel Soul Manga 是一个 ESP32-S3 端云协同桌面 AI 宠物项目：
+## 项目上下文
 
-- 设备端：ESP-IDF、FreeRTOS、LVGL、400×300 横屏 1bit RLCD、KEY + BOOT_KEY、多外设、音频和 UI。
-- 云端：自研 Pixel Soul Cloud，负责 ASR、LLM、TTS、会话管理、设备认证和角色人格。
-- 目标：形成可演示、可维护、可写入简历的嵌入式 + 云端 AI 项目。
+Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 
-开发前必须阅读：
+- 屏幕：400×300 横屏，1bit 黑白反射屏。
+- 输入：`KEY` + `BOOT_KEY`。
+- UI：LVGL，1bit 原生设计，不依赖灰阶、渐变、阴影、半透明。
+- AI：自研 Pixel Soul Cloud，固件端通过 `CustomCloudAIClient` 对接。
+- MVP：`Home / Game / Info` 三主页面 + 全局 `AI Footer / ChatOverlay`。
 
-- `docs/PRD.md`
-- `docs/TECHNICAL_DESIGN.md`
-- `docs/CLOUD_ARCHITECTURE.md`
-- `docs/CLOUD_PROTOCOL.md`
-- `docs/UI_SPEC.md`
-- `docs/ACCEPTANCE.md`
+## 当前交互基线 v0.5
 
-## 2. MVP 边界
+### BOOT_KEY
 
-P0 阶段只实现设备端产品壳闭环：
+- 单击：下一页。页面循环：`Home -> Game -> Info -> Home`。
+- 双击：返回 Home。
+- 长按：打开 AI Footer，进入 `LISTENING...`，开始 AI 会话。
 
-- DisplayService
-- ButtonService using `espressif/button`
-- EventBus
-- PageManager
-- Home / Chat / Game / Info 静态或半动态页面
-- MockAIClient
+### 唤醒词
 
-P0 不实现真实云端 AI、完整 SoftAP 配网、流式音频、OTA、复杂 Settings、角色养成系统和整屏复杂图片 UI。
+- 默认唤醒词：“你好，小智”。
+- 检测到唤醒词后，行为等同于 `BOOT` 长按。
+- 后续可配置为“你好，像素魂”。
 
-## 3. 架构规则
+### KEY
 
-必须遵守依赖方向：
+- Home：P0 暂无操作。
+- Game：单击得分，长按连击/连续得分。
+- Info：P0 暂无操作。
+- AI Footer：P0 暂无操作，后续可扩展为打断/清空。
 
-```text
-Page -> Controller -> Service -> Driver
-```
+## 强制架构约束
 
-禁止：
+1. 页面只允许通过 `PageManager` 切换。
+2. AI 会话只允许通过 `ChatOverlayController` / `AIService` 启动。
+3. 按键底层必须使用 `espressif/button` 组件，项目层封装为 `ButtonService`。
+4. Button 回调中禁止直接操作 LVGL、页面对象、音频、网络。
+5. Button 回调只允许投递 AppEvent。
+6. LVGL API 只允许在 LVGL/UI Task 中调用。
+7. AI 后端必须通过 `AIClient` 抽象，P0 使用 `MockAIClient`，P3 使用 `CustomCloudAIClient`。
+8. 音频播放、录音、TTS、提示音必须通过 `AudioService` 统一管理。
+9. 唤醒词检测必须通过 `WakeWordService` 统一管理，不得绕过 AudioService 直接抢占麦克风。
+10. 页面不得直接访问底层驱动。
+11. 不得使用整屏复杂 bitmap 作为 UI 主体。
+12. Footer 长文本滚动 P0 不强制实现，允许先截断或分段轮播。
 
-- Page 直接访问底层 Driver。
-- Button 回调直接操作 LVGL。
-- esp_timer 回调直接操作 LVGL。
-- Wi-Fi 回调直接操作页面。
-- Controller 直接操作 codec、mic、speaker。
-- ChatPage 直接访问 WebSocket 或云端 API。
-
-## 4. 事件规则
-
-所有外部输入都必须转换为 AppEvent：按键、传感器、RTC、Wi-Fi、AI、音频、游戏操作均进入 EventBus。页面只响应事件和状态，不直接轮询硬件。
-
-## 5. UI 规则
-
-- 屏幕固定为 400×300 横屏。
-- 仅使用 1bit 黑白视觉。
-- 禁止依赖灰阶、渐变、透明、阴影、抗锯齿细节。
-- 中文正文最小字号 16px。
-- 普通边框 2px，重点边框 3px。
-- 每页最多一个主要插画元素。
-- 角色 sprite 建议 64×64 或 96×96。
-- 动画帧数建议 2-4 帧。
-- 不使用整屏复杂 bitmap 作为 UI 主体。
-
-## 6. 按键规则
-
-底层采用 `espressif/button`。项目层封装 `ButtonService`。
-
-| 按键 | 操作 | AppEvent | 行为 |
-|---|---|---|---|
-| KEY | 短按 | `APP_EVENT_KEY_SHORT` | 当前页面主操作 |
-| KEY | 长按 | `APP_EVENT_KEY_LONG` | 当前页面增强操作 |
-| BOOT | 短按 | `APP_EVENT_BOOT_BACK` | 返回上一级 |
-| BOOT | 长按 | `APP_EVENT_BOOT_CHAT` | 进入 Chat |
-| BOOT | 双击 | `APP_EVENT_BOOT_HOME` | 返回 Home |
-
-Button 回调中只允许投递 AppEvent。
-
-## 7. AI 规则
-
-真实 AI 后端为自研 Pixel Soul Cloud，不接入小智作为目标后端。
-
-设备端必须使用：
+## 推荐工程模块
 
 ```text
-AIService -> AIClient -> MockAIClient / CustomCloudAIClient
+firmware/
+  main/
+  components/
+    app_event_bus/
+    app_button_service/
+    app_page_manager/
+    app_chat_overlay/
+    app_ai_service/
+    app_audio_service/
+    app_wake_word_service/
+    app_display_service/
+    app_ui/
+    app_sensor_service/
+    app_rtc_service/
+    app_storage_service/
+    app_network_service/
 ```
 
-P0 使用 `MockAIClient`。P3 使用 `CustomCloudAIClient` 对接 Pixel Soul Cloud。ChatController 和 ChatPage 不允许感知具体 AI 后端。
+## P0 开发目标
 
-## 8. 云端规则
+P0 不接真实云端、不做真实唤醒词、不做完整音频流。P0 只要求：
 
-云端采用分阶段实现：
+- 三主页面可显示。
+- BOOT 单击可翻页。
+- BOOT 双击可回 Home。
+- BOOT 长按可打开 AI Footer。
+- AI Footer 可模拟 `LISTENING -> THINKING -> SPEAKING -> RESULT`。
+- Game 页 KEY 单击得分。
+- UI 在 1bit 屏上清晰可读。
 
-- Cloud P0：Mock WebSocket Server。
-- Cloud P1：文本 LLM。
-- Cloud P2：非流式语音 ASR + LLM + TTS。
-- Cloud P3：流式语音。
+## 禁止事项
 
-第三方 AI API Key 禁止写入 ESP32 固件，必须保存在云端。
-
-## 9. 提交规则
-
-每次新增功能必须检查：是否符合 PRD、UI_SPEC、是否绕过 PageManager / EventBus / Service 层、是否需要更新验收标准或风险登记表、是否扩大 MVP 范围。
+- 禁止把 Chat 重新实现为独立页面，除非先更新 PRD 和 Decisions。
+- 禁止在 ESP32 固件中明文保存第三方 AI API Key。
+- 禁止 P0 阶段直接实现复杂流式 ASR/LLM/TTS。
+- 禁止为了视觉效果引入灰阶、渐变、阴影、复杂抗锯齿依赖。
