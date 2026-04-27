@@ -1,0 +1,72 @@
+ *  正在执行任务: C:\Espressif\tools\python\v5.5.3\venv\Scripts\python.exe D:\Tools\ESP-IDF\v5.5.3\esp-idf\components\esptool_py\esptool\esptool.py -p COM6 -b 460800 --before default_reset --after hard_reset --chip esp32s3 write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB 0x0 boor.bin 0x20000 pixel_soul_manga.bin 0x8000 partition_table/partition-table.bin 0xf000 ota_data_initial.bin 
+
+esptool.py v4.12.dev1
+Serial port COM6
+Connecting...
+Chip is ESP32-S3 (QFN56) (revision v0.2)
+Features: WiFi, BLE, Embedded PSRAM 8MB (AP_3v3)
+Crystal is 40MHz
+USB mode: USB-Serial/JTAG
+MAC: 44:1b:f6:8f:08:54
+Uploading stub...
+Running stub...
+Stub running...
+Changing baud rate to 460800
+Changed.
+Configuring flash size...
+Flash will be erased from 0x00000000 to 0x00005fff...
+Flash will be erased from 0x00020000 to 0x0009afff...
+Flash will be erased from 0x00008000 to 0x00008fff...
+Flash will be erased from 0x0000f000 to 0x00010fff...
+SHA digest in image updated
+Compressed 22272 bytes to 14237...
+Wrote 22272 bytes (14237 compressed) at 0x00000000 in 0.3 seconds (effective 553.0 kbit/s)...
+Hash of data verified.
+Compressed 499888 bytes to 295970...
+Wrote 499888 bytes (295970 compressed) at 0x00020000 in 3.5 seconds (effective 1132.7 kbit/s)...
+Hash of data verified.
+Compressed 3072 bytes to 169...
+Wrote 3072 bytes (169 compressed) at 0x00008000 in 0.1 seconds (effective 231.8 kbit/s)...
+Hash of data verified.
+Compressed 8192 bytes to 31...
+Wrote 8192 bytes (31 compressed) at 0x0000f000 in 0.1 seconds (effective 596.3 kbit/s)...
+Hash of data verified.
+
+Leaving...
+Hard resetting via RTS pin...
+
+ *  正在执行任务: C:\Espressif\tools\ninja\1.12.1\ninja.EXE  
+
+[1/4] C:\WINDOWS\system32\cmd.exe /C "cd /D D:\Tools\ESP-IDF\projects\pixel-soul-manga-esp32\build\esp-idf\esptool_py && C:\Espressif\tools\python\v5.5.3\...IDF/projects/pixel-soul-manga-esp32/build/partition_table/partition-table.bin D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/pixe
+pixel_soul_manga.bin binary size 0x7a0b0 bytes. Smallest app partition is 0x280000 bytes. 0x205f50 bytes (81%) free.
+[2/4] Performing build step for 'bootloader'
+[1/1] C:\WINDOWS\system32\cmd.exe /C "cd /D D:\Tools\ESP-IDF\projects\pixel-soul-manga-esp32\build\bootloader\esp-idf\esptool_py && C:\Espressif\tools\python\v5.5.3\venv\Scripts\python.exe D:/Tools/ESP-IDF/v5.5.3/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 projects/pixel-soul-manga-esp32/build/bootloader/bootloader.bin"
+Bootloader binary size 0x5700 bytes. 0x2900 bytes (32%) free.
+[4/4] Completed 'bootloader'
+
+ *  正在执行任务: C:\Espressif\tools\python\v5.5.3\venv\Scripts\python.exe D:\Tools\ESP-IDF\v5.5.3\esp-idf\tools\idf_size.py d:\Tools\ESP-IDF\projects\pixel-soul-manga-esp32\build\pixel_soul_manga.map 
+
+                            Memory Type Usage Summary
+┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┓
+┃ Memory Type/Section ┃ Used [bytes] ┃ Used [%] ┃ Remain [bytes] ┃ Total [bytes] ┃
+┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━┩
+│ Flash Code          │       333986 │          │                │               │
+│    .text            │       333986 │          │                │               │
+│ DIRAM               │       110331 │    32.28 │         231429 │        341760 │
+│    .text            │        59727 │    17.48 │                │               │
+│    .bss             │        36288 │    10.62 │                │               │
+│    .data            │        14316 │     4.19 │                │               │
+│ Flash Data          │        75324 │          │                │               │
+│    .rodata          │        75068 │          │                │               │
+│    .appdesc         │          256 │          │                │               │
+│ IRAM                │        16384 │    100.0 │              0 │         16384 │
+│    .text            │        15356 │    93.73 │                │               │
+│    .vectors         │         1028 │     6.27 │                │               │
+│ RTC SLOW            │           32 │     0.39 │           8160 │          8192 │
+│    .force_slow      │           32 │     0.39 │                │               │
+│ RTC FAST            │           24 │     0.29 │           8168 │          8192 │
+│    .rtc_reserved    │           24 │     0.29 │                │               │
+└─────────────────────┴──────────────┴──────────┴────────────────┴───────────────┘
+Total image size: 499769 bytes (.bin may be padded larger)
+Note: The reported total sizes may be smaller than those in the technical reference manual due to reserved memory and application configuration. The total flash size available for the application is not included by default, as it cannot be reliably determined due to the presence of other data 
+like the bootloader, partition table, and application partition size.

@@ -22,3 +22,30 @@
 ## v0.1
 
 - 冻结 MVP PRD、UI 规范、验收标准和初版文档包。
+
+---
+
+## Day 2 - Product App Shell
+
+### Added
+
+- Added `app_types` for shared application types.
+- Added `app_event_bus` with FreeRTOS Queue based event dispatching.
+- Added `app_button_service` using `espressif/button`.
+- Added `app_display_service` for RLCD + LVGL initialization.
+- Added `app_ui` with persistent shell layout.
+- Added `app_page_manager` for Home / Chat / Game / Info navigation.
+- Added `app_core` as the product application entry module.
+
+### Changed
+
+- Simplified `app_main.c` to start the production app through `app_core_start()`.
+- Moved page type definitions out of UI layer.
+- Improved LVGL lock handling by returning lock success/failure.
+
+### Verified
+
+- Build passed.
+- Flash succeeded.
+- App partition has sufficient free space.
+- Day 2 page navigation is ready for Day 3 UI development.

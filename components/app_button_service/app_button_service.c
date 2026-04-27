@@ -1,0 +1,100 @@
+#include "app_button_service.h"
+
+#include "app_config.h"
+#include "app_event_bus.h"
+#include "button_gpio.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "iot_button.h"
+
+static const char *TAG = "button_service";
+static button_handle_t s_key_button;
+static button_handle_t s_boot_button;
+
+static void post_button_event(app_event_type_t type)
+{
+    app_event_t event = {
+        .type = type,
+        .timestamp_ms = esp_timer_get_time() / 1000,
+    };
+
+    esp_err_t ret = app_event_bus_post(&event);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "post button event failed: %s", esp_err_to_name(ret));
+    }
+}
+
+static void key_single_click_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    post_button_event(APP_EVENT_KEY_SHORT);
+}
+
+static void key_long_press_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    post_button_event(APP_EVENT_KEY_LONG);
+}
+
+static void boot_single_click_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    post_button_event(APP_EVENT_BOOT_BACK);
+}
+
+static void boot_long_press_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    post_button_event(APP_EVENT_BOOT_CHAT);
+}
+
+static void boot_double_click_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    post_button_event(APP_EVENT_BOOT_HOME);
+}
+
+static esp_err_t create_gpio_button(int gpio_num, button_handle_t *out_button)
+{
+    const button_config_t button_cfg = {
+        .long_press_time = APP_BUTTON_LONG_PRESS_MS,
+        .short_press_time = APP_BUTTON_DOUBLE_CLICK_MS,
+    };
+    const button_gpio_config_t gpio_cfg = {
+        .gpio_num = gpio_num,
+        .active_level = 0,
+        .enable_power_save = false,
+        .disable_pull = false,
+    };
+
+    return iot_button_new_gpio_device(&button_cfg, &gpio_cfg, out_button);
+}
+
+esp_err_t app_button_service_init(void)
+{
+    esp_err_t ret = create_gpio_button(APP_GPIO_KEY, &s_key_button);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "create KEY failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+    ret = create_gpio_button(APP_GPIO_BOOT_KEY, &s_boot_button);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "create BOOT failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
+
+    ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_SINGLE_CLICK, NULL, key_single_click_cb, NULL));
+    ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_START, NULL, key_long_press_cb, NULL));
+    ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_SINGLE_CLICK, NULL, boot_single_click_cb, NULL));
+    ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_LONG_PRESS_START, NULL, boot_long_press_cb, NULL));
+    ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_DOUBLE_CLICK, NULL, boot_double_click_cb, NULL));
+
+    ESP_LOGI(TAG, "button service init ok");
+    return ESP_OK;
+}

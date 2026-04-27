@@ -6,15 +6,15 @@ Pixel Soul Manga 是一个面向个人开发求职作品的端云协同嵌入式
 
 ## 当前版本
 
-| 项目 | 内容 |
-|---|---|
-| 文档版本 | v0.4-cn |
-| 状态 | 中文架构基线 |
-| 产品版本 | MVP v0.1 |
-| 硬件平台 | ESP32-S3-RLCD-4.2 类设备 |
-| 屏幕 | 400×300 横屏，1bit 黑白 |
-| 输入 | KEY + BOOT_KEY |
-| AI 后端 | 自研 Pixel Soul Cloud |
+| 项目    | 内容                    |
+| ----- | --------------------- |
+| 文档版本  | v0.4-cn               |
+| 状态    | 中文架构基线                |
+| 产品版本  | MVP v0.1              |
+| 硬件平台  | ESP32-S3-RLCD-4.2 类设备 |
+| 屏幕    | 400×300 横屏，1bit 黑白    |
+| 输入    | KEY + BOOT_KEY        |
+| AI 后端 | 自研 Pixel Soul Cloud   |
 
 ## MVP 页面
 
@@ -25,28 +25,28 @@ Pixel Soul Manga 是一个面向个人开发求职作品的端云协同嵌入式
 
 ## 全局按键规则
 
-| 按键 | 操作 | 全局含义 |
-|---|---|---|
-| KEY | 短按 | 当前页面主操作 |
-| KEY | 长按 | 当前页面增强操作 |
-| BOOT_KEY | 短按 | 返回上一级 |
-| BOOT_KEY | 长按 | 进入 Chat |
-| BOOT_KEY | 双击 | 返回 Home |
+| 按键       | 操作  | 全局含义     |
+| -------- | --- | -------- |
+| KEY      | 短按  | 当前页面主操作  |
+| KEY      | 长按  | 当前页面增强操作 |
+| BOOT_KEY | 短按  | 返回上一级    |
+| BOOT_KEY | 长按  | 进入 Chat  |
+| BOOT_KEY | 双击  | 返回 Home  |
 
 ## 文档入口
 
-| 文档 | 说明 |
-|---|---|
-| `docs/PRD.md` | 产品需求文档 |
-| `docs/TECHNICAL_DESIGN.md` | 设备端全局技术架构 |
-| `docs/CLOUD_ARCHITECTURE.md` | 自研云端架构 |
-| `docs/CLOUD_PROTOCOL.md` | ESP32 与云端 WebSocket 协议 |
-| `docs/CLOUD_API.md` | 云端 HTTP / WebSocket API 草案 |
-| `docs/UI_SPEC.md` | 1bit UI 设计规范 |
-| `docs/ACCEPTANCE.md` | 验收标准 |
-| `docs/RISK_REGISTER.md` | 风险登记表 |
-| `docs/DECISIONS.md` | 架构决策记录 |
-| `AGENTS.md` | 给 Codex / 开发工程师的实施约束 |
+| 文档                           | 说明                         |
+| ---------------------------- | -------------------------- |
+| `docs/PRD.md`                | 产品需求文档                     |
+| `docs/TECHNICAL_DESIGN.md`   | 设备端全局技术架构                  |
+| `docs/CLOUD_ARCHITECTURE.md` | 自研云端架构                     |
+| `docs/CLOUD_PROTOCOL.md`     | ESP32 与云端 WebSocket 协议     |
+| `docs/CLOUD_API.md`          | 云端 HTTP / WebSocket API 草案 |
+| `docs/UI_SPEC.md`            | 1bit UI 设计规范               |
+| `docs/ACCEPTANCE.md`         | 验收标准                       |
+| `docs/RISK_REGISTER.md`      | 风险登记表                      |
+| `docs/DECISIONS.md`          | 架构决策记录                     |
+| `AGENTS.md`                  | 给 Codex / 开发工程师的实施约束       |
 
 ## 推荐开发顺序
 
@@ -64,3 +64,23 @@ Pixel Soul Manga 是一个面向个人开发求职作品的端云协同嵌入式
 - 音频必须统一通过 `AudioService`。
 - AI 必须通过 `AIService` 和 `AIClient` 抽象，不允许页面直接调用云端。
 - P0 阶段必须使用 `MockAIClient` 跑通产品闭环，真实云端 AI 不阻塞 P0。
+
+## Current Status
+
+### Day 2 Completed
+
+The project has completed the product app shell baseline.
+
+Implemented:
+
+- ESP-IDF project structure
+- LVGL/RLCD display initialization
+- KEY / BOOT_KEY input service
+- AppEvent bus
+- Page manager
+- Home / Chat / Game / Info skeleton pages
+- Persistent UI shell with status bar, content area, and footer bar
+
+Next:
+
+- Day 3: implement 1-bit static UI layout for all MVP pages.

@@ -1,0 +1,13 @@
+# Target labels
+ bootloader
+# Source files and their labels
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/CMakeFiles/bootloader
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/CMakeFiles/bootloader.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/CMakeFiles/bootloader-complete.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/bootloader-prefix/src/bootloader-stamp/bootloader-build.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/bootloader-prefix/src/bootloader-stamp/bootloader-configure.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/bootloader-prefix/src/bootloader-stamp/bootloader-download.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/bootloader-prefix/src/bootloader-stamp/bootloader-install.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/bootloader-prefix/src/bootloader-stamp/bootloader-mkdir.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/bootloader-prefix/src/bootloader-stamp/bootloader-patch.rule
+D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/bootloader-prefix/src/bootloader-stamp/bootloader-update.rule
