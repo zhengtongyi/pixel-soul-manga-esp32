@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(idf.py build *)",
+      "Read(//c/Users/ZTY/.espressif/**)",
+      "Bash(python3 d:/Tools/ESP-IDF/v5.5.3/esp-idf/tools/idf.py build)",
+      "Bash(cmd.exe /c \"D:\\\\Tools\\\\ESP-IDF\\\\v5.5.3\\\\esp-idf\\\\export.bat && idf.py build\")",
+      "Bash(powershell.exe -Command \"& 'C:\\\\Espressif\\\\tools\\\\Microsoft.v5.5.3.PowerShell_profile.ps1'; Set-Location 'd:\\\\Tools\\\\ESP-IDF\\\\projects\\\\pixel-soul-manga-esp32'; idf.py build\")",
+      "Bash(powershell.exe -Command \"& 'C:\\\\Espressif\\\\tools\\\\Microsoft.v5.5.3.PowerShell_profile.ps1'; Set-Location 'd:\\\\Tools\\\\ESP-IDF\\\\projects\\\\pixel-soul-manga-esp32'; idf.py build 2>&1 | Out-File -FilePath 'd:\\\\Tools\\\\ESP-IDF\\\\projects\\\\pixel-soul-manga-esp32\\\\build_log.txt' -Encoding UTF8\")",
+      "Bash(powershell.exe -File C:\\\\Users\\\\ZTY\\\\AppData\\\\Local\\\\Temp\\\\build.ps1)",
+      "Bash(powershell.exe -NoProfile -Command \"& { . 'C:\\\\Espressif\\\\tools\\\\Microsoft.v5.5.3.PowerShell_profile.ps1'; idf.py build }\")",
+      "Bash(powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"d:\\\\Tools\\\\ESP-IDF\\\\projects\\\\pixel-soul-manga-esp32\\\\build_check.ps1\")"
+    ]
+  }
+}

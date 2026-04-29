@@ -8,7 +8,10 @@ extern "C" {
 #endif
 
 esp_err_t app_page_manager_init(void);
-void app_page_manager_handle_event(const app_event_t *event);
+
+void app_page_manager_next_page(void);
+void app_page_manager_go_home(void);
+void app_page_manager_handle_key_button(app_button_action_t action);
 
 #ifdef __cplusplus
 }

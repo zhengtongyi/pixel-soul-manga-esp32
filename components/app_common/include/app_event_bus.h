@@ -12,11 +12,12 @@ extern "C" {
 typedef enum {
     APP_EVENT_NONE = 0,
 
-    APP_EVENT_KEY_SHORT,
-    APP_EVENT_KEY_LONG,
-    APP_EVENT_BOOT_NEXT_PAGE,
-    APP_EVENT_BOOT_AI_CHAT,
-    APP_EVENT_BOOT_HOME,
+    // Raw input events
+    APP_EVENT_BUTTON,
+
+    // Business events
+    APP_EVENT_NAV_NEXT_PAGE,
+    APP_EVENT_NAV_HOME,
     APP_EVENT_AI_ACTIVATE,
 
     APP_EVENT_PAGE_CHANGED,
@@ -37,9 +38,33 @@ typedef enum {
     APP_EVENT_NETWORK_DISCONNECTED,
 } app_event_type_t;
 
+typedef enum {
+    APP_BUTTON_ID_NONE = 0,
+    APP_BUTTON_ID_KEY,
+    APP_BUTTON_ID_BOOT,
+} app_button_id_t;
+
+typedef enum {
+    APP_BUTTON_ACTION_NONE = 0,
+    APP_BUTTON_ACTION_SINGLE_CLICK,
+    APP_BUTTON_ACTION_DOUBLE_CLICK,
+    APP_BUTTON_ACTION_LONG_PRESS,
+    APP_BUTTON_ACTION_LONG_HOLD,
+} app_button_action_t;
+
+typedef struct {
+    app_button_id_t id;
+    app_button_action_t action;
+} app_button_event_t;
+
 typedef struct {
     app_event_type_t type;
     int64_t timestamp_ms;
+
+    union {
+        app_button_event_t button;
+    } payload;
+
     /*
      * EventBus does not own this pointer and does not deep-copy payload data.
      * Use NULL, static storage, or objects whose lifetime outlives delivery.
@@ -54,6 +79,8 @@ esp_err_t app_event_bus_init(void);
 esp_err_t app_event_bus_post(const app_event_t *event);
 bool app_event_bus_receive(app_event_t *event, uint32_t timeout_ms);
 const char *app_event_type_to_str(app_event_type_t type);
+const char *app_button_action_to_str(app_button_action_t action);
+const char *app_button_id_to_str(app_button_id_t id);
 
 #ifdef __cplusplus
 }

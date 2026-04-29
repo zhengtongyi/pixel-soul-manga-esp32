@@ -93,18 +93,23 @@ Info --BOOT_SINGLE--> Home
 
 ### 4.2 BOOT 事件映射
 
-| Button 事件 | AppEvent | 行为 |
-|---|---|---|
-| Single Click | `APP_EVENT_BOOT_NEXT_PAGE` | 下一页 |
-| Double Click | `APP_EVENT_BOOT_HOME` | 返回 Home |
-| Long Press Start | `APP_EVENT_BOOT_AI_CHAT` | 打开 AI Footer |
+ButtonService 只上报原始按键事件，BOOT 按键的业务映射由 AppCore Dispatcher 完成：
+
+| Button 事件 | 原始事件 | AppCore 映射 | 行为 |
+|---|---|---|---|
+| Single Click | `APP_EVENT_BUTTON { BOOT, SINGLE_CLICK }` | `APP_EVENT_NAV_NEXT_PAGE` | 下一页 |
+| Double Click | `APP_EVENT_BUTTON { BOOT, DOUBLE_CLICK }` | `APP_EVENT_NAV_HOME` | 返回 Home |
+| Long Press Start | `APP_EVENT_BUTTON { BOOT, LONG_PRESS }` | `APP_EVENT_AI_ACTIVATE` | 打开 AI Footer |
 
 ### 4.3 KEY 事件映射
 
-| Button 事件 | AppEvent | 行为 |
-|---|---|---|
-| Single Click | `APP_EVENT_KEY_ACTION` | 当前页面主操作 |
-| Long Press Start | `APP_EVENT_KEY_LONG_ACTION` | 当前页面增强操作 |
+ButtonService 只上报原始按键事件，KEY 动作由 PageManager 根据当前页面处理：
+
+| Button 事件 | 原始事件 | 消费方 | 行为 |
+|---|---|---|---|
+| Single Click | `APP_EVENT_BUTTON { KEY, SINGLE_CLICK }` | PageManager | Game 页：增加功德 |
+| Long Press Start | `APP_EVENT_BUTTON { KEY, LONG_PRESS }` | PageManager | Game 页：增加功德 |
+| Long Press Hold | `APP_EVENT_BUTTON { KEY, LONG_HOLD }` | PageManager | Game 页：增加功德 |
 
 ## 5. EventBus 事件模型
 
@@ -112,20 +117,16 @@ Info --BOOT_SINGLE--> Home
 typedef enum {
     APP_EVENT_NONE = 0,
 
-    APP_EVENT_KEY_ACTION,
-    APP_EVENT_KEY_LONG_ACTION,
+    // Raw input events
+    APP_EVENT_BUTTON,
 
-    APP_EVENT_BOOT_NEXT_PAGE,
-    APP_EVENT_BOOT_HOME,
-    APP_EVENT_BOOT_AI_CHAT,
-
-    APP_EVENT_WAKE_WORD_DETECTED,
+    // Business events
+    APP_EVENT_NAV_NEXT_PAGE,
+    APP_EVENT_NAV_HOME,
     APP_EVENT_AI_ACTIVATE,
 
     APP_EVENT_PAGE_CHANGED,
 
-    APP_EVENT_AI_OVERLAY_OPEN,
-    APP_EVENT_AI_OVERLAY_CLOSE,
     APP_EVENT_AI_LISTENING,
     APP_EVENT_AI_UPLOADING,
     APP_EVENT_AI_THINKING,
@@ -134,15 +135,36 @@ typedef enum {
     APP_EVENT_AI_DONE,
     APP_EVENT_AI_ERROR,
 
-    APP_EVENT_RTC_TICK,
-    APP_EVENT_SENSOR_UPDATED,
-    APP_EVENT_WIFI_CONNECTED,
-    APP_EVENT_WIFI_DISCONNECTED,
-    APP_EVENT_AUDIO_PLAY_START,
     APP_EVENT_AUDIO_PLAY_DONE,
-    APP_EVENT_GAME_HIT,
-    APP_EVENT_GAME_COMBO,
+    APP_EVENT_SENSOR_UPDATED,
+    APP_EVENT_NETWORK_CONNECTED,
+    APP_EVENT_NETWORK_DISCONNECTED,
 } app_event_type_t;
+```
+
+### 事件流
+
+```text
+ButtonService
+  -> APP_EVENT_BUTTON { id, action }
+
+AppCore Dispatcher
+  -> BOOT single click -> APP_EVENT_NAV_NEXT_PAGE -> PageManager
+  -> BOOT double click -> APP_EVENT_NAV_HOME -> PageManager
+  -> BOOT long press   -> APP_EVENT_AI_ACTIVATE -> ChatOverlayController
+  -> KEY actions       -> PageManager handle_key_button()
+
+PageManager
+  -> next_page()
+  -> go_home()
+  -> handle_key_button()
+
+ChatOverlayController
+  -> activate()
+  -> close()
+  -> set_reply_text()
+  -> done()
+  -> error()
 ```
 
 ## 6. AI 激活统一入口
@@ -150,15 +172,18 @@ typedef enum {
 BOOT 长按和唤醒词都应进入统一事件：
 
 ```text
-APP_EVENT_BOOT_AI_CHAT
-APP_EVENT_WAKE_WORD_DETECTED
+APP_EVENT_BUTTON { BOOT, LONG_PRESS }
+APP_EVENT_WAKE_WORD_DETECTED (future P2)
         ↓
-APP_EVENT_AI_ACTIVATE
+APP_EVENT_AI_ACTIVATE (mapped by AppCore)
         ↓
-ChatOverlayController.open()
+ChatOverlayController.activate()
 ```
 
-这样 ChatOverlayController 不关心用户是通过按键还是语音唤醒。
+ChatOverlayController 不关心用户是通过按键还是语音唤醒。
+
+P2 Future: WakeWordService may emit APP_EVENT_WAKE_WORD_DETECTED.
+AppCore should map it to APP_EVENT_AI_ACTIVATE.
 
 ## 7. ChatOverlayController
 

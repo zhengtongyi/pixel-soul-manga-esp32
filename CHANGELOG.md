@@ -13,7 +13,21 @@
 - 新增 FooterBar 全局底栏实现，支持默认页面提示与 AI Footer 文本显示。
 - 新增 Home / Game / Info 三主页面静态 1bit UI。
 
-### 更新
+### 变更
+
+- Refined event-driven architecture from responsibility-chain handling to explicit dispatching.
+- ButtonService now reports raw app-level button events only.
+- AppCore now maps BOOT button actions to navigation / AI activation business events.
+- PageManager and ChatOverlayController now expose explicit action APIs.
+
+### 移除
+
+- Removed old button-derived business events:
+  - APP_EVENT_KEY_SHORT
+  - APP_EVENT_KEY_LONG
+  - APP_EVENT_BOOT_NEXT_PAGE
+  - APP_EVENT_BOOT_HOME
+  - APP_EVENT_BOOT_AI_CHAT
 
 - 页面结构从 `Home / Chat / Game / Info` 调整为 `Home / Game / Info + AI Footer`。
 - `BOOT` 交互更新为：单击下一页、双击 Home、长按 AI。

@@ -68,42 +68,77 @@ bool app_event_bus_receive(app_event_t *event, uint32_t timeout_ms)
 const char *app_event_type_to_str(app_event_type_t type)
 {
     switch (type) {
-    case APP_EVENT_KEY_SHORT:
-        return "KEY_SHORT";
-    case APP_EVENT_KEY_LONG:
-        return "KEY_LONG";
-    case APP_EVENT_BOOT_NEXT_PAGE:
-        return "BOOT_NEXT_PAGE";
-    case APP_EVENT_BOOT_AI_CHAT:
-        return "BOOT_AI_CHAT";
-    case APP_EVENT_BOOT_HOME:
-        return "BOOT_HOME";
+    case APP_EVENT_NONE:
+        return "APP_EVENT_NONE";
+    case APP_EVENT_BUTTON:
+        return "APP_EVENT_BUTTON";
+
+    case APP_EVENT_NAV_NEXT_PAGE:
+        return "APP_EVENT_NAV_NEXT_PAGE";
+    case APP_EVENT_NAV_HOME:
+        return "APP_EVENT_NAV_HOME";
     case APP_EVENT_AI_ACTIVATE:
-        return "AI_ACTIVATE";
+        return "APP_EVENT_AI_ACTIVATE";
+
     case APP_EVENT_PAGE_CHANGED:
-        return "PAGE_CHANGED";
+        return "APP_EVENT_PAGE_CHANGED";
+
     case APP_EVENT_AI_LISTENING:
-        return "AI_LISTENING";
+        return "APP_EVENT_AI_LISTENING";
     case APP_EVENT_AI_UPLOADING:
-        return "AI_UPLOADING";
+        return "APP_EVENT_AI_UPLOADING";
     case APP_EVENT_AI_THINKING:
-        return "AI_THINKING";
+        return "APP_EVENT_AI_THINKING";
     case APP_EVENT_AI_SPEAKING:
-        return "AI_SPEAKING";
+        return "APP_EVENT_AI_SPEAKING";
     case APP_EVENT_AI_REPLY_TEXT:
-        return "AI_REPLY_TEXT";
+        return "APP_EVENT_AI_REPLY_TEXT";
     case APP_EVENT_AI_DONE:
-        return "AI_DONE";
+        return "APP_EVENT_AI_DONE";
     case APP_EVENT_AI_ERROR:
-        return "AI_ERROR";
+        return "APP_EVENT_AI_ERROR";
+
     case APP_EVENT_AUDIO_PLAY_DONE:
-        return "AUDIO_PLAY_DONE";
+        return "APP_EVENT_AUDIO_PLAY_DONE";
     case APP_EVENT_SENSOR_UPDATED:
-        return "SENSOR_UPDATED";
+        return "APP_EVENT_SENSOR_UPDATED";
     case APP_EVENT_NETWORK_CONNECTED:
-        return "NETWORK_CONNECTED";
+        return "APP_EVENT_NETWORK_CONNECTED";
     case APP_EVENT_NETWORK_DISCONNECTED:
-        return "NETWORK_DISCONNECTED";
+        return "APP_EVENT_NETWORK_DISCONNECTED";
+
+    default:
+        return "APP_EVENT_UNKNOWN";
+    }
+}
+
+const char *app_button_action_to_str(app_button_action_t action)
+{
+    switch (action) {
+    case APP_BUTTON_ACTION_NONE:
+        return "NONE";
+    case APP_BUTTON_ACTION_SINGLE_CLICK:
+        return "SINGLE_CLICK";
+    case APP_BUTTON_ACTION_DOUBLE_CLICK:
+        return "DOUBLE_CLICK";
+    case APP_BUTTON_ACTION_LONG_PRESS:
+        return "LONG_PRESS";
+    case APP_BUTTON_ACTION_LONG_HOLD:
+        return "LONG_HOLD";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+const char *app_button_id_to_str(app_button_id_t id)
+{
+    switch (id) {
+    case APP_BUTTON_ID_NONE:
+        return "NONE";
+    case APP_BUTTON_ID_KEY:
+        return "KEY";
+    case APP_BUTTON_ID_BOOT:
+        return "BOOT";
     default:
         return "UNKNOWN";
     }

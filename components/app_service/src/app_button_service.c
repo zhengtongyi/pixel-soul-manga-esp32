@@ -12,11 +12,15 @@ static button_handle_t s_key_button;
 static button_handle_t s_boot_button;
 static int64_t s_last_key_long_post_ms;
 
-static void post_button_event(app_event_type_t type)
+static void post_button_event(app_button_id_t id, app_button_action_t action)
 {
     app_event_t event = {
-        .type = type,
+        .type = APP_EVENT_BUTTON,
         .timestamp_ms = esp_timer_get_time() / 1000,
+        .payload.button = {
+            .id = id,
+            .action = action,
+        },
     };
 
     esp_err_t ret = app_event_bus_post(&event);
@@ -30,7 +34,7 @@ static void key_single_click_cb(void *button_handle, void *usr_data)
     (void)button_handle;
     (void)usr_data;
     ESP_LOGI(TAG, "KEY single click cb");
-    post_button_event(APP_EVENT_KEY_SHORT);
+    post_button_event(APP_BUTTON_ID_KEY, APP_BUTTON_ACTION_SINGLE_CLICK);
 }
 
 static void key_long_press_cb(void *button_handle, void *usr_data)
@@ -39,7 +43,7 @@ static void key_long_press_cb(void *button_handle, void *usr_data)
     (void)usr_data;
     ESP_LOGI(TAG, "KEY long press start cb");
     s_last_key_long_post_ms = esp_timer_get_time() / 1000;
-    post_button_event(APP_EVENT_KEY_LONG);
+    post_button_event(APP_BUTTON_ID_KEY, APP_BUTTON_ACTION_LONG_PRESS);
 }
 
 static void key_long_press_hold_cb(void *button_handle, void *usr_data)
@@ -54,28 +58,28 @@ static void key_long_press_hold_cb(void *button_handle, void *usr_data)
 
     s_last_key_long_post_ms = now_ms;
     ESP_LOGI(TAG, "KEY long press hold cb");
-    post_button_event(APP_EVENT_KEY_LONG);
+    post_button_event(APP_BUTTON_ID_KEY, APP_BUTTON_ACTION_LONG_HOLD);
 }
 
 static void boot_single_click_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
-    post_button_event(APP_EVENT_BOOT_NEXT_PAGE);
+    post_button_event(APP_BUTTON_ID_BOOT, APP_BUTTON_ACTION_SINGLE_CLICK);
 }
 
 static void boot_long_press_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
-    post_button_event(APP_EVENT_BOOT_AI_CHAT);
+    post_button_event(APP_BUTTON_ID_BOOT, APP_BUTTON_ACTION_LONG_PRESS);
 }
 
 static void boot_double_click_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
-    post_button_event(APP_EVENT_BOOT_HOME);
+    post_button_event(APP_BUTTON_ID_BOOT, APP_BUTTON_ACTION_DOUBLE_CLICK);
 }
 
 static esp_err_t create_gpio_button(int gpio_num, button_handle_t *out_button)

@@ -44,6 +44,11 @@ Home / Game / Info + 全局 AI Footer
 - 组件收敛已完成：`app_core` / `app_button_service` / `app_page_manager` / `app_chat_overlay_controller` 合并为 `app_service`。
 - 组件收敛已完成：`app_display_service` 合并到 `display`，`app_ui` 保持独立。
 - 最终 components 收敛为 `app_common` / `app_service` / `app_ui` / `display`。
+- Event model refined:
+  - ButtonService now emits only raw APP_EVENT_BUTTON input events.
+  - AppCore owns explicit event dispatching.
+  - PageManager and ChatOverlayController expose explicit action APIs.
+  - Removed old button-derived business events.
 
 ## 已完成验证
 

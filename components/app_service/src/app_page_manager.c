@@ -41,30 +41,6 @@ static void switch_to_next_page(void)
     }
 }
 
-static void handle_key_short(void)
-{
-    switch (s_current_page) {
-    case APP_PAGE_GAME:
-        app_ui_game_add_merit();
-        break;
-    case APP_PAGE_HOME:
-    case APP_PAGE_INFO:
-    default:
-        ESP_LOGI(TAG, "KEY_SHORT page action reserved");
-        break;
-    }
-}
-
-static void handle_boot_next_page(void)
-{
-    switch_to_next_page();
-}
-
-static void handle_boot_ai_chat(void)
-{
-    ESP_LOGI(TAG, "BOOT_AI_CHAT reserved for chat overlay");
-}
-
 esp_err_t app_page_manager_init(void)
 {
     s_current_page = APP_PAGE_HOME;
@@ -73,35 +49,32 @@ esp_err_t app_page_manager_init(void)
     return ESP_OK;
 }
 
-void app_page_manager_handle_event(const app_event_t *event)
+void app_page_manager_next_page(void)
 {
-    if (event == NULL) {
-        return;
-    }
+    switch_to_next_page();
+}
 
-    ESP_LOGI(TAG, "handle event: %s", app_event_type_to_str(event->type));
-    switch (event->type) {
-    case APP_EVENT_KEY_SHORT:
-        handle_key_short();
-        break;
-    case APP_EVENT_KEY_LONG:
+void app_page_manager_go_home(void)
+{
+    switch_to_page(APP_PAGE_HOME);
+}
+
+void app_page_manager_handle_key_button(app_button_action_t action)
+{
+    switch (action) {
+    case APP_BUTTON_ACTION_SINGLE_CLICK:
+    case APP_BUTTON_ACTION_LONG_PRESS:
+    case APP_BUTTON_ACTION_LONG_HOLD:
         if (s_current_page == APP_PAGE_GAME) {
             app_ui_game_add_merit();
         } else {
-            ESP_LOGI(TAG, "KEY_LONG reserved for page action");
+            ESP_LOGI(TAG, "KEY action reserved for page: %s",
+                     app_page_to_str(s_current_page));
         }
         break;
-    case APP_EVENT_BOOT_NEXT_PAGE:
-        handle_boot_next_page();
-        break;
-    case APP_EVENT_BOOT_AI_CHAT:
-    case APP_EVENT_AI_ACTIVATE:
-        handle_boot_ai_chat();
-        break;
-    case APP_EVENT_BOOT_HOME:
-        switch_to_page(APP_PAGE_HOME);
-        break;
+
     default:
+        ESP_LOGD(TAG, "ignore key action: %d", action);
         break;
     }
 }
