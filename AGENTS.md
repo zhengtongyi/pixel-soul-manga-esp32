@@ -63,7 +63,7 @@ firmware/
     app_event_bus/
     app_button_service/
     app_page_manager/
-    app_chat_overlay/
+    app_chat_overlay_controller/
     app_ai_service/
     app_audio_service/
     app_wake_word_service/
@@ -90,6 +90,7 @@ P0 不接真实云端、不做真实唤醒词、不做完整音频流。P0 只�
 ## 禁止事项
 
 - 禁止把 Chat 重新实现为独立页面，除非先更新 PRD 和 Decisions。
+- 禁止新增 `APP_PAGE_CHAT` 或任何有效独立 Chat 页面切换逻辑。
 - 禁止在 ESP32 固件中明文保存第三方 AI API Key。
 - 禁止 P0 阶段直接实现复杂流式 ASR/LLM/TTS。
 - 禁止为了视觉效果引入灰阶、渐变、阴影、复杂抗锯齿依赖。

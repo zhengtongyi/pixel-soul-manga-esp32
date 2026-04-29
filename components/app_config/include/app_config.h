@@ -13,7 +13,7 @@
 #define APP_GPIO_BOOT_KEY                0
 
 #define APP_BUTTON_DEBOUNCE_MS           30
-#define APP_BUTTON_SHORT_PRESS_MS        50
+#define APP_BUTTON_SHORT_PRESS_MS        80
 #define APP_BUTTON_DOUBLE_CLICK_MS       280
 #define APP_BUTTON_LONG_PRESS_MS         500
 #define APP_KEY_LONG_REPEAT_MS           180

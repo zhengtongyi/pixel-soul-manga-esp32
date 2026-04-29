@@ -1,4 +1,35 @@
-# Changelog
+# CHANGELOG
+
+## v0.5-interaction
+
+### 新增
+
+- 新增 AI Footer / ChatOverlay 交互模型。
+- 新增唤醒词入口：默认“你好，小智”。
+- 新增 WakeWordService 架构说明。
+- 新增 FooterBar 长文本显示策略：截断、分段轮播、水平滚动。
+- 新增 AI_ACTIVATE 统一事件入口。
+- 新增 ChatOverlay 状态机。
+- 新增 FooterBar 全局底栏实现，支持默认页面提示与 AI Footer 文本显示。
+- 新增 Home / Game / Info 三主页面静态 1bit UI。
+
+### 更新
+
+- 页面结构从 `Home / Chat / Game / Info` 调整为 `Home / Game / Info + AI Footer`。
+- `BOOT` 交互更新为：单击下一页、双击 Home、长按 AI。
+- `KEY` 更新为页面内操作键。
+- 事件命名收口为 `APP_EVENT_BOOT_NEXT_PAGE`、`APP_EVENT_BOOT_AI_CHAT`、`APP_EVENT_AI_ACTIVATE`。
+- ChatOverlay Mock 流程同步为 `LISTENING -> UPLOADING -> THINKING -> SPEAKING -> AI_REPLY_TEXT -> DONE`。
+- 云端协议补充 `display_text` / `speak_text` 长度约束。
+- 验收标准新增唤醒词、Footer 状态、长文本显示与按键冲突规则。
+- 风险清单新增唤醒词误触发、麦克风资源争用、Footer 滚动性能风险。
+
+### 决策
+
+- 独立 Chat 页面不进入 MVP。
+- AI 对话以底部 Footer Overlay 呈现。
+- 唤醒词与 BOOT 长按进入同一套 AI 激活流程。
+- Footer 长文本滚动不强制进入 P0，P0 可截断，P1 可分段轮播，P2 再实现滚动。
 
 ## v0.4-cn
 
@@ -23,29 +54,10 @@
 
 - 冻结 MVP PRD、UI 规范、验收标准和初版文档包。
 
----
-
-## Day 2 - Product App Shell
-
-### Added
-
-- Added `app_types` for shared application types.
-- Added `app_event_bus` with FreeRTOS Queue based event dispatching.
-- Added `app_button_service` using `espressif/button`.
-- Added `app_display_service` for RLCD + LVGL initialization.
-- Added `app_ui` with persistent shell layout.
-- Added `app_page_manager` for Home / Chat / Game / Info navigation.
-- Added `app_core` as the product application entry module.
-
-### Changed
-
-- Simplified `app_main.c` to start the production app through `app_core_start()`.
-- Moved page type definitions out of UI layer.
-- Improved LVGL lock handling by returning lock success/failure.
-
-### Verified
-
-- Build passed.
-- Flash succeeded.
-- App partition has sufficient free space.
-- Day 2 page navigation is ready for Day 3 UI development.
+Tested:
+- idf.py build passed
+- BOOT single click cycles Home -> Game -> Info -> Home
+- BOOT double click returns Home
+- BOOT long press opens AI Footer without changing page
+- AI Footer mock flow completed
+- Game KEY short/long press merit increment verified

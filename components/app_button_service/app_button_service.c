@@ -61,14 +61,14 @@ static void boot_single_click_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
-    post_button_event(APP_EVENT_BOOT_BACK);
+    post_button_event(APP_EVENT_BOOT_NEXT_PAGE);
 }
 
 static void boot_long_press_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
-    post_button_event(APP_EVENT_BOOT_CHAT);
+    post_button_event(APP_EVENT_BOOT_AI_CHAT);
 }
 
 static void boot_double_click_cb(void *button_handle, void *usr_data)

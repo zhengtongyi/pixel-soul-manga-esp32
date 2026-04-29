@@ -72,12 +72,14 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "KEY_SHORT";
     case APP_EVENT_KEY_LONG:
         return "KEY_LONG";
-    case APP_EVENT_BOOT_BACK:
-        return "BOOT_BACK";
-    case APP_EVENT_BOOT_CHAT:
-        return "BOOT_CHAT";
+    case APP_EVENT_BOOT_NEXT_PAGE:
+        return "BOOT_NEXT_PAGE";
+    case APP_EVENT_BOOT_AI_CHAT:
+        return "BOOT_AI_CHAT";
     case APP_EVENT_BOOT_HOME:
         return "BOOT_HOME";
+    case APP_EVENT_AI_ACTIVATE:
+        return "AI_ACTIVATE";
     case APP_EVENT_PAGE_CHANGED:
         return "PAGE_CHANGED";
     case APP_EVENT_AI_LISTENING:
@@ -88,6 +90,10 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "AI_THINKING";
     case APP_EVENT_AI_SPEAKING:
         return "AI_SPEAKING";
+    case APP_EVENT_AI_REPLY_TEXT:
+        return "AI_REPLY_TEXT";
+    case APP_EVENT_AI_DONE:
+        return "AI_DONE";
     case APP_EVENT_AI_ERROR:
         return "AI_ERROR";
     case APP_EVENT_AUDIO_PLAY_DONE:

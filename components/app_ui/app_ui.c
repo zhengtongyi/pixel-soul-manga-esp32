@@ -130,13 +130,6 @@ static lv_obj_t *ui_create_border_overlay(lv_obj_t *parent, int x, int y, int w,
     return border;
 }
 
-static lv_obj_t *ui_create_card(lv_obj_t *parent, int x, int y, int w, int h)
-{
-    lv_obj_t *card = ui_create_frame(parent, x, y, w, h);
-    lv_obj_set_style_pad_all(card, 6, 0);
-    return card;
-}
-
 static void ui_create_hline(lv_obj_t *parent, int x, int y, int w)
 {
     ui_create_filled_rect(parent, x, y, w, 2);
@@ -183,16 +176,6 @@ static lv_obj_t *ui_create_label_box_with_font(lv_obj_t *parent,
     return label;
 }
 
-static lv_obj_t *ui_create_label(lv_obj_t *parent, const char *text, int x, int y)
-{
-    return ui_create_label_with_font(parent, text, x, y, &pixel_soul_cn_20);
-}
-
-static lv_obj_t *ui_create_small_label(lv_obj_t *parent, const char *text, int x, int y)
-{
-    return ui_create_label_with_font(parent, text, x, y, &pixel_soul_cn_16);
-}
-
 static lv_obj_t *ui_create_center_label_with_font(lv_obj_t *parent, const char *text, const lv_font_t *font)
 {
     lv_obj_t *label = lv_label_create(parent);
@@ -206,38 +189,6 @@ static lv_obj_t *ui_create_center_label_with_font(lv_obj_t *parent, const char *
 static lv_obj_t *ui_create_center_label(lv_obj_t *parent, const char *text)
 {
     return ui_create_center_label_with_font(parent, text, &pixel_soul_cn_20);
-}
-
-static lv_obj_t *ui_create_invert_label(lv_obj_t *parent, const char *text, int x, int y, int w, int h)
-{
-    lv_obj_t *box = create_plain_obj(parent);
-    lv_obj_set_pos(box, x, y);
-    lv_obj_set_size(box, w, h);
-    lv_obj_set_style_bg_color(box, lv_color_black(), 0);
-    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(box, 0, 0);
-    lv_obj_set_style_radius(box, 0, 0);
-    lv_obj_set_style_pad_all(box, 2, 0);
-
-    lv_obj_t *label = lv_label_create(box);
-    lv_label_set_text(label, text);
-    lv_obj_set_style_text_color(label, lv_color_white(), 0);
-    ui_apply_font(label, &pixel_soul_cn_16);
-    lv_obj_center(label);
-
-    return box;
-}
-
-static void ui_draw_mascot_placeholder(lv_obj_t *parent, int x, int y)
-{
-    lv_obj_t *body = ui_create_card(parent, x + 20, y + 38, 64, 64);
-    lv_obj_set_style_border_width(body, 3, 0);
-    lv_obj_set_style_pad_all(body, 0, 0);
-
-    ui_create_filled_rect(parent, x + 24, y + 24, 18, 18);
-    ui_create_filled_rect(parent, x + 62, y + 24, 18, 18);
-    ui_create_small_label(parent, "o  o", x + 38, y + 58);
-    ui_create_small_label(parent, "w", x + 53, y + 76);
 }
 
 static void ui_draw_info_cat_image(lv_obj_t *parent, int x, int y)
@@ -407,25 +358,6 @@ static void render_home(lv_obj_t *parent)
     ui_create_label_with_font(env_card, "45%", 108, 55, &pixel_soul_cn_20);
 }
 
-static void render_chat(lv_obj_t *parent)
-{
-    lv_obj_t *user = ui_create_card(parent, 8, 8, 240, 60);
-    ui_create_invert_label(user, "YOU", 4, 4, 42, 20);
-    ui_create_label(user, "浼氫笅闆ㄥ悧?", 12, 30);
-
-    lv_obj_t *ai = ui_create_card(parent, 8, 80, 240, 60);
-    ui_create_invert_label(ai, "AI", 4, 4, 42, 20);
-    ui_create_label(ai, "璁板緱甯︿紴", 12, 30);
-
-    lv_obj_t *pet = ui_create_card(parent, 256, 8, 122, 150);
-    ui_draw_mascot_placeholder(pet, 8, 18);
-    ui_create_small_label(pet, "...", 80, 18);
-    ui_create_small_label(pet, "))", 90, 72);
-
-    lv_obj_t *status = ui_create_card(parent, 70, 170, 248, 34);
-    ui_create_center_label(status, "LISTENING...");
-}
-
 static void render_game(lv_obj_t *parent)
 {
     lv_obj_t *bg = lv_image_create(parent);
@@ -467,9 +399,6 @@ static void render_page_content(app_page_t page)
     switch (page) {
     case APP_PAGE_HOME:
         render_home(s_ui.content);
-        break;
-    case APP_PAGE_CHAT:
-        render_chat(s_ui.content);
         break;
     case APP_PAGE_GAME:
         render_game(s_ui.content);

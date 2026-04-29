@@ -8,7 +8,6 @@
 static const char *TAG = "page_manager";
 
 static app_page_t s_current_page = APP_PAGE_HOME;
-static app_page_t s_previous_page = APP_PAGE_HOME;
 
 static void switch_to_page(app_page_t page)
 {
@@ -28,11 +27,6 @@ static void switch_to_page(app_page_t page)
 
 static void switch_to_next_page(void)
 {
-    if (s_current_page == APP_PAGE_CHAT) {
-        switch_to_page(s_previous_page);
-        return;
-    }
-
     switch (s_current_page) {
     case APP_PAGE_HOME:
         switch_to_page(APP_PAGE_GAME);
@@ -55,27 +49,25 @@ static void handle_key_short(void)
         break;
     case APP_PAGE_HOME:
     case APP_PAGE_INFO:
-    case APP_PAGE_CHAT:
     default:
         ESP_LOGI(TAG, "KEY_SHORT page action reserved");
         break;
     }
 }
 
-static void handle_boot_back(void)
+static void handle_boot_next_page(void)
 {
     switch_to_next_page();
 }
 
-static void handle_boot_chat(void)
+static void handle_boot_ai_chat(void)
 {
-    ESP_LOGI(TAG, "BOOT_CHAT reserved for chat overlay");
+    ESP_LOGI(TAG, "BOOT_AI_CHAT reserved for chat overlay");
 }
 
 esp_err_t app_page_manager_init(void)
 {
     s_current_page = APP_PAGE_HOME;
-    s_previous_page = APP_PAGE_HOME;
     app_footer_bar_set_page(APP_PAGE_HOME);
     ESP_LOGI(TAG, "page manager init ok");
     return ESP_OK;
@@ -99,11 +91,12 @@ void app_page_manager_handle_event(const app_event_t *event)
             ESP_LOGI(TAG, "KEY_LONG reserved for page action");
         }
         break;
-    case APP_EVENT_BOOT_BACK:
-        handle_boot_back();
+    case APP_EVENT_BOOT_NEXT_PAGE:
+        handle_boot_next_page();
         break;
-    case APP_EVENT_BOOT_CHAT:
-        handle_boot_chat();
+    case APP_EVENT_BOOT_AI_CHAT:
+    case APP_EVENT_AI_ACTIVATE:
+        handle_boot_ai_chat();
         break;
     case APP_EVENT_BOOT_HOME:
         switch_to_page(APP_PAGE_HOME);
