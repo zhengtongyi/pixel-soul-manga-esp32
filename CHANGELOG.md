@@ -32,7 +32,7 @@
 - 页面结构从 `Home / Chat / Game / Info` 调整为 `Home / Game / Info + AI Footer`。
 - `BOOT` 交互更新为：单击下一页、双击 Home、长按 AI。
 - `KEY` 更新为页面内操作键。
-- 事件命名收口为 `APP_EVENT_BOOT_NEXT_PAGE`、`APP_EVENT_BOOT_AI_CHAT`、`APP_EVENT_AI_ACTIVATE`。
+- 事件模型收口为 `APP_EVENT_BUTTON` 原始输入事件，以及 `APP_EVENT_NAV_NEXT_PAGE`、`APP_EVENT_NAV_HOME`、`APP_EVENT_AI_ACTIVATE` 业务事件。
 - ChatOverlay Mock 流程同步为 `LISTENING -> UPLOADING -> THINKING -> SPEAKING -> AI_REPLY_TEXT -> DONE`。
 - 收敛 components 结构：应用公共层、应用服务层、UI 层和 display 层分离。
 - 云端协议补充 `display_text` / `speak_text` 长度约束。
