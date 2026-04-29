@@ -4,17 +4,21 @@
 
 当前文档基线：**v0.5-interaction**。
 
-## v0.5 核心变化
+## 快速开始
 
-本版本将原先的独立 Chat 页面调整为全局 **AI Footer / ChatOverlay**：
+```powershell
+& 'C:\Espressif\tools\Microsoft.v5.5.3.PowerShell_profile.ps1'
+idf.py build
+idf.py -p COMx flash monitor
+```
 
-- 主页面仅保留：`Home`、`Game`、`Info`。
-- `BOOT` 单击：下一页。
-- `BOOT` 双击：返回 Home。
-- `BOOT` 长按：打开底部 AI Footer，进入 `LISTENING...`。
-- 新增唤醒词入口：默认唤醒词为“你好，小智”，触发逻辑等同于 `BOOT` 长按。
-- AI 回复显示在底部 Footer 中，长文本采用截断、分段轮播或滚动显示策略。
-- `KEY` 根据当前页面执行页面内操作：Game 页得分/连击，Home/Info/AI Footer 在 P0 暂无操作。
+## 当前版本入口
+
+- 产品目标：`docs/PRD.md`
+- 技术架构：`docs/TECHNICAL_DESIGN.md`
+- UI 规范：`docs/UI_SPEC.md`
+- 验收标准：`docs/ACCEPTANCE.md`
+- 当前完成记录：`docs/PROGRESS.md`
 
 ## 文档目录
 
@@ -33,23 +37,8 @@ docs/
   DECISIONS.md
   RISK_REGISTER.md
   ARCHITECTURE.md
+  PROGRESS.md
+  LEGACY_CODE_INVENTORY.md
   diagrams/
+  ui/
 ```
-
-## 推荐开发顺序
-
-1. P0：固件产品壳闭环：DisplayService、ButtonService、EventBus、PageManager、AI Footer Mock。
-2. P1：接入真实本地外设数据：RTC、SHTC3、Info 状态。
-3. P2：音频与唤醒词：ES8311、ES7210、WakeWordService、Footer 文本轮播/滚动。
-4. P3：自研云端 AI：CustomCloudAIClient + Pixel Soul Cloud。
-
-## 文档状态
-
-v0.5-interaction 是新的交互基线。后续开发、Codex 协助与代码评审应以本版本文档为准。
-
-## Current Status
-
-- 固件主页面已收口为 `Home / Game / Info`，仓库内不保留有效独立 Chat 页面逻辑。
-- `FooterBar` 已作为全局底栏组件工作：默认显示页面操作提示，AI 激活时切换为 AI Footer。
-- `ChatOverlayController` 已接入 BOOT 长按，P0 Mock 流程为 `LISTENING -> UPLOADING -> THINKING -> SPEAKING -> AI 文本 -> DONE`。
-- Home/Game/Info 已具备 1bit 静态 UI；Game 页 KEY 单击/长按可触发功德增长与木鱼 hit/idle 反馈。

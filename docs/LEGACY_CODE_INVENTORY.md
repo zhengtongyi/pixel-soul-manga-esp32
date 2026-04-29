@@ -334,9 +334,9 @@
 - P0 不做复杂 AGC。
 - 不把旧 HTTP/WS 协议原样搬进 v0.5，必须适配 `AI Footer / ChatOverlay` 协议。
 
-## 风险与后续动作
+## 风险边界
 
-| 风险 | 等级 | 处理动作 |
+| 风险 | 等级 | 处理原则 |
 |---|---:|---|
 | 旧 Demo 流程与 v0.5 架构耦合冲突 | 高 | 只迁移服务能力，不迁移 Demo 主循环 |
 | 旧 ASR 协议与 AI Footer 协议不一致 | 高 | 先更新 `CustomCloudAIClient` 协议适配层 |
@@ -344,11 +344,4 @@
 | ASR 模型依赖重，部署门槛高 | 中高 | P0 保留 MockAI，P3 再接真实 Cloud ASR |
 | EventBus payload 生命周期风险 | 中 | Chat 文本事件接入前改固定 payload 或深拷贝 |
 | AGC 参数扩大调试变量 | 中 | 先固定已验证 16k/mono/16bit + 30dB + x4 基线 |
-
-下一步建议：
-
-1. Day 4 优先迁移 `NetworkService`，只接 Wi-Fi 状态和 Info 页显示。
-2. Day 5 再迁移 `AudioCaptureService`，保持 `16000 Hz / 1ch / 16-bit PCM`。
-3. Day 6 之后再把 `CustomCloudAIClient` 对齐当前 `docs/CLOUD_PROTOCOL.md`。
-4. 真实 ASR/LLM/TTS 接入前，先保留 MockAIClient，保证 UI 和交互稳定。
 

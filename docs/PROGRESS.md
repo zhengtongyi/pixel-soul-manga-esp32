@@ -1,0 +1,89 @@
+# Pixel Soul Manga ESP32 - Progress
+
+本文档用于记录项目已经完成的进展、已经完成的验证和每日完成记录。
+
+## 文档职责
+
+- `README.md` 只描述项目概况、快速开始、当前版本入口和文档索引。
+- `CHANGELOG.md` 只记录版本级变更。
+- `PROGRESS.md` 只记录已经完成的状态、每日完成记录和验证结果。
+- `docs/pixel_soul_14day_kanban.html` 作为任务清单模板，用于每天结合当前完成记录安排开发任务，不作为进度归档。
+- 架构、UI、验收标准、产品需求和云端协议分别维护在对应专项文档中。
+
+---
+
+## 当前阶段
+
+当前项目处于 **v0.5 Interaction Baseline** 阶段。
+
+核心架构已从早期四页面模型：
+
+```text
+Home / Chat / Game / Info
+```
+
+收口为当前 MVP 交互模型：
+
+```text
+Home / Game / Info + 全局 AI Footer
+```
+
+---
+
+## 当前已完成
+
+- 页面架构已收口为 `Home / Game / Info + 全局 AI Footer`。
+- 独立 Chat 页面已移除。
+- `FooterBar` 已成为全局底栏。
+- `ChatOverlayController` 已接入 AI Footer Mock。
+- `Home / Game / Info` 静态 1bit UI 已完成。
+- Game 页 KEY 单击/长按、功德增长、木鱼 hit/idle 已完成。
+- Day 1 既有代码资产盘点已完成，输出到 `docs/LEGACY_CODE_INVENTORY.md`。
+- Day 2 产品壳基础架构已完成。
+
+## 已完成验证
+
+- 实机 BOOT/KEY 验证已完成。
+- AI Footer Mock 验证已完成。
+- Game hit/idle 验证已完成。
+- 长时间运行验证已完成。
+- `idf.py build` 已通过。
+- BOOT 单击已验证：`Home -> Game -> Info -> Home`。
+- BOOT 双击已验证：返回 Home。
+- BOOT 长按已验证：打开 AI Footer 且不切换主页面。
+- Game KEY 单击/长按已验证：功德递增并触发木鱼 hit/idle 反馈。
+
+---
+
+## 每日记录
+
+### Day 2 - Product App Shell
+
+完成 Pixel Soul Manga 的产品壳基础架构，使设备具备最小页面系统、双按键交互、事件总线和 LVGL 页面显示能力。
+
+完成内容：
+
+- 新建独立工程 `pixel-soul-manga-esp32`。
+- 新增 `components/app_*` 组件化架构。
+- 实现 `app_types`，统一定义页面类型。
+- 实现 `app_event_bus`，使用 FreeRTOS Queue 分发 AppEvent。
+- 实现 `app_button_service`，基于 `espressif/button` 管理 KEY / BOOT_KEY。
+- 实现 `app_display_service`，封装 RLCD + LVGL 初始化。
+- 实现 `app_ui`，完成持久化 Shell + Content Container 页面框架。
+- 实现 `app_page_manager`，完成页面流转基础。
+- 实现 `app_core`，统一初始化产品 App。
+- `app_main.c` 保持干净，只启动 `app_core_start()`。
+- 完成编译、烧录和基础验证。
+
+后续架构调整记录：
+
+- 页面流转从早期 `Home / Chat / Game / Info` 调整为 `Home / Game / Info`。
+- Chat 从独立页面调整为全局 AI Footer / ChatOverlay。
+- BOOT 单击从返回/退出语义调整为主页面循环。
+
+---
+
+## 历史记录索引
+
+- `docs/LEGACY_CODE_INVENTORY.md`：既有代码资产盘点。
+- `docs/pixel_soul_14day_kanban.html`：14 天任务清单模板。

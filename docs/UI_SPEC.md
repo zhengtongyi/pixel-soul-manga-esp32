@@ -12,7 +12,7 @@
 
 禁止依赖灰阶、渐变、阴影、半透明、复杂抗锯齿和整屏复杂 bitmap。
 
-## 2. 当前 Shell 尺寸
+## 2. Shell 尺寸
 
 v0.5 采用三主页面 + 全局 AI Footer：
 
@@ -20,9 +20,9 @@ v0.5 采用三主页面 + 全局 AI Footer：
 0   ┌────────────────────────┐
     │ Top Status Bar         │ 32 px
 32  ├────────────────────────┤
-    │ Main Page Content      │ 212 px  当前内容框：x=6, y=38, w=388, h=212
+    │ Main Page Content      │ 212 px  内容框：x=6, y=38, w=388, h=212
 250 ├────────────────────────┤
-    │ FooterBar / AI Footer  │ 42 px   当前底栏：x=6, y=252, w=388, h=42
+    │ FooterBar / AI Footer  │ 42 px   底栏：x=6, y=252, w=388, h=42
 294 └────────────────────────┘
 ```
 
@@ -34,7 +34,7 @@ FooterBar 是全局固定底栏，不归单个页面直接管理。
 
 默认模式显示页面操作提示：
 
-| 页面 | 当前默认 Footer |
+| 页面 | 默认 Footer |
 |---|---|
 | Home | `BOOT 下一页` / `BOOT长按 AI` / `BOOT双击 HOME` |
 | Game | `KEY 得分` / `KEY长按 连击` |
@@ -49,7 +49,7 @@ FooterBar 是全局固定底栏，不归单个页面直接管理。
 
 ## 4. AI Footer 长文本策略
 
-当前实现采用统一策略：**UTF-8 安全前缀 + LVGL 横向循环滚动**。
+Footer 长文本采用统一策略：**UTF-8 安全前缀 + LVGL 横向循环滚动**。
 
 - `app_footer_bar_set_ai_text()` 先按 UTF-8 字符边界截取最大字节数，避免截断半个中文字符。
 - Footer label 使用 `LV_LABEL_LONG_SCROLL_CIRCULAR`。
@@ -69,7 +69,7 @@ AI 状态文本：
 
 ## 5. 字体规范
 
-| 内容 | 当前策略 |
+| 内容 | 字体策略 |
 |---|---|
 | 状态栏 | 项目中文/数字字体 + LVGL 内置 symbol |
 | Footer | 统一使用 `pixel_soul_cn_16` |
@@ -86,7 +86,7 @@ AI 状态文本：
 | 分割线 | 1-2 px |
 | 漫画装饰线 | 少量、粗线 |
 
-## 7. 当前页面 UI
+## 7. 页面 UI
 
 ### Home
 
@@ -101,8 +101,8 @@ AI 状态文本：
 - 背景使用 `img_game_bg`，木鱼使用 `img_game_muyu_idle` / `img_game_muyu_hit`。
 - 气泡显示 `功德+N`。
 - KEY 单击加 1 并触发 hit 图，180ms 后回 idle。
-- KEY 长按按 180ms 间隔连续加分；Combo 独立计数 P0 暂不显示。
-- 底部分数栏已从 P0 静态页移除。
+- KEY 长按按 180ms 间隔连续加分。
+- P0 不要求显示独立 Combo 计数或底部分数栏。
 
 ### Info
 

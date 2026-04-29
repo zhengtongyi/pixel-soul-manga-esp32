@@ -53,11 +53,3 @@
 ## v0.1
 
 - 冻结 MVP PRD、UI 规范、验收标准和初版文档包。
-
-Tested:
-- idf.py build passed
-- BOOT single click cycles Home -> Game -> Info -> Home
-- BOOT double click returns Home
-- BOOT long press opens AI Footer without changing page
-- AI Footer mock flow completed
-- Game KEY short/long press merit increment verified
