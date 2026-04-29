@@ -1,7 +1,0 @@
-Command: ninja all
-CMake Error at components/app_ui/CMakeLists.txt:7 (target_compile_definitions):
-  target_compile_definitions may only set INTERFACE properties on INTERFACE
-  targets
-
-
-ninja: error: rebuilding 'build.ninja': subcommand failed
