@@ -1,7 +1,11 @@
 idf_component_register(
     SRCS
-        "app_ui.c"
-        "app_footer_bar.c"
+        "src/app_ui.c"
+        "src/app_ui_common.c"
+        "src/app_ui_page_home.c"
+        "src/app_ui_page_game.c"
+        "src/app_ui_page_info.c"
+        "src/app_footer_bar.c"
         "fonts/pixel_soul_cn_16.c"
         "fonts/pixel_soul_cn_20.c"
         "fonts/pixel_soul_cn_24.c"
