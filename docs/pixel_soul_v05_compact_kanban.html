@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pixel Soul Manga - v0.5 紧凑开发看板</title>
+<style>
+:root {
+  --bg: #f6f4ee;
+  --paper: #fffef8;
+  --ink: #161616;
+  --muted: #68645c;
+  --line: #1f1f1f;
+  --soft: #ebe7dc;
+  --ok: #e6f5df;
+  --warn: #fff1c2;
+  --risk: #ffe2dd;
+  --blue: #e5efff;
+  --done: #dff3df;
+  --doing: #fff3bd;
+  --todo: #eef0f2;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at 20% 10%, rgba(0,0,0,.035) 0 1px, transparent 1px 8px),
+    linear-gradient(180deg, #faf8f2 0%, var(--bg) 100%);
+}
+header {
+  padding: 28px 28px 18px;
+  border-bottom: 4px solid var(--line);
+  background: var(--paper);
+  position: sticky;
+  top: 0;
+  z-index: 10;
+}
+h1 { margin: 0 0 8px; font-size: 30px; letter-spacing: .02em; }
+.subtitle { color: var(--muted); font-size: 15px; line-height: 1.6; max-width: 1100px; }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+button, .tag {
+  border: 2px solid var(--line);
+  background: #fff;
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 8px 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--line);
+}
+button:hover { transform: translate(-1px, -1px); box-shadow: 3px 3px 0 var(--line); }
+.tag.done { background: var(--done); }
+.tag.doing { background: var(--doing); }
+.tag.todo { background: var(--todo); }
+main { padding: 22px; }
+.summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(180px, 1fr));
+  gap: 14px;
+  margin-bottom: 24px;
+}
+.summary-card {
+  background: var(--paper);
+  border: 3px solid var(--line);
+  border-radius: 18px;
+  padding: 16px;
+  box-shadow: 4px 4px 0 var(--line);
+  line-height: 1.55;
+}
+.summary-card b { display: block; font-size: 18px; margin-bottom: 6px; }
+.board {
+  display: grid;
+  grid-template-columns: repeat(11, minmax(300px, 1fr));
+  gap: 16px;
+  overflow-x: auto;
+  padding-bottom: 18px;
+}
+.day-card {
+  background: var(--paper);
+  border: 3px solid var(--line);
+  border-radius: 18px;
+  min-height: 760px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 5px 5px 0 var(--line);
+}
+.day-card.done .day-head { background: linear-gradient(135deg, var(--done), #fff); }
+.day-card.doing .day-head { background: linear-gradient(135deg, var(--doing), #fff); }
+.day-card.todo .day-head { background: linear-gradient(135deg, var(--todo), #fff); }
+.day-head { padding: 14px; border-bottom: 3px solid var(--line); border-radius: 14px 14px 0 0; }
+.day-num { display: inline-block; background: var(--ink); color: #fff; border-radius: 999px; padding: 4px 10px; font-weight: 900; margin-bottom: 8px; }
+.day-title { font-size: 18px; line-height: 1.25; font-weight: 900; }
+.status-row { display: flex; gap: 8px; padding: 14px 14px 0; }
+select { width: 100%; border: 2px solid var(--line); border-radius: 10px; padding: 8px; background: #fff; font-weight: 700; }
+.day-body { padding: 14px; flex: 1; }
+.section { margin-bottom: 14px; border: 2px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; }
+.section h3 { margin: 0; font-size: 14px; padding: 8px 10px; border-bottom: 2px solid var(--line); background: var(--soft); }
+.section.goal h3 { background: var(--blue); }
+.section.accept h3 { background: var(--ok); }
+.section.risk h3 { background: var(--risk); }
+.section.progress h3 { background: var(--warn); }
+.section-content { padding: 10px; font-size: 13px; line-height: 1.55; }
+ul { padding-left: 19px; margin: 0; }
+li { margin: 4px 0; }
+.checklist li { list-style: none; margin-left: -18px; }
+.checklist input { transform: translateY(1px); margin-right: 6px; }
+textarea {
+  width: 100%;
+  min-height: 112px;
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  padding: 8px;
+  resize: vertical;
+  font-family: inherit;
+  background: #fffefb;
+}
+.footer-note { margin: 26px 0 8px; padding: 16px; background: var(--paper); border: 3px solid var(--line); border-radius: 16px; line-height: 1.65; }
+.code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #f2f0e8; border: 1px solid #111; border-radius: 6px; padding: 1px 5px; }
+@media print {
+  header { position: static; }
+  .toolbar { display: none; }
+  .board { display: block; overflow: visible; }
+  .day-card { page-break-inside: avoid; margin-bottom: 14px; min-height: auto; }
+  textarea, select { border: 1px solid #111; }
+}
+@media (max-width: 900px) { .summary { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pixel Soul Manga｜v0.5 紧凑开发看板</h1>
+  <div class="subtitle">
+    目标：围绕当前 v0.5 Interaction Baseline 推进。前 3 天为已完成基线；原 Day 4–Day 7 已压缩为一个 P0 综合收尾日；后续按 P1/P2/P3/交付推进。当前架构为 Home / Game / Info + 全局 AI Footer / ChatOverlay，不再使用独立 Chat 页面。
+  </div>
+  <div class="toolbar">
+    <button onclick="saveBoard()">保存进度到浏览器</button>
+    <button onclick="loadBoard()">读取进度</button>
+    <button onclick="resetBoard()">恢复默认勾选</button>
+    <button onclick="clearBoard()">清空本地进度</button>
+    <button onclick="window.print()">打印 / 导出 PDF</button>
+    <span class="tag done">Baseline: v0.5</span>
+    <span class="tag doing">State: P0 Validation</span>
+    <span class="tag todo">Compact Board</span>
+  </div>
+</header>
+
+<main>
+  <section class="summary">
+    <div class="summary-card"><b>当前基线</b>v0.5 Interaction Baseline：Home / Game / Info + 全局 AI Footer / ChatOverlay。</div>
+    <div class="summary-card"><b>已完成重点</b>独立 Chat 页面逻辑移除、事件名收口、BOOT/KEY 交互调整、AI Footer P0 Mock 流程。</div>
+    <div class="summary-card"><b>压缩调整</b>原 Day 4–Day 7 合并为一个 P0 综合收尾日，单独 Day 5 文档日已移除。</div>
+    <div class="summary-card"><b>待验证重点</b>docs/PROGRESS.md 落库、idf.py build、真机 BOOT/KEY、AI Footer、Game 功德加分。</div>
+  </section>
+  <section class="board">
+
+    <article class="day-card done" id="day-1">
+      <div class="day-head">
+        <div class="day-num">Day 1</div>
+        <div class="day-title">v0.5 架构收口与旧 Chat 清理</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day1-status"><option value="未开始" >未开始</option><option value="进行中" >进行中</option><option value="已完成" selected>已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">把项目从旧四页面模型收敛到三主页面 + 全局 AI Footer 架构。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day1-task1" checked> 确认当前 MVP 为 Home / Game / Info + 全局 AI Footer / ChatOverlay。</label></li><li><label><input type="checkbox" data-key="day1-task2" checked> 移除有效独立 Chat 页面逻辑。</label></li><li><label><input type="checkbox" data-key="day1-task3" checked> 清理 APP_PAGE_CHAT。</label></li><li><label><input type="checkbox" data-key="day1-task4" checked> 清理 render_chat()。</label></li><li><label><input type="checkbox" data-key="day1-task5" checked> 清理旧 Chat 页面分支。</label></li><li><label><input type="checkbox" data-key="day1-task6" checked> 确认 PageManager 不再把 Chat 当作主页面。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>当前页面模型不再包含独立 Chat 页面。</li><li>页面循环只包含 Home / Game / Info。</li><li>代码中不再有有效 APP_PAGE_CHAT / render_chat 逻辑。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>历史文档或注释可能仍提到 Chat 页面，需要全局搜索确认。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day1-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">已完成：v0.5 架构收口，独立 Chat 页面逻辑已移除。
+待验证：最终全局搜索确认无有效旧逻辑残留。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card done" id="day-2">
+      <div class="day-head">
+        <div class="day-num">Day 2</div>
+        <div class="day-title">三主页面静态 UI 与 FooterBar</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day2-status"><option value="未开始" >未开始</option><option value="进行中" >进行中</option><option value="已完成" selected>已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">确认 Home / Game / Info 三个主页面和底部 FooterBar 已形成 P0 展示闭环。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day2-task1" checked> Home 静态 UI：角色、时间、日期、温湿度卡片。</label></li><li><label><input type="checkbox" data-key="day2-task2" checked> Game 静态 UI：木鱼图、功德计数、hit/idle 反馈。</label></li><li><label><input type="checkbox" data-key="day2-task3" checked> Info 静态 UI：Wi-Fi、IP、AI、Sensor、Battery、SD、Mic 状态。</label></li><li><label><input type="checkbox" data-key="day2-task4" checked> TopBar / MainContent / FooterBar 布局成型。</label></li><li><label><input type="checkbox" data-key="day2-task5" checked> FooterBar 默认页面提示模式可用。</label></li><li><label><input type="checkbox" data-key="day2-task6" checked> FooterBar AI 状态模式可用。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>三主页面均可渲染。</li><li>底部 FooterBar 不作为单独页面，而是全局 UI 能力。</li><li>1bit 黑白屏布局不应明显重叠或越界。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>仍需真机确认 400x300 屏上字体可读性和局部刷新效果。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day2-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">已完成：Home / Game / Info 静态 UI 与 FooterBar 基线。
+待验证：真机显示效果。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card done" id="day-3">
+      <div class="day-head">
+        <div class="day-num">Day 3</div>
+        <div class="day-title">事件系统与 BOOT / KEY 交互</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day3-status"><option value="未开始" >未开始</option><option value="进行中" >进行中</option><option value="已完成" selected>已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">统一 v0.5 事件命名，并把 BOOT / KEY 操作语义固定下来。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day3-task1" checked> 事件名收口为 BOOT_NEXT_PAGE。</label></li><li><label><input type="checkbox" data-key="day3-task2" checked> 事件名收口为 BOOT_AI_CHAT。</label></li><li><label><input type="checkbox" data-key="day3-task3" checked> 新增/接入 AI_ACTIVATE。</label></li><li><label><input type="checkbox" data-key="day3-task4" checked> 新增/接入 AI_REPLY_TEXT。</label></li><li><label><input type="checkbox" data-key="day3-task5" checked> 新增/接入 AI_DONE。</label></li><li><label><input type="checkbox" data-key="day3-task6" checked> BOOT 单击：Home -&gt; Game -&gt; Info -&gt; Home。</label></li><li><label><input type="checkbox" data-key="day3-task7" checked> BOOT 双击：任意页面回 Home。</label></li><li><label><input type="checkbox" data-key="day3-task8" checked> BOOT 长按：打开 AI Footer，不切主页面。</label></li><li><label><input type="checkbox" data-key="day3-task9" checked> Game 页 KEY 单击/长按加功德逻辑保留。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>旧事件 BOOT_BACK / BOOT_CHAT 不再作为有效事件使用。</li><li>BOOT 单击、双击、长按语义清晰且互不冲突。</li><li>KEY 只做当前页面动作，不负责全局页面跳转。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>真机上 BOOT 单击/长按/双击的判定时间仍可能需要微调。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day3-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">已完成：事件命名和 BOOT/KEY 语义收口。
+待验证：真机按钮手感和事件冲突。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card doing" id="day-4">
+      <div class="day-head">
+        <div class="day-num">Day 4</div>
+        <div class="day-title">P0 综合收尾：AI Footer + 文档收敛 + 验证</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day4-status"><option value="未开始" >未开始</option><option value="进行中" selected>进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">把原 Day 4–Day 7 合并为一个 P0 收尾日：完成 AI Footer Mock、文档归档、静态检查、编译和真机验证。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day4-task1" checked> ChatOverlayController 监听 AI_ACTIVATE。</label></li><li><label><input type="checkbox" data-key="day4-task2" checked> BOOT 长按可打开 AI Footer，且不切换主页面。</label></li><li><label><input type="checkbox" data-key="day4-task3" checked> Mock 流程：LISTENING -&gt; UPLOADING -&gt; THINKING -&gt; SPEAKING -&gt; AI 文本 -&gt; DONE。</label></li><li><label><input type="checkbox" data-key="day4-task4" checked> DONE 后恢复默认 Footer。</label></li><li><label><input type="checkbox" data-key="day4-task5" checked> README / CHANGELOG / ACCEPTANCE / UI_SPEC / AGENTS 已按 v0.5 同步。</label></li><li><label><input type="checkbox" data-key="day4-task6" > 新建 docs/PROGRESS.md，并迁移每日进度。</label></li><li><label><input type="checkbox" data-key="day4-task7" > README 只保留 PROGRESS.md 入口，不再写详细进度。</label></li><li><label><input type="checkbox" data-key="day4-task8" > CHANGELOG 只保留版本级变更，不再写每日流水。</label></li><li><label><input type="checkbox" data-key="day4-task9" > 执行 rg 检查旧逻辑：APP_PAGE_CHAT / render_chat / BOOT_BACK / BOOT_CHAT。</label></li><li><label><input type="checkbox" data-key="day4-task10" > 执行 idf.py build。</label></li><li><label><input type="checkbox" data-key="day4-task11" > 真机验证 BOOT 单击 / 双击 / 长按。</label></li><li><label><input type="checkbox" data-key="day4-task12" > 真机验证 AI Footer Mock 流程。</label></li><li><label><input type="checkbox" data-key="day4-task13" > 真机验证 Game KEY 单击/长按功德加分。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>P0 基线代码和文档均与 v0.5 架构一致。</li><li>编译通过。</li><li>真机完成三页面、AI Footer、Game KEY 的最小闭环验证。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>AI Footer 打开期间 BOOT / KEY 边界行为需要最终确认。</li><li>PROGRESS.md 落库后需避免 README / CHANGELOG 再次出现每日进度。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day4-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">已完成：ChatOverlay / AI Footer P0 Mock 已完成，部分文档已同步。
+进行中：docs/PROGRESS.md 文档职责收敛。
+待验证：idf.py build、真机 BOOT/KEY、AI Footer、Game 功德加分。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card todo" id="day-5">
+      <div class="day-head">
+        <div class="day-num">Day 5</div>
+        <div class="day-title">P1：Wi-Fi / NetworkService / Info 状态</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day5-status"><option value="未开始" selected>未开始</option><option value="进行中" >进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">接入真实网络状态，让 Info 页面能解释设备联网情况。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day5-task1" > 封装 NetworkService。</label></li><li><label><input type="checkbox" data-key="day5-task2" > 接入 Wi-Fi 连接状态。</label></li><li><label><input type="checkbox" data-key="day5-task3" > Info 显示 Wi-Fi Connected / Offline。</label></li><li><label><input type="checkbox" data-key="day5-task4" > Info 显示 IP 地址。</label></li><li><label><input type="checkbox" data-key="day5-task5" > AI Footer 激活前检查网络状态。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>设备可联网。</li><li>Info 显示真实 IP。</li><li>网络断开时 UI 不崩溃。</li><li>网络不可用时 AI Footer 进入 Error 或提示状态。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>配网逻辑可能占用较多调试时间。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day5-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">未开始：P1 网络状态接入。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card todo" id="day-6">
+      <div class="day-head">
+        <div class="day-num">Day 6</div>
+        <div class="day-title">P1：RTC / SHTC3 真实数据</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day6-status"><option value="未开始" selected>未开始</option><option value="进行中" >进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">让 Home / Info 至少接入一个真实外设数据，提升桌宠产品感。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day6-task1" > 接入 RTC 或系统时间同步。</label></li><li><label><input type="checkbox" data-key="day6-task2" > 接入 SHTC3 温湿度。</label></li><li><label><input type="checkbox" data-key="day6-task3" > Home 显示真实时间或真实温湿度。</label></li><li><label><input type="checkbox" data-key="day6-task4" > Info 显示 Sensor OK / Error。</label></li><li><label><input type="checkbox" data-key="day6-task5" > 传感器异常时保留可读 mock / fallback。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>至少一个真实外设数据进入 Home 或 Info。</li><li>异常时 UI 不闪退、不空白。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>I2C、传感器地址或驱动初始化可能耗时。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day6-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">未开始：P1 外设数据接入。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card todo" id="day-7">
+      <div class="day-head">
+        <div class="day-num">Day 7</div>
+        <div class="day-title">P1：Footer 默认轮播与 Info 真实化</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day7-status"><option value="未开始" selected>未开始</option><option value="进行中" >进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">增强产品感：Footer 默认模式显示系统摘要，Info 页面解释当前设备状态。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day7-task1" > 设计 Footer 默认状态轮播内容。</label></li><li><label><input type="checkbox" data-key="day7-task2" > Footer 轮播 Wi-Fi / Sensor / AI / Battery 摘要。</label></li><li><label><input type="checkbox" data-key="day7-task3" > Info 状态项与真实 service 数据绑定。</label></li><li><label><input type="checkbox" data-key="day7-task4" > 错误状态显示统一文案。</label></li><li><label><input type="checkbox" data-key="day7-task5" > 确认 Footer 长文本策略：截断、分段或滚动。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>Footer 默认模式在三主页面稳定显示。</li><li>Info 状态对演示有解释价值。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>Footer 过度动态可能影响 1bit 屏幕观感。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day7-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">未开始：P1 状态展示增强。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card todo" id="day-8">
+      <div class="day-head">
+        <div class="day-num">Day 8</div>
+        <div class="day-title">P2：AudioService 与录音链路设计</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day8-status"><option value="未开始" selected>未开始</option><option value="进行中" >进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">为真实 ASR 前置录音链路，不急于接云端，先把音频边界设计清楚。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day8-task1" > 定义 AudioService 基础接口。</label></li><li><label><input type="checkbox" data-key="day8-task2" > 定义录音开始 / 结束 / 失败事件。</label></li><li><label><input type="checkbox" data-key="day8-task3" > 明确录音期间 UI 不阻塞策略。</label></li><li><label><input type="checkbox" data-key="day8-task4" > 明确音频 buffer / SD 文件策略。</label></li><li><label><input type="checkbox" data-key="day8-task5" > AI Footer LISTENING 与录音状态绑定。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>AudioService 接口不直接耦合页面。</li><li>录音状态通过 EventBus 驱动 UI。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>音频驱动、内存和任务调度复杂度高。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day8-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">未开始：P2 音频接口设计。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card todo" id="day-9">
+      <div class="day-head">
+        <div class="day-num">Day 9</div>
+        <div class="day-title">P2：WakeWordService 与 AI 激活统一入口</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day9-status"><option value="未开始" selected>未开始</option><option value="进行中" >进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">为后续唤醒词预留接口，但所有 AI 入口统一转成 AI_ACTIVATE。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day9-task1" > 定义 WakeWordService 最小接口。</label></li><li><label><input type="checkbox" data-key="day9-task2" > 定义 WAKE_WORD_DETECTED 事件。</label></li><li><label><input type="checkbox" data-key="day9-task3" > 将 BOOT_AI_CHAT 和 WAKE_WORD_DETECTED 统一转为 AI_ACTIVATE。</label></li><li><label><input type="checkbox" data-key="day9-task4" > 确认 AI 正在运行时的重复触发策略。</label></li><li><label><input type="checkbox" data-key="day9-task5" > 更新 TECHNICAL_DESIGN 中的状态流。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>AI 激活只有一个业务入口 AI_ACTIVATE。</li><li>BOOT 长按和唤醒词行为一致。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>唤醒词不应过早实现真实模型，先保留接口和 mock。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day9-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">未开始：P2 唤醒词接口与 AI 入口统一。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card todo" id="day-10">
+      <div class="day-head">
+        <div class="day-num">Day 10</div>
+        <div class="day-title">P3：Cloud ASR / LLM / TTS 闭环</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day10-status"><option value="未开始" selected>未开始</option><option value="进行中" >进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">在 AI Footer 架构稳定后，再接真实 Pixel Soul Cloud。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day10-task1" > 确认 Cloud API / WebSocket 协议。</label></li><li><label><input type="checkbox" data-key="day10-task2" > 录音上传后返回 ASR 文本。</label></li><li><label><input type="checkbox" data-key="day10-task3" > 云端 LLM 返回 display_text / speak_text。</label></li><li><label><input type="checkbox" data-key="day10-task4" > 云端 TTS 返回 audio_url 或音频数据。</label></li><li><label><input type="checkbox" data-key="day10-task5" > 端侧 AI Footer 显示真实 AI 文本。</label></li><li><label><input type="checkbox" data-key="day10-task6" > 失败时进入 AI Footer Error 并恢复默认 Footer。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>至少完成一轮真实 ASR -&gt; LLM -&gt; TTS 状态闭环。</li><li>端侧 UI 不直接依赖云端实现细节。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>云端延迟、错误恢复和音频格式兼容是主要风险。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day10-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">未开始：P3 真实云端 AI 闭环。</textarea></div></div>
+      </div>
+    </article>
+    
+
+    <article class="day-card todo" id="day-11">
+      <div class="day-head">
+        <div class="day-num">Day 11</div>
+        <div class="day-title">演示包装与版本交付</div>
+      </div>
+      <div class="status-row">
+        <select data-key="day11-status"><option value="未开始" selected>未开始</option><option value="进行中" >进行中</option><option value="已完成" >已完成</option><option value="阻塞" >阻塞</option><option value="延期" >延期</option></select>
+      </div>
+      <div class="day-body">
+        <div class="section goal"><h3>今日目标</h3><div class="section-content">形成可展示的作品集版本，突出嵌入式 UI、事件架构和端云 AI 能力。</div></div>
+        <div class="section"><h3>任务清单</h3><div class="section-content"><ul class="checklist"><li><label><input type="checkbox" data-key="day11-task1" > 录制演示：Home -&gt; AI Footer Mock/真实对话 -&gt; Game -&gt; Info。</label></li><li><label><input type="checkbox" data-key="day11-task2" > README 更新项目价值、架构图和演示路径。</label></li><li><label><input type="checkbox" data-key="day11-task3" > PROGRESS.md 记录最终验收结果。</label></li><li><label><input type="checkbox" data-key="day11-task4" > CHANGELOG 增加版本级发布说明。</label></li><li><label><input type="checkbox" data-key="day11-task5" > 打 tag：v0.5-interaction 或 v0.1-demo。</label></li><li><label><input type="checkbox" data-key="day11-task6" > 整理面试讲述要点。</label></li></ul></div></div>
+        <div class="section accept"><h3>验收标准</h3><div class="section-content"><ul><li>有稳定演示视频或 GIF。</li><li>README 能说明项目价值和运行方式。</li><li>代码、文档、进度记录一致。</li></ul></div></div>
+        <div class="section risk"><h3>风险提醒</h3><div class="section-content"><ul><li>演示前不要再引入大范围架构改动。</li></ul></div></div>
+        <div class="section progress"><h3>每日总结</h3><div class="section-content"><textarea data-key="day11-summary" placeholder="已完成：&#10;遇到问题：&#10;解决方案：&#10;明日计划：&#10;风险变化：">未开始：等待前置验证完成。</textarea></div></div>
+      </div>
+    </article>
+    
+  </section>
+
+  <section class="footer-note">
+    <b>使用说明：</b>这是离线 HTML 看板。勾选任务、填写总结后，点击“保存进度到浏览器”会写入当前浏览器 localStorage。长期留档建议把每日总结同步到 <span class="code">docs/PROGRESS.md</span>，不要再分散写入 README / CHANGELOG / AGENTS。<br>
+    <b>本版调整：</b>原 Day 4–Day 7 已压缩为 Day 4「P0 综合收尾」，单独 Day 5 文档职责收敛卡片已移除；后续任务从 P1 网络/外设开始重新顺延编号。
+  </section>
+</main>
+
+<script>
+const PREFIX = 'psm-v05-compact-';
+const DEFAULT_STATE = {};
+
+document.querySelectorAll('[data-key]').forEach(el => {
+  const key = el.getAttribute('data-key');
+  DEFAULT_STATE[key] = el.type === 'checkbox' ? el.checked : el.value;
+});
+
+function saveBoard() {
+  document.querySelectorAll('[data-key]').forEach(el => {
+    const key = el.getAttribute('data-key');
+    const value = el.type === 'checkbox' ? el.checked : el.value;
+    localStorage.setItem(PREFIX + key, JSON.stringify(value));
+  });
+  alert('已保存到当前浏览器。');
+}
+
+function loadBoard() {
+  document.querySelectorAll('[data-key]').forEach(el => {
+    const key = el.getAttribute('data-key');
+    const raw = localStorage.getItem(PREFIX + key);
+    if (raw === null) return;
+    const value = JSON.parse(raw);
+    if (el.type === 'checkbox') el.checked = value;
+    else el.value = value;
+  });
+}
+
+function resetBoard() {
+  if (!confirm('恢复为本文件内置的默认勾选状态吗？')) return;
+  Object.keys(localStorage).filter(k => k.startsWith(PREFIX)).forEach(k => localStorage.removeItem(k));
+  document.querySelectorAll('[data-key]').forEach(el => {
+    const key = el.getAttribute('data-key');
+    const value = DEFAULT_STATE[key];
+    if (el.type === 'checkbox') el.checked = value;
+    else el.value = value;
+  });
+}
+
+function clearBoard() {
+  if (!confirm('确定清空当前浏览器里的看板进度吗？')) return;
+  Object.keys(localStorage).filter(k => k.startsWith(PREFIX)).forEach(k => localStorage.removeItem(k));
+  document.querySelectorAll('input[type="checkbox"][data-key]').forEach(el => el.checked = false);
+  document.querySelectorAll('textarea[data-key]').forEach(el => el.value = '');
+  document.querySelectorAll('select[data-key]').forEach(el => el.value = '未开始');
+}
+
+window.addEventListener('DOMContentLoaded', loadBoard);
+</script>
+</body>
+</html>
