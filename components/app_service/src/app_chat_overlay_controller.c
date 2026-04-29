@@ -133,9 +133,6 @@ bool app_chat_overlay_controller_is_active(void)
 
 void app_chat_overlay_controller_activate(void)
 {
-    if (s_active) {
-        return;
-    }
     open_ai_footer();
 }
 
