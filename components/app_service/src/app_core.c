@@ -16,6 +16,7 @@ static const char *TAG = "app_core";
 static void dispatch_event(const app_event_t *event);
 static void dispatch_button_event(const app_button_event_t *button);
 static void dispatch_boot_button(app_button_action_t action);
+static void dispatch_ai_active_boot_button(app_button_action_t action);
 
 esp_err_t app_core_start(void)
 {
@@ -92,6 +93,12 @@ static void dispatch_button_event(const app_button_event_t *button)
         return;
     }
 
+    if (button->id == APP_BUTTON_ID_BOOT &&
+        app_chat_overlay_controller_is_active()) {
+        dispatch_ai_active_boot_button(button->action);
+        return;
+    }
+
     switch (button->id) {
     case APP_BUTTON_ID_BOOT:
         dispatch_boot_button(button->action);
@@ -103,6 +110,28 @@ static void dispatch_button_event(const app_button_event_t *button)
 
     default:
         ESP_LOGW(TAG, "unknown button id: %d", button->id);
+        break;
+    }
+}
+
+static void dispatch_ai_active_boot_button(app_button_action_t action)
+{
+    switch (action) {
+    case APP_BUTTON_ACTION_SINGLE_CLICK:
+        app_chat_overlay_controller_close();
+        break;
+
+    case APP_BUTTON_ACTION_DOUBLE_CLICK:
+        app_chat_overlay_controller_close();
+        app_page_manager_go_home();
+        break;
+
+    case APP_BUTTON_ACTION_LONG_PRESS:
+        app_chat_overlay_controller_activate();
+        break;
+
+    default:
+        ESP_LOGW(TAG, "unhandled AI active BOOT action: %d", action);
         break;
     }
 }
