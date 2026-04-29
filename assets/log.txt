@@ -1,72 +1,156 @@
- *  正在执行任务: C:\Espressif\tools\python\v5.5.3\venv\Scripts\python.exe D:\Tools\ESP-IDF\v5.5.3\esp-idf\components\esptool_py\esptool\esptool.py -p COM6 -b 460800 --before default_reset --after hard_reset --chip esp32s3 write_flash --flash_mode dio --flash_freq 80m --flash_size 16MB 0x0 boor.bin 0x20000 pixel_soul_manga.bin 0x8000 partition_table/partition-table.bin 0xf000 ota_data_initial.bin 
-
-esptool.py v4.12.dev1
-Serial port COM6
-Connecting...
-Chip is ESP32-S3 (QFN56) (revision v0.2)
-Features: WiFi, BLE, Embedded PSRAM 8MB (AP_3v3)
-Crystal is 40MHz
-USB mode: USB-Serial/JTAG
-MAC: 44:1b:f6:8f:08:54
-Uploading stub...
-Running stub...
-Stub running...
-Changing baud rate to 460800
-Changed.
-Configuring flash size...
-Flash will be erased from 0x00000000 to 0x00005fff...
-Flash will be erased from 0x00020000 to 0x0009afff...
-Flash will be erased from 0x00008000 to 0x00008fff...
-Flash will be erased from 0x0000f000 to 0x00010fff...
-SHA digest in image updated
-Compressed 22272 bytes to 14237...
-Wrote 22272 bytes (14237 compressed) at 0x00000000 in 0.3 seconds (effective 553.0 kbit/s)...
-Hash of data verified.
-Compressed 499888 bytes to 295970...
-Wrote 499888 bytes (295970 compressed) at 0x00020000 in 3.5 seconds (effective 1132.7 kbit/s)...
-Hash of data verified.
-Compressed 3072 bytes to 169...
-Wrote 3072 bytes (169 compressed) at 0x00008000 in 0.1 seconds (effective 231.8 kbit/s)...
-Hash of data verified.
-Compressed 8192 bytes to 31...
-Wrote 8192 bytes (31 compressed) at 0x0000f000 in 0.1 seconds (effective 596.3 kbit/s)...
-Hash of data verified.
-
-Leaving...
-Hard resetting via RTS pin...
-
- *  正在执行任务: C:\Espressif\tools\ninja\1.12.1\ninja.EXE  
-
-[1/4] C:\WINDOWS\system32\cmd.exe /C "cd /D D:\Tools\ESP-IDF\projects\pixel-soul-manga-esp32\build\esp-idf\esptool_py && C:\Espressif\tools\python\v5.5.3\...IDF/projects/pixel-soul-manga-esp32/build/partition_table/partition-table.bin D:/Tools/ESP-IDF/projects/pixel-soul-manga-esp32/build/pixe
-pixel_soul_manga.bin binary size 0x7a0b0 bytes. Smallest app partition is 0x280000 bytes. 0x205f50 bytes (81%) free.
-[2/4] Performing build step for 'bootloader'
-[1/1] C:\WINDOWS\system32\cmd.exe /C "cd /D D:\Tools\ESP-IDF\projects\pixel-soul-manga-esp32\build\bootloader\esp-idf\esptool_py && C:\Espressif\tools\python\v5.5.3\venv\Scripts\python.exe D:/Tools/ESP-IDF/v5.5.3/esp-idf/components/partition_table/check_sizes.py --offset 0x8000 bootloader 0x0 projects/pixel-soul-manga-esp32/build/bootloader/bootloader.bin"
-Bootloader binary size 0x5700 bytes. 0x2900 bytes (32%) free.
-[4/4] Completed 'bootloader'
-
- *  正在执行任务: C:\Espressif\tools\python\v5.5.3\venv\Scripts\python.exe D:\Tools\ESP-IDF\v5.5.3\esp-idf\tools\idf_size.py d:\Tools\ESP-IDF\projects\pixel-soul-manga-esp32\build\pixel_soul_manga.map 
-
-                            Memory Type Usage Summary
-┏━━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━━━━┳━━━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━━┓
-┃ Memory Type/Section ┃ Used [bytes] ┃ Used [%] ┃ Remain [bytes] ┃ Total [bytes] ┃
-┡━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━━━━╇━━━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━━┩
-│ Flash Code          │       333986 │          │                │               │
-│    .text            │       333986 │          │                │               │
-│ DIRAM               │       110331 │    32.28 │         231429 │        341760 │
-│    .text            │        59727 │    17.48 │                │               │
-│    .bss             │        36288 │    10.62 │                │               │
-│    .data            │        14316 │     4.19 │                │               │
-│ Flash Data          │        75324 │          │                │               │
-│    .rodata          │        75068 │          │                │               │
-│    .appdesc         │          256 │          │                │               │
-│ IRAM                │        16384 │    100.0 │              0 │         16384 │
-│    .text            │        15356 │    93.73 │                │               │
-│    .vectors         │         1028 │     6.27 │                │               │
-│ RTC SLOW            │           32 │     0.39 │           8160 │          8192 │
-│    .force_slow      │           32 │     0.39 │                │               │
-│ RTC FAST            │           24 │     0.29 │           8168 │          8192 │
-│    .rtc_reserved    │           24 │     0.29 │                │               │
-└─────────────────────┴──────────────┴──────────┴────────────────┴───────────────┘
-Total image size: 499769 bytes (.bin may be padded larger)
-Note: The reported total sizes may be smaller than those in the technical reference manual due to reserved memory and application configuration. The total flash size available for the application is not included by default, as it cannot be reliably determined due to the presence of other data 
-like the bootloader, partition table, and application partition size.
+--- Warning: GDB cannot open serial ports accessed as COMx                                                                                        2af-b588ce0e209a
+--- Using \\.\COM6 instead...
+--- esp-idf-monitor 1.9.0 on \\.\COM6 115200
+--- Quit: Ctrl+] | Menu: Ctrl+T | Help: Ctrl+T followed by Ctrl+H
+I (99) boot:  6 kv               Unknown data     01 82 00a20000ESP-ROM:esp32s3-20210327
+Build:Mar 27 2021
+rst:0x15 (USB_UART_CHIP_RESET),boot:0x8 (SPI_FAST_FLASH_BOOT)
+Saved PC:0x403798c2
+--- 0x403798c2: esp_cpu_wait_for_intr at D:/Tools/ESP-IDF/v5.5.3/esp-idf/components/esp_hw_support/cpu.c:64
+SPIWP:0xee
+mode:DIO, clock div:1
+load:0x3fce2820,len:0x1668
+load:0x403c8700,len:0xec0
+load:0x403cb700,len:0x317c
+entry 0x403c894c
+I (24) boot: ESP-IDF v5.5.3 2nd stage bootloader
+I (24) boot: compile time Apr 27 2026 13:57:07
+I (25) boot: Multicore bootloader
+I (26) boot: chip revision: v0.2
+I (27) boot: efuse block revision: v1.4
+I (31) qio_mode: Enabling default flash chip QIO
+I (35) boot.esp32s3: Boot SPI Speed : 80MHz
+I (39) boot.esp32s3: SPI Mode       : QIO
+I (43) boot.esp32s3: SPI Flash Size : 16MB
+I (47) boot: Enabling RNG early entropy source...
+I (51) boot: Partition Table:
+I (54) boot: ## Label            Usage          Type ST Offset   Length
+I (60) boot:  0 nvs              WiFi data        01 02 00009000 00006000
+I (67) boot:  1 otadata          OTA data         01 00 0000f000 00002000
+I (73) boot:  2 phy_init         RF data          01 01 00011000 00001000
+I (80) boot:  3 ota_0            OTA app          00 10 00020000 00280000
+I (86) boot:  4 ota_1            OTA app          00 11 002a0000 00280000
+I (93) boot:  5 model            Unknown data     01 81 00520000 00500000
+I (99) boot:  6 kv               Unknown data     01 82 00a20000 00100000
+I (106) boot:  7 cache            Unknown data     01 81 00b20000 004e0000
+I (113) boot: End of partition table
+I (116) esp_image: segment 0: paddr=00020020 vaddr=3c060020 size=782c4h (492228) map
+I (196) esp_image: segment 1: paddr=000982ec vaddr=3fc96a00 size=037ech ( 14316) load
+I (199) esp_image: segment 2: paddr=0009bae0 vaddr=40374000 size=04538h ( 17720) load
+I (204) esp_image: segment 3: paddr=000a0020 vaddr=42000020 size=5607ch (352380) map
+I (260) esp_image: segment 4: paddr=000f60a4 vaddr=40378538 size=0e418h ( 58392) load
+I (272) esp_image: segment 5: paddr=001044c4 vaddr=50000000 size=00020h (    32) load
+I (280) boot: Loaded app from partition at offset 0x20000
+I (280) boot: Disabling RNG early entropy source...
+I (290) octal_psram: vendor id    : 0x0d (AP)
+I (290) octal_psram: dev id       : 0x02 (generation 3)
+I (291) octal_psram: density      : 0x03 (64 Mbit)
+I (292) octal_psram: good-die     : 0x01 (Pass)
+I (296) octal_psram: Latency      : 0x01 (Fixed)
+I (301) octal_psram: VCC          : 0x01 (3V)
+I (305) octal_psram: SRF          : 0x01 (Fast Refresh)
+I (310) octal_psram: BurstType    : 0x01 (Hybrid Wrap)
+I (315) octal_psram: BurstLen     : 0x01 (32 Byte)
+I (319) octal_psram: Readlatency  : 0x02 (10 cycles@Fixed)
+I (324) octal_psram: DriveStrength: 0x00 (1/1)
+I (329) MSPI Timing: Enter psram timing tuning
+I (333) esp_psram: Found 8MB PSRAM device
+I (336) esp_psram: Speed: 80MHz
+I (339) cpu_start: Multicore app
+I (775) esp_psram: SPI SRAM memory test OK
+I (783) cpu_start: GPIO 44 and 43 are used as console UART I/O pins
+I (784) cpu_start: Pro cpu start user code
+I (784) cpu_start: cpu freq: 240000000 Hz
+I (786) app_init: Application information:
+I (789) app_init: Project name:     pixel_soul_manga
+I (794) app_init: App version:      v0.1-day2-app-shell-1-g6fcc680-
+I (800) app_init: Compile time:     Apr 27 2026 23:38:41
+I (805) app_init: ELF file SHA256:  70babaa77...
+I (809) app_init: ESP-IDF:          v5.5.3
+I (813) efuse_init: Min chip rev:     v0.0
+I (817) efuse_init: Max chip rev:     v0.99 
+I (821) efuse_init: Chip rev:         v0.2
+I (825) heap_init: Initializing. RAM available for dynamic allocation:
+I (831) heap_init: At 3FCA3078 len 00046698 (281 KiB): RAM
+I (836) heap_init: At 3FCE9710 len 00005724 (21 KiB): RAM
+I (841) heap_init: At 3FCF0000 len 00008000 (32 KiB): DRAM
+I (847) heap_init: At 600FE000 len 00001FE8 (7 KiB): RTCRAM
+I (852) esp_psram: Adding pool of 8192K of PSRAM memory to heap allocator
+I (859) spi_flash: detected chip: generic
+I (862) spi_flash: flash io: qio
+I (865) sleep_gpio: Configure to isolate all GPIO pins in sleep state
+I (871) sleep_gpio: Enable automatic switching of GPIO sleep configuration
+I (878) main_task: Started on CPU0
+I (881) esp_psram: Reserving pool of 32K of internal memory for DMA/internal allocations
+I (889) main_task: Calling app_main()
+I (892) main: Pixel Soul Manga start
+I (895) event_bus: event bus init ok
+I (1263) LvglPort: Install LVGL tick timer
+I (1366) display_service: display service init ok
+I (1386) footer_bar: footer bar init ok
+I (1386) ui: ui init ok
+I (1402) page_manager: page manager init ok
+I (1402) chat_overlay: chat overlay init ok
+I (1403) button: IoT Button Version: 4.1.6
+I (1403) button_service: button service init ok
+I (1431) ui: show page: HOME
+I (3278) event_bus: post event: BOOT_BACK
+I (3278) page_manager: handle event: BOOT_BACK
+I (3278) page_manager: page HOME -> GAME
+I (3283) ui: show page: GAME
+I (4588) button_service: KEY single click cb
+I (4588) event_bus: post event: KEY_SHORT
+I (4588) page_manager: handle event: KEY_SHORT
+I (4589) ui: merit=1
+I (5903) button_service: KEY single click cb
+I (5903) event_bus: post event: KEY_SHORT
+I (5903) page_manager: handle event: KEY_SHORT
+I (5904) ui: merit=2
+I (6973) button_service: KEY single click cb
+I (6973) event_bus: post event: KEY_SHORT
+I (6973) page_manager: handle event: KEY_SHORT
+I (6974) ui: merit=3
+I (7943) button_service: KEY single click cb
+I (7943) event_bus: post event: KEY_SHORT
+I (7943) page_manager: handle event: KEY_SHORT
+I (7944) ui: merit=4
+I (9018) button_service: KEY single click cb
+I (9018) event_bus: post event: KEY_SHORT
+I (9018) page_manager: handle event: KEY_SHORT
+I (9019) ui: merit=5
+I (10053) button_service: KEY single click cb
+I (10053) event_bus: post event: KEY_SHORT
+I (10053) page_manager: handle event: KEY_SHORT
+I (10054) ui: merit=6
+I (11153) button_service: KEY single click cb
+I (11153) event_bus: post event: KEY_SHORT
+I (11153) page_manager: handle event: KEY_SHORT
+I (11154) ui: merit=7
+I (12038) button_service: KEY single click cb
+I (12038) event_bus: post event: KEY_SHORT
+I (12038) page_manager: handle event: KEY_SHORT
+I (12039) ui: merit=8
+I (12983) button_service: KEY single click cb
+I (12983) event_bus: post event: KEY_SHORT
+I (12983) page_manager: handle event: KEY_SHORT
+I (12984) ui: merit=9
+I (14033) button_service: KEY single click cb
+I (14033) event_bus: post event: KEY_SHORT
+I (14033) page_manager: handle event: KEY_SHORT
+I (14034) ui: merit=10
+I (15088) button_service: KEY single click cb
+I (15088) event_bus: post event: KEY_SHORT
+I (15088) page_manager: handle event: KEY_SHORT
+I (15089) ui: merit=11
+I (16193) button_service: KEY single click cb
+I (16193) event_bus: post event: KEY_SHORT
+I (16193) page_manager: handle event: KEY_SHORT
+I (16194) ui: merit=12
+I (17233) button_service: KEY single click cb
+I (17233) event_bus: post event: KEY_SHORT
+I (17233) page_manager: handle event: KEY_SHORT
+I (17234) ui: merit=13
+I (18903) button_service: KEY single click cb
+I (18903) event_bus: post event: KEY_SHORT
+I (18903) page_manager: handle event: KEY_SHORT
+I (18904) ui: merit=14
