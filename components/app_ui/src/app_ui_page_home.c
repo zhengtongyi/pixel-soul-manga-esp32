@@ -2,6 +2,15 @@
 
 void app_ui_page_home_render(lv_obj_t *parent)
 {
+    const app_time_snapshot_t *time = app_ui_get_time_snapshot();
+    const app_sensor_snapshot_t *sensor = app_ui_get_sensor_snapshot();
+
+    const char *date_text = (time != NULL && time->valid) ? time->date_text : "DATE N/A";
+    const char *hour_text = (time != NULL && time->valid) ? time->hour_text : "--";
+    const char *minute_text = (time != NULL && time->valid) ? time->minute_text : "--";
+
+    const char *temp_text = (sensor != NULL && sensor->valid) ? sensor->temp_text : "--.-C";
+    const char *humidity_text = (sensor != NULL && sensor->valid) ? sensor->humidity_text : "--%";
     lv_obj_t *pet = lv_image_create(parent);
     lv_image_set_src(pet, &img_home_pet_0_morning);
     lv_obj_set_pos(pet, 0, 3);
@@ -28,7 +37,7 @@ void app_ui_page_home_render(lv_obj_t *parent)
     app_ui_create_label_with_font(star_row, HOME_SYMBOL_STAR, 66, 0, &pixel_soul_home_icons_16);
     app_ui_create_hline(star_row, 96, 8, 42);
 
-    app_ui_create_label_box_with_font(time_stack, "MON 06/16", 0, 0, 147, 22, &pixel_soul_cn_20, LV_TEXT_ALIGN_CENTER);
+    app_ui_create_label_box_with_font(time_stack, date_text, 0, 0, 147, 22, &pixel_soul_cn_20, LV_TEXT_ALIGN_CENTER);
 
     lv_obj_t *dash_row = app_ui_create_plain_obj(time_stack);
     lv_obj_set_size(dash_row, 147, 8);
@@ -46,16 +55,16 @@ void app_ui_page_home_render(lv_obj_t *parent)
                           LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
-    app_ui_create_center_label_with_font(time_row, "10", &pixel_soul_num_50);
+    app_ui_create_center_label_with_font(time_row, hour_text, &pixel_soul_num_50);
     app_ui_create_center_label_with_font(time_row, ":", &pixel_soul_cn_24);
-    app_ui_create_center_label_with_font(time_row, "25", &pixel_soul_num_50);
+    app_ui_create_center_label_with_font(time_row, minute_text, &pixel_soul_num_50);
 
     lv_obj_t *env_card = app_ui_create_frame(parent, 214, 119, 171, 90);
     app_ui_create_label_with_font(env_card, HOME_SYMBOL_TEMP, 16, 9, &pixel_soul_home_icons_26);
     app_ui_create_label_with_font(env_card, "温度", 48, 13, &pixel_soul_cn_20);
-    app_ui_create_label_with_font(env_card, "28.4C", 98, 13, &pixel_soul_cn_20);
+    app_ui_create_label_with_font(env_card, temp_text, 98, 13, &pixel_soul_cn_20);
     app_ui_create_dash_hline(env_card, 22, 42, 128, 7, 8);
     app_ui_create_label_with_font(env_card, HOME_SYMBOL_WATER, 16, 51, &pixel_soul_home_icons_26);
     app_ui_create_label_with_font(env_card, "湿度", 48, 55, &pixel_soul_cn_20);
-    app_ui_create_label_with_font(env_card, "45%", 108, 55, &pixel_soul_cn_20);
+    app_ui_create_label_with_font(env_card, humidity_text, 108, 55, &pixel_soul_cn_20);
 }

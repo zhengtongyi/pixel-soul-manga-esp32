@@ -4,8 +4,13 @@
 #include "app_chat_overlay_controller.h"
 #include "app_display_service.h"
 #include "app_event_bus.h"
+#include "app_i2c_bus.h"
 #include "app_network_service.h"
 #include "app_page_manager.h"
+#include "app_sensor_service.h"
+#include "app_sensor_types.h"
+#include "app_time_service.h"
+#include "app_time_types.h"
 #include "app_types.h"
 #include "app_ui.h"
 #include "esp_check.h"
@@ -14,6 +19,7 @@
 
 static const char *TAG = "app_core";
 
+static void refresh_data_bound_page(void);
 static void dispatch_event(const app_event_t *event);
 static void dispatch_button_event(const app_button_event_t *button);
 static void dispatch_boot_button(app_button_action_t action);
@@ -25,12 +31,49 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(app_event_bus_init(), TAG, "event bus init failed");
     ESP_RETURN_ON_ERROR(app_display_service_init(), TAG, "display service init failed");
     ESP_RETURN_ON_ERROR(app_ui_init(), TAG, "ui init failed");
+
+    /* I2C / Sensor / Time are degradable — init failures are non-fatal */
+    esp_err_t i2c_ret = app_i2c_bus_init();
+    if (i2c_ret != ESP_OK) {
+        ESP_LOGW(TAG, "I2C init failed, continue without I2C devices: %s",
+                 esp_err_to_name(i2c_ret));
+    }
+
+    esp_err_t sensor_ret = app_sensor_service_init();
+    if (sensor_ret != ESP_OK) {
+        ESP_LOGW(TAG, "sensor service init failed: %s", esp_err_to_name(sensor_ret));
+    }
+
+    esp_err_t time_ret = app_time_service_init();
+    if (time_ret != ESP_OK) {
+        ESP_LOGW(TAG, "time service init failed: %s", esp_err_to_name(time_ret));
+    }
+
     ESP_RETURN_ON_ERROR(app_page_manager_init(), TAG, "page manager init failed");
     ESP_RETURN_ON_ERROR(app_chat_overlay_controller_init(), TAG, "chat overlay init failed");
     ESP_RETURN_ON_ERROR(app_network_service_init(), TAG, "network service init failed");
     ESP_RETURN_ON_ERROR(app_button_service_init(), TAG, "button service init failed");
 
+    /* push initial sensor/time snapshots to UI */
+    {
+        app_sensor_snapshot_t sensor_snap;
+        app_sensor_service_get_snapshot(&sensor_snap);
+        app_ui_set_sensor_snapshot(&sensor_snap);
+
+        app_time_snapshot_t time_snap;
+        app_time_service_get_snapshot(&time_snap);
+        app_ui_set_time_snapshot(&time_snap);
+    }
+
     app_ui_show_page(APP_PAGE_HOME);
+
+    if (sensor_ret == ESP_OK) {
+        app_sensor_service_start();
+    }
+
+    if (time_ret == ESP_OK) {
+        app_time_service_start();
+    }
 
     /* start network async — must not block the event loop */
     esp_err_t net_err = app_network_service_start_async();
@@ -49,6 +92,15 @@ esp_err_t app_core_start(void)
     }
 
     return ESP_OK;
+}
+
+static void refresh_data_bound_page(void)
+{
+    app_page_t page = app_page_manager_get_current_page();
+
+    if (page == APP_PAGE_HOME || page == APP_PAGE_INFO) {
+        app_page_manager_refresh();
+    }
 }
 
 static void dispatch_event(const app_event_t *event)
@@ -104,12 +156,42 @@ static void dispatch_event(const app_event_t *event)
         app_chat_overlay_controller_error();
         break;
 
+    case APP_EVENT_SENSOR_UPDATED: {
+        app_sensor_snapshot_t snap;
+        app_sensor_service_get_snapshot(&snap);
+        app_ui_set_sensor_snapshot(&snap);
+        refresh_data_bound_page();
+        break;
+    }
+
+    case APP_EVENT_TIME_UPDATED: {
+        app_time_snapshot_t snap;
+        app_time_service_get_snapshot(&snap);
+        app_ui_set_time_snapshot(&snap);
+
+        app_ui_refresh_status_bar(app_page_manager_get_current_page());
+        refresh_data_bound_page();
+
+        break;
+    }
+
     case APP_EVENT_NETWORK_UPDATED: {
         const app_network_snapshot_t *snap = app_network_service_get_snapshot();
         if (snap != NULL) {
             app_ui_set_network_snapshot(snap);
+
+            if (snap->status == APP_NETWORK_STATUS_CONNECTED &&
+                snap->wifi_connected &&
+                snap->has_ip) {
+                app_time_service_on_network_connected();
+            } else if (!snap->wifi_connected || !snap->has_ip) {
+                app_time_service_on_network_disconnected();
+            }
         }
-        app_page_manager_refresh();
+
+        app_ui_refresh_status_bar(app_page_manager_get_current_page());
+        refresh_data_bound_page();
+
         break;
     }
 

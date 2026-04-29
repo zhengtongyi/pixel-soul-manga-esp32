@@ -1,5 +1,42 @@
 # CHANGELOG
 
+## v0.6-rtc-shtc3
+
+### 新增
+
+- 新增统一 I2C Master Bus：SCL=14, SDA=13, 400kHz，基于 ESP-IDF v5 `i2c_master` API。
+- 新增 `app_i2c_bus` 模块：统一 I2C 总线生命周期管理，支持 add_device/read/write/write_read/read_reg/write_reg。
+- 新增 SHTC3 温湿度驱动：CRC-8 校验（poly 0x31）、wake/measure/sleep 周期、可配置温度补偿偏移。
+- 新增 `app_sensor_service`：独立 FreeRTOS task 每 3s 采样、mutex 保护 snapshot、可降级初始化。
+- 新增 PCF85063 RTC 驱动：BCD 编解码、VL bit 检测、时间有效性验证。
+- 新增 `app_time_service`：系统时间为唯一运行期出口，PCF85063 冷启动兜底，SNTP 在线校准。
+- 新增 `app_sensor_types.h` / `app_sensor_types.c`：传感器状态枚举和 snapshot 类型。
+- 新增 `app_time_types.h` / `app_time_types.c`：时间同步源枚举和 snapshot 类型。
+- 新增 `APP_EVENT_SENSOR_UPDATED` / `APP_EVENT_TIME_UPDATED` 事件驱动 UI 更新。
+- Home 页温度、湿度、时间卡片不再使用硬编码，全部读取实时 snapshot。
+- Info 页 Sensor 行显示真实传感器状态（xx.xC / xx% 或 N/A / Error）。
+
+### 变更
+
+- `app_core_start()` 编排变更：I2C → Sensor → Time 顺序初始化，均支持降级。
+- `dispatch_event()` 新增 `APP_EVENT_SENSOR_UPDATED` / `APP_EVENT_TIME_UPDATED` 处理器。
+- `APP_EVENT_NETWORK_UPDATED` 处理器新增联网后 `app_time_service_on_network_connected()` 调用。
+- `app_ui` 新增 `app_ui_set_sensor_snapshot()` / `app_ui_set_time_snapshot()` 和对应 getter。
+- `CMakeLists.txt` 更新：`app_common` 新增 sensor/time types，`app_service` 新增 I2C/SHTC3/PCF85063 源文件。
+
+### 决策
+
+- 系统时间为唯一运行期出口，PCF85063 仅冷启动兜底，SNTP 仅在线校准。
+- I2C / 传感器 / RTC 任一初始化失败，系统以降级模式运行，不阻塞、不崩溃。
+- UI 只消费 snapshot，不直接访问硬件或服务层。
+- SNTP 回调中检测 RTC 偏差 >2s 且距上次写入超过 10 分钟才写回 RTC。
+
+### 验证
+
+- 实机验证通过：SNTP 同步成功，Home 时间同步显示正常。
+- SHTC3 温湿度读取成功，Home / Info 均可同步显示。
+- 软复位后 PCF85063 可快速恢复系统时间。
+
 ## v0.5-interaction
 
 ### 新增

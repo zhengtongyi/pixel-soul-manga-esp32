@@ -1,0 +1,202 @@
+#include "app_sensor_service.h"
+
+#include "app_config.h"
+#include "app_event_bus.h"
+#include "app_shtc3.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static const char *TAG = "sensor_service";
+
+static app_shtc3_t s_shtc3;
+static app_sensor_snapshot_t s_snapshot;
+static SemaphoreHandle_t s_lock;
+static TaskHandle_t s_task;
+static bool s_initialized;
+
+static void post_sensor_updated(void)
+{
+    app_event_t event = {
+        .type = APP_EVENT_SENSOR_UPDATED,
+    };
+    app_event_bus_post(&event);
+}
+
+static void sensor_set_unavailable(app_sensor_status_t status)
+{
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+
+    s_snapshot.status = status;
+    s_snapshot.valid = false;
+    snprintf(s_snapshot.temp_text, sizeof(s_snapshot.temp_text), "--.-C");
+    snprintf(s_snapshot.humidity_text, sizeof(s_snapshot.humidity_text), "--%%");
+    snprintf(s_snapshot.env_text, sizeof(s_snapshot.env_text), "N/A");
+    snprintf(s_snapshot.status_text, sizeof(s_snapshot.status_text),
+             status == APP_SENSOR_STATUS_NOT_FOUND ? "N/A" : "Error");
+    s_snapshot.updated_at_ms = esp_timer_get_time() / 1000;
+
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+}
+
+static void sensor_update_ok(float temp, float humi)
+{
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+
+    s_snapshot.status = APP_SENSOR_STATUS_OK;
+    s_snapshot.valid = true;
+    s_snapshot.temperature_c = temp;
+    s_snapshot.humidity_percent = humi;
+    s_snapshot.device_id = s_shtc3.device_id;
+    s_snapshot.fail_count = 0;
+    s_snapshot.updated_at_ms = esp_timer_get_time() / 1000;
+
+    snprintf(s_snapshot.temp_text, sizeof(s_snapshot.temp_text), "%.1fC", temp);
+    snprintf(s_snapshot.humidity_text, sizeof(s_snapshot.humidity_text), "%.0f%%", humi);
+    snprintf(s_snapshot.env_text, sizeof(s_snapshot.env_text), "%.1fC / %.0f%%", temp, humi);
+    snprintf(s_snapshot.status_text, sizeof(s_snapshot.status_text), "OK");
+
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+}
+
+static void sensor_task(void *arg)
+{
+    (void)arg;
+
+    while (true) {
+        float temp = 0.0f;
+        float humi = 0.0f;
+
+        esp_err_t ret = app_shtc3_read(&s_shtc3, &temp, &humi);
+        if (ret == ESP_OK) {
+            sensor_update_ok(temp, humi);
+            ESP_LOGI(TAG, "SHTC3 %.1fC %.0f%%", temp, humi);
+        } else {
+            if (s_lock != NULL) {
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+            }
+
+            s_snapshot.status = APP_SENSOR_STATUS_ERROR;
+            s_snapshot.valid = false;
+            s_snapshot.fail_count++;
+            s_snapshot.updated_at_ms = esp_timer_get_time() / 1000;
+            snprintf(s_snapshot.temp_text, sizeof(s_snapshot.temp_text), "--.-C");
+            snprintf(s_snapshot.humidity_text, sizeof(s_snapshot.humidity_text), "--%%");
+            snprintf(s_snapshot.env_text, sizeof(s_snapshot.env_text), "Error");
+            snprintf(s_snapshot.status_text, sizeof(s_snapshot.status_text), "Error");
+
+            if (s_lock != NULL) {
+                xSemaphoreGive(s_lock);
+            }
+
+            ESP_LOGW(TAG, "SHTC3 read failed: %s", esp_err_to_name(ret));
+        }
+
+        post_sensor_updated();
+
+        vTaskDelay(pdMS_TO_TICKS(APP_SHTC3_READ_INTERVAL_MS));
+    }
+}
+
+esp_err_t app_sensor_service_init(void)
+{
+    if (s_initialized) {
+        return ESP_OK;
+    }
+
+    memset(&s_snapshot, 0, sizeof(s_snapshot));
+    s_snapshot.status = APP_SENSOR_STATUS_INIT;
+
+    s_lock = xSemaphoreCreateMutex();
+    if (s_lock == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t ret = app_shtc3_init(&s_shtc3);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "SHTC3 unavailable: %s", esp_err_to_name(ret));
+        sensor_set_unavailable(APP_SENSOR_STATUS_NOT_FOUND);
+
+        // peripheral not found is not fatal
+        s_initialized = true;
+        return ESP_OK;
+    }
+
+    sensor_set_unavailable(APP_SENSOR_STATUS_INIT);
+    s_snapshot.device_id = s_shtc3.device_id;
+
+    s_initialized = true;
+    return ESP_OK;
+}
+
+esp_err_t app_sensor_service_start(void)
+{
+    if (!s_initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (!app_shtc3_is_ready(&s_shtc3)) {
+        post_sensor_updated();
+        return ESP_OK;
+    }
+
+    if (s_task != NULL) {
+        return ESP_OK;
+    }
+
+    BaseType_t ok = xTaskCreate(sensor_task,
+                                "sensor_service",
+                                3072,
+                                NULL,
+                                4,
+                                &s_task);
+
+    return ok == pdPASS ? ESP_OK : ESP_FAIL;
+}
+
+void app_sensor_service_get_snapshot(app_sensor_snapshot_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+
+    *out = s_snapshot;
+
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+}
+
+bool app_sensor_service_is_ok(void)
+{
+    bool ok;
+
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+    }
+
+    ok = s_snapshot.status == APP_SENSOR_STATUS_OK && s_snapshot.valid;
+
+    if (s_lock != NULL) {
+        xSemaphoreGive(s_lock);
+    }
+
+    return ok;
+}

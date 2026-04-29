@@ -83,6 +83,17 @@ static void draw_info_cat_image(lv_obj_t *parent, int x, int y)
 void app_ui_page_info_render(lv_obj_t *parent)
 {
     const app_network_snapshot_t *net = app_ui_get_network_snapshot();
+    const app_sensor_snapshot_t *sensor = app_ui_get_sensor_snapshot();
+const char *sensor_text = "N/A";
+    if (sensor != NULL) {
+        if (sensor->valid) {
+            sensor_text = sensor->env_text;
+        } else if (sensor->status == APP_SENSOR_STATUS_ERROR) {
+            sensor_text = "Error";
+        } else {
+            sensor_text = "N/A";
+        }
+    }
 
     const char *wifi_text = "Disconnected";
     const char *ip_text   = "--.--.--.--";
@@ -107,7 +118,7 @@ void app_ui_page_info_render(lv_obj_t *parent)
     create_info_row_flex(list, LV_SYMBOL_WIFI, NULL, "Wi-Fi", wifi_text, 356);
     create_info_row_flex(list, INFO_SYMBOL_GLOBE, &pixel_soul_info_icon_26, "IP", ip_text, 356);
     create_info_row_flex(list, INFO_SYMBOL_AI, &pixel_soul_ai_icon_26, "AI", "Online", 356);
-    create_info_row_flex(list, INFO_SYMBOL_SENSOR, &pixel_soul_info_icon_26, "Sensor", "28.4C / 45%", 292);
+    create_info_row_flex(list, INFO_SYMBOL_SENSOR, &pixel_soul_info_icon_26, "Sensor", sensor_text, 292);
     create_info_row_flex(list, LV_SYMBOL_BATTERY_3, NULL, "Battery", "82%", 292);
     create_info_row_flex(list, LV_SYMBOL_SD_CARD, NULL, "SD", "OK", 292);
     create_info_row_flex(list, INFO_SYMBOL_MIC, &pixel_soul_info_icon_26, "Mic", "OK", 0);

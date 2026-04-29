@@ -14,7 +14,7 @@
 
 ## 当前阶段
 
-当前项目处于 **v0.5 Interaction Baseline** 阶段。
+当前项目已完成 **v0.6 RTC / SHTC3 Real Data** 阶段，准备进入 Day 7。
 
 核心架构已从早期四页面模型：
 
@@ -64,6 +64,24 @@ Home / Game / Info + 全局 AI Footer
   - KEY 3 秒配网仅在 Info 页生效，不影响 Home / Game 页 KEY 行为。
   - 配网触发后会清除旧 Wi-Fi 凭据并启动 PixelSoul-AP-XXXX。
 
+### Day 6 - RTC / SHTC3 真实数据接入
+
+完成 I2C 总线初始化、SHTC3 温湿度驱动、PCF85063 RTC 驱动、TimeService（系统时间唯一出口）和 SensorService，Home / Info 页不再显示硬编码数据。
+
+完成内容：
+
+- 新增统一 I2C Master Bus（SCL=14, SDA=13），使用 ESP-IDF v5 `i2c_master` API。
+- 新增 `app_shtc3` 驱动：CRC-8 校验、wake/measure/sleep 周期、温度补偿。
+- 新增 `app_sensor_service`：独立 FreeRTOS task 每 3s 采样、mutex 保护 snapshot、可降级初始化。
+- 新增 `app_pcf85063` 驱动：BCD 编解码、VL bit 检测、时间有效性校验。
+- 新增 `app_time_service`：系统时间为唯一运行期出口，PCF85063 冷启动兜底，SNTP 在线校准。
+- 新增 `app_i2c_bus` 模块：统一 I2C 总线生命周期管理。
+- 新增 `app_sensor_types.h` / `app_time_types.h`：传感器和时间快照类型定义。
+- 事件驱动：`APP_EVENT_SENSOR_UPDATED` / `APP_EVENT_TIME_UPDATED` 从服务层推送至 UI。
+- UI 只消费 snapshot：Home 页温湿度/时间、Info 页传感器状态全部来自快照。
+- I2C / 传感器 / RTC 任一初始化失败，系统以降级模式运行，不阻塞、不崩溃。
+- 所有外设驱动错误非致命，app_core 持续运行事件循环。
+
 ## 已完成验证
 
 - 实机 BOOT/KEY 验证已完成。
@@ -75,6 +93,12 @@ Home / Game / Info + 全局 AI Footer
 - BOOT 双击已验证：返回 Home。
 - BOOT 长按已验证：打开 AI Footer 且不切换主页面。
 - Game KEY 单击/长按已验证：功德递增并触发木鱼 hit/idle 反馈。
+- Day 6 RTC / SHTC3 实机验证已完成：
+  - SNTP 同步成功。
+  - Home 时间同步显示成功。
+  - Home 温湿度读取并同步显示成功。
+  - Info Sensor 行温湿度同步显示成功。
+  - 软复位后 PCF85063 快速恢复系统时间成功。
 
 ---
 

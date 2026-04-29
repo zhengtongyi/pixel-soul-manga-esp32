@@ -29,10 +29,14 @@ typedef struct {
 static const char *TAG = "ui";
 static app_ui_ctx_t s_ui;
 static app_network_snapshot_t s_net_snapshot;
+static app_sensor_snapshot_t s_sensor_snapshot;
+static app_time_snapshot_t s_time_snapshot;
 
 static void ui_update_status(app_page_t page)
 {
-    lv_label_set_text(s_ui.status_time_label, "10:25");
+    const char *time_text = s_time_snapshot.valid ? s_time_snapshot.time_text : "--:--";
+
+    lv_label_set_text(s_ui.status_time_label, time_text);
     lv_label_set_text(s_ui.status_page_label, app_page_to_str(page));
     lv_label_set_text(s_ui.status_battery_label, LV_SYMBOL_BATTERY_FULL);
 
@@ -149,6 +153,20 @@ void app_ui_show_page(app_page_t page)
     ESP_LOGI(TAG, "show page: %s", app_page_to_str(page));
 }
 
+void app_ui_refresh_status_bar(app_page_t page)
+{
+    if (!s_ui.ready) {
+        return;
+    }
+
+    if (!app_display_lock(APP_DISPLAY_LOCK_TIMEOUT_MS)) {
+        return;
+    }
+
+    ui_update_status(page);
+    app_display_unlock();
+}
+
 void app_ui_game_add_merit(void)
 {
     if (!s_ui.ready || s_ui.current_page != APP_PAGE_GAME) {
@@ -168,4 +186,28 @@ void app_ui_set_network_snapshot(const app_network_snapshot_t *snapshot)
 const app_network_snapshot_t *app_ui_get_network_snapshot(void)
 {
     return &s_net_snapshot;
+}
+
+void app_ui_set_sensor_snapshot(const app_sensor_snapshot_t *snapshot)
+{
+    if (snapshot != NULL) {
+        s_sensor_snapshot = *snapshot;
+    }
+}
+
+void app_ui_set_time_snapshot(const app_time_snapshot_t *snapshot)
+{
+    if (snapshot != NULL) {
+        s_time_snapshot = *snapshot;
+    }
+}
+
+const app_sensor_snapshot_t *app_ui_get_sensor_snapshot(void)
+{
+    return &s_sensor_snapshot;
+}
+
+const app_time_snapshot_t *app_ui_get_time_snapshot(void)
+{
+    return &s_time_snapshot;
 }

@@ -5,6 +5,11 @@ idf_component_register(
         "src/app_page_manager.c"
         "src/app_chat_overlay_controller.c"
         "src/app_network_service.c"
+        "src/app_i2c_bus.c"
+        "src/app_sensor_service.c"
+        "src/app_time_service.c"
+        "src/sensor/app_shtc3.c"
+        "src/time/app_pcf85063.c"
         "src/network/app_network_storage.c"
         "src/network/app_network_dns.c"
         "src/network/app_network_portal.c"
@@ -12,11 +17,14 @@ idf_component_register(
     INCLUDE_DIRS
         "include"
         "src/network"
+        "src/sensor"
+        "src/time"
     REQUIRES
         app_common
         app_ui
         display
         esp_common
+        esp_driver_i2c
         esp_event
         esp_http_server
         esp_netif

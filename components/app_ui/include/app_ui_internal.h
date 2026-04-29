@@ -1,6 +1,8 @@
 #pragma once
 
 #include "app_network_types.h"
+#include "app_sensor_types.h"
+#include "app_time_types.h"
 #include "app_types.h"
 #include "lvgl.h"
 
@@ -67,6 +69,8 @@ void app_ui_page_game_add_merit(void);
 void app_ui_page_game_reset_refs(void);
 
 const app_network_snapshot_t *app_ui_get_network_snapshot(void);
+const app_sensor_snapshot_t *app_ui_get_sensor_snapshot(void);
+const app_time_snapshot_t *app_ui_get_time_snapshot(void);
 
 #ifdef __cplusplus
 }

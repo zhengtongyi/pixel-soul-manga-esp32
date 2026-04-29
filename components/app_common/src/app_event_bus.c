@@ -51,7 +51,12 @@ esp_err_t app_event_bus_post(const app_event_t *event)
         return ESP_ERR_TIMEOUT;
     }
 
-    ESP_LOGI(TAG, "post event: %s", app_event_type_to_str(copy.type));
+    if (copy.type == APP_EVENT_SENSOR_UPDATED || copy.type == APP_EVENT_TIME_UPDATED) {
+        ESP_LOGD(TAG, "post event: %s", app_event_type_to_str(copy.type));
+    } else {
+        ESP_LOGI(TAG, "post event: %s", app_event_type_to_str(copy.type));
+    }
+
     return ESP_OK;
 }
 
@@ -102,6 +107,8 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "APP_EVENT_AUDIO_PLAY_DONE";
     case APP_EVENT_SENSOR_UPDATED:
         return "APP_EVENT_SENSOR_UPDATED";
+    case APP_EVENT_TIME_UPDATED:
+        return "APP_EVENT_TIME_UPDATED";
     case APP_EVENT_NETWORK_CONNECTED:
         return "APP_EVENT_NETWORK_CONNECTED";
     case APP_EVENT_NETWORK_DISCONNECTED:
