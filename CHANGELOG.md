@@ -20,6 +20,7 @@
 - `KEY` 更新为页面内操作键。
 - 事件命名收口为 `APP_EVENT_BOOT_NEXT_PAGE`、`APP_EVENT_BOOT_AI_CHAT`、`APP_EVENT_AI_ACTIVATE`。
 - ChatOverlay Mock 流程同步为 `LISTENING -> UPLOADING -> THINKING -> SPEAKING -> AI_REPLY_TEXT -> DONE`。
+- 收敛 components 结构：应用公共层、应用服务层、UI 层和 display 层分离。
 - 云端协议补充 `display_text` / `speak_text` 长度约束。
 - 验收标准新增唤醒词、Footer 状态、长文本显示与按键冲突规则。
 - 风险清单新增唤醒词误触发、麦克风资源争用、Footer 滚动性能风险。

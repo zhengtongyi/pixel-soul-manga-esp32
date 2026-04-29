@@ -2,9 +2,12 @@ idf_component_register(
     SRCS
         "display_bsp.cpp"
         "lvgl_bsp.cpp"
+        "src/app_display_service.cpp"
     INCLUDE_DIRS
         "."
+        "include"
     REQUIRES
+        app_common
         lvgl
         esp_lcd
         esp_timer

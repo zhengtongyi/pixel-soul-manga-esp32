@@ -1,0 +1,17 @@
+idf_component_register(
+    SRCS
+        "src/app_core.c"
+        "src/app_button_service.c"
+        "src/app_page_manager.c"
+        "src/app_chat_overlay_controller.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        app_common
+        app_ui
+        display
+        esp_common
+        esp_timer
+        espressif__button
+        log
+)

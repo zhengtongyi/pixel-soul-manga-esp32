@@ -1,0 +1,11 @@
+idf_component_register(
+    SRCS
+        "src/app_event_bus.c"
+        "src/app_types.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        esp_timer
+        freertos
+        log
+)

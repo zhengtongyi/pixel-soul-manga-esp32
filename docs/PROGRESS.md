@@ -40,6 +40,10 @@ Home / Game / Info + 全局 AI Footer
 - Game 页 KEY 单击/长按、功德增长、木鱼 hit/idle 已完成。
 - Day 1 既有代码资产盘点已完成，输出到 `docs/LEGACY_CODE_INVENTORY.md`。
 - Day 2 产品壳基础架构已完成。
+- 组件收敛已完成：`app_config` / `app_types` / `app_event_bus` 合并为 `app_common`。
+- 组件收敛已完成：`app_core` / `app_button_service` / `app_page_manager` / `app_chat_overlay_controller` 合并为 `app_service`。
+- 组件收敛已完成：`app_display_service` 合并到 `display`，`app_ui` 保持独立。
+- 最终 components 收敛为 `app_common` / `app_service` / `app_ui` / `display`。
 
 ## 已完成验证
 

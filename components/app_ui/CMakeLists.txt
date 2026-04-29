@@ -27,7 +27,7 @@ idf_component_register(
         "images/img_home_pet_5_fun.c"
         "images/img_home_pet_6_sleep.c"
     INCLUDE_DIRS "include"
-    REQUIRES app_config app_display_service app_types lvgl log
+    REQUIRES app_common display lvgl log
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LV_LVGL_H_INCLUDE_SIMPLE)

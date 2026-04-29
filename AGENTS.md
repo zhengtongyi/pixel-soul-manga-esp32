@@ -60,19 +60,10 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 firmware/
   main/
   components/
-    app_event_bus/
-    app_button_service/
-    app_page_manager/
-    app_chat_overlay_controller/
-    app_ai_service/
-    app_audio_service/
-    app_wake_word_service/
-    app_display_service/
+    app_common/
+    app_service/
     app_ui/
-    app_sensor_service/
-    app_rtc_service/
-    app_storage_service/
-    app_network_service/
+    display/
 ```
 
 ## P0 开发目标
