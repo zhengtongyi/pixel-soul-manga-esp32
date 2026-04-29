@@ -106,6 +106,8 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "APP_EVENT_NETWORK_CONNECTED";
     case APP_EVENT_NETWORK_DISCONNECTED:
         return "APP_EVENT_NETWORK_DISCONNECTED";
+    case APP_EVENT_NETWORK_UPDATED:
+        return "APP_EVENT_NETWORK_UPDATED";
 
     default:
         return "APP_EVENT_UNKNOWN";
@@ -125,6 +127,8 @@ const char *app_button_action_to_str(app_button_action_t action)
         return "LONG_PRESS";
     case APP_BUTTON_ACTION_LONG_HOLD:
         return "LONG_HOLD";
+    case APP_BUTTON_ACTION_VERY_LONG_PRESS:
+        return "VERY_LONG_PRESS";
     default:
         return "UNKNOWN";
     }

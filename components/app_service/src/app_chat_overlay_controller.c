@@ -173,3 +173,12 @@ void app_chat_overlay_controller_error(void)
     app_footer_bar_set_error("AI ERROR");
     schedule_mock_step(MOCK_STEP_DONE, MOCK_ERROR_DELAY_MS);
 }
+
+void app_chat_overlay_controller_show_error(const char *message)
+{
+    stop_mock_timer();
+    s_active = true;
+    s_error_pending_close = true;
+    app_footer_bar_set_error(message != NULL ? message : "ERROR");
+    schedule_mock_step(MOCK_STEP_DONE, MOCK_ERROR_DELAY_MS);
+}

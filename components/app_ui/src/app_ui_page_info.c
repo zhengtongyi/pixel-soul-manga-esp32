@@ -82,10 +82,30 @@ static void draw_info_cat_image(lv_obj_t *parent, int x, int y)
 
 void app_ui_page_info_render(lv_obj_t *parent)
 {
+    const app_network_snapshot_t *net = app_ui_get_network_snapshot();
+
+    const char *wifi_text = "Disconnected";
+    const char *ip_text   = "--.--.--.--";
+
+    if (net != NULL) {
+        if (net->status == APP_NETWORK_STATUS_CONNECTED ||
+            (net->wifi_connected && net->has_ip)) {
+            wifi_text = net->sta_ssid[0] ? net->sta_ssid : "Connected";
+            ip_text   = net->has_ip && net->sta_ip[0] ? net->sta_ip : "--.--.--.--";
+        } else if (net->status == APP_NETWORK_STATUS_CONNECTING) {
+            wifi_text = "Connecting...";
+            ip_text   = "--.--.--.--";
+        } else if (net->status == APP_NETWORK_STATUS_PROVISIONING ||
+                   net->provisioning_active) {
+            wifi_text = net->ap_ssid[0] ? net->ap_ssid : "PixelSoul-AP";
+            ip_text   = net->ap_ip[0] ? net->ap_ip : "192.168.4.1";
+        }
+    }
+
     lv_obj_t *list = create_info_list(parent);
 
-    create_info_row_flex(list, LV_SYMBOL_WIFI, NULL, "Wi-Fi", "Connected", 356);
-    create_info_row_flex(list, INFO_SYMBOL_GLOBE, &pixel_soul_info_icon_26, "IP", "192.168.1.23", 356);
+    create_info_row_flex(list, LV_SYMBOL_WIFI, NULL, "Wi-Fi", wifi_text, 356);
+    create_info_row_flex(list, INFO_SYMBOL_GLOBE, &pixel_soul_info_icon_26, "IP", ip_text, 356);
     create_info_row_flex(list, INFO_SYMBOL_AI, &pixel_soul_ai_icon_26, "AI", "Online", 356);
     create_info_row_flex(list, INFO_SYMBOL_SENSOR, &pixel_soul_info_icon_26, "Sensor", "28.4C / 45%", 292);
     create_info_row_flex(list, LV_SYMBOL_BATTERY_3, NULL, "Battery", "82%", 292);

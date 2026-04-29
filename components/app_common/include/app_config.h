@@ -17,6 +17,7 @@
 #define APP_BUTTON_DOUBLE_CLICK_MS       280
 #define APP_BUTTON_LONG_PRESS_MS         500
 #define APP_KEY_LONG_REPEAT_MS           180
+#define APP_KEY_PROVISIONING_PRESS_MS    3000
 
 #define APP_EVENT_QUEUE_LENGTH           32
 #define APP_EVENT_POST_TIMEOUT_MS        10
@@ -24,3 +25,10 @@
 #define APP_DISPLAY_LVGL_TASK_STACK      4096
 #define APP_DISPLAY_LVGL_TASK_PRIORITY   4
 #define APP_DISPLAY_LOCK_TIMEOUT_MS      2000
+
+#define APP_NETWORK_AP_SSID_PREFIX       "PixelSoul-AP"
+#define APP_NETWORK_AP_PASSWORD          "pixelsoul"
+#define APP_NETWORK_AP_CHANNEL           6
+#define APP_NETWORK_AP_MAX_CONN          4
+#define APP_NETWORK_CONNECT_TIMEOUT_MS   15000
+#define APP_NETWORK_RETRY_MAX            3

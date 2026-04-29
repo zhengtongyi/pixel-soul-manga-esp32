@@ -36,6 +36,7 @@ typedef enum {
 
     APP_EVENT_NETWORK_CONNECTED,
     APP_EVENT_NETWORK_DISCONNECTED,
+    APP_EVENT_NETWORK_UPDATED,
 } app_event_type_t;
 
 typedef enum {
@@ -50,6 +51,7 @@ typedef enum {
     APP_BUTTON_ACTION_DOUBLE_CLICK,
     APP_BUTTON_ACTION_LONG_PRESS,
     APP_BUTTON_ACTION_LONG_HOLD,
+    APP_BUTTON_ACTION_VERY_LONG_PRESS,
 } app_button_action_t;
 
 typedef struct {

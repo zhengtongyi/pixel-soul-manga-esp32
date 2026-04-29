@@ -10,7 +10,9 @@
 static const char *TAG = "button_service";
 static button_handle_t s_key_button;
 static button_handle_t s_boot_button;
+static int64_t s_key_long_start_ms;
 static int64_t s_last_key_long_post_ms;
+static bool s_key_very_long_posted;
 
 static void post_button_event(app_button_id_t id, app_button_action_t action)
 {
@@ -41,8 +43,14 @@ static void key_long_press_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
+
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+
+    s_key_long_start_ms = now_ms;
+    s_last_key_long_post_ms = now_ms;
+    s_key_very_long_posted = false;
+
     ESP_LOGI(TAG, "KEY long press start cb");
-    s_last_key_long_post_ms = esp_timer_get_time() / 1000;
     post_button_event(APP_BUTTON_ID_KEY, APP_BUTTON_ACTION_LONG_PRESS);
 }
 
@@ -52,6 +60,16 @@ static void key_long_press_hold_cb(void *button_handle, void *usr_data)
     (void)usr_data;
 
     const int64_t now_ms = esp_timer_get_time() / 1000;
+    const int64_t held_ms = now_ms - s_key_long_start_ms;
+
+    if (!s_key_very_long_posted &&
+        held_ms >= APP_KEY_PROVISIONING_PRESS_MS) {
+        s_key_very_long_posted = true;
+        ESP_LOGI(TAG, "KEY very long press (%lld ms)", held_ms);
+        post_button_event(APP_BUTTON_ID_KEY, APP_BUTTON_ACTION_VERY_LONG_PRESS);
+        return;
+    }
+
     if (now_ms - s_last_key_long_post_ms < APP_KEY_LONG_REPEAT_MS) {
         return;
     }

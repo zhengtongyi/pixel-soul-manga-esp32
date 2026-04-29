@@ -16,6 +16,7 @@ void app_chat_overlay_controller_close(void);
 void app_chat_overlay_controller_set_reply_text(const char *text);
 void app_chat_overlay_controller_done(void);
 void app_chat_overlay_controller_error(void);
+void app_chat_overlay_controller_show_error(const char *message);
 
 #ifdef __cplusplus
 }

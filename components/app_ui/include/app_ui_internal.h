@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app_network_types.h"
 #include "app_types.h"
 #include "lvgl.h"
 
@@ -64,6 +65,8 @@ void app_ui_page_game_render(lv_obj_t *parent);
 void app_ui_page_info_render(lv_obj_t *parent);
 void app_ui_page_game_add_merit(void);
 void app_ui_page_game_reset_refs(void);
+
+const app_network_snapshot_t *app_ui_get_network_snapshot(void);
 
 #ifdef __cplusplus
 }

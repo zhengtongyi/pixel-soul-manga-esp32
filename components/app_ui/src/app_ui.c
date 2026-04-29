@@ -28,13 +28,17 @@ typedef struct {
 
 static const char *TAG = "ui";
 static app_ui_ctx_t s_ui;
+static app_network_snapshot_t s_net_snapshot;
 
 static void ui_update_status(app_page_t page)
 {
     lv_label_set_text(s_ui.status_time_label, "10:25");
     lv_label_set_text(s_ui.status_page_label, app_page_to_str(page));
-    lv_label_set_text(s_ui.status_wifi_label, LV_SYMBOL_WIFI);
     lv_label_set_text(s_ui.status_battery_label, LV_SYMBOL_BATTERY_FULL);
+
+    bool show_wifi = (s_net_snapshot.status == APP_NETWORK_STATUS_CONNECTED &&
+                      s_net_snapshot.has_ip);
+    lv_label_set_text(s_ui.status_wifi_label, show_wifi ? LV_SYMBOL_WIFI : "");
 }
 
 static void render_page_content(app_page_t page)
@@ -152,4 +156,16 @@ void app_ui_game_add_merit(void)
     }
 
     app_ui_page_game_add_merit();
+}
+
+void app_ui_set_network_snapshot(const app_network_snapshot_t *snapshot)
+{
+    if (snapshot != NULL) {
+        s_net_snapshot = *snapshot;
+    }
+}
+
+const app_network_snapshot_t *app_ui_get_network_snapshot(void)
+{
+    return &s_net_snapshot;
 }

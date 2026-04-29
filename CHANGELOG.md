@@ -4,6 +4,12 @@
 
 ### 新增
 
+- 新增 Async NetworkService：command queue + FreeRTOS task + event bus 异步架构。
+- 新增 AP Wi-Fi 配网门户：captive portal DNS + HTTP server + 配网页。
+- 新增 NVS Wi-Fi 凭据持久化：存储/加载/清除，重启自动连接。
+- 新增 Info 页 KEY 长按 3 秒进入配网（`APP_BUTTON_ACTION_VERY_LONG_PRESS`），仅 Info 页生效。
+- 新增 `app_page_manager_get_current_page()` API。
+- 新增配网页 `/status` 轮询机制：前端 `pollStatus()` 每 1s 轮询直到 connected/failed。
 - 新增 AI Footer / ChatOverlay 交互模型。
 - 新增唤醒词入口：默认“你好，小智”。
 - 新增 WakeWordService 架构说明。
@@ -15,6 +21,10 @@
 
 ### 变更
 
+- `handle_start()` 保存凭据连接失败后自动 fallback 到配网模式。
+- Portal `/connect` 前端协议修正：`data.status === 'connecting'` 替代 `data.success`。
+- `connect_sta_wifi()` 失败时调用 `app_network_portal_set_connect_status("failed")`。
+- KEY 3 秒配网编排放在 `app_core` 而非 `PageManager`，避免跨模块耦合。
 - Refined event-driven architecture from responsibility-chain handling to explicit dispatching.
 - ButtonService now reports raw app-level button events only.
 - AppCore now maps BOOT button actions to navigation / AI activation business events.

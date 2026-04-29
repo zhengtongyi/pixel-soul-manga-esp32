@@ -4,14 +4,27 @@ idf_component_register(
         "src/app_button_service.c"
         "src/app_page_manager.c"
         "src/app_chat_overlay_controller.c"
+        "src/app_network_service.c"
+        "src/network/app_network_storage.c"
+        "src/network/app_network_dns.c"
+        "src/network/app_network_portal.c"
+        "src/network/app_network_portal_page.c"
     INCLUDE_DIRS
         "include"
+        "src/network"
     REQUIRES
         app_common
         app_ui
         display
         esp_common
+        esp_event
+        esp_http_server
+        esp_netif
         esp_timer
+        esp_wifi
         espressif__button
+        json
         log
+        lwip
+        nvs_flash
 )

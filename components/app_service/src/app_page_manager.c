@@ -78,3 +78,13 @@ void app_page_manager_handle_key_button(app_button_action_t action)
         break;
     }
 }
+
+void app_page_manager_refresh(void)
+{
+    app_ui_show_page(s_current_page);
+}
+
+app_page_t app_page_manager_get_current_page(void)
+{
+    return s_current_page;
+}

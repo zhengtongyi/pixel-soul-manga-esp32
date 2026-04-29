@@ -4,6 +4,7 @@
 #include "app_chat_overlay_controller.h"
 #include "app_display_service.h"
 #include "app_event_bus.h"
+#include "app_network_service.h"
 #include "app_page_manager.h"
 #include "app_types.h"
 #include "app_ui.h"
@@ -16,6 +17,7 @@ static const char *TAG = "app_core";
 static void dispatch_event(const app_event_t *event);
 static void dispatch_button_event(const app_button_event_t *button);
 static void dispatch_boot_button(app_button_action_t action);
+static void dispatch_key_button(app_button_action_t action);
 static void dispatch_ai_active_boot_button(app_button_action_t action);
 
 esp_err_t app_core_start(void)
@@ -25,9 +27,16 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(app_ui_init(), TAG, "ui init failed");
     ESP_RETURN_ON_ERROR(app_page_manager_init(), TAG, "page manager init failed");
     ESP_RETURN_ON_ERROR(app_chat_overlay_controller_init(), TAG, "chat overlay init failed");
+    ESP_RETURN_ON_ERROR(app_network_service_init(), TAG, "network service init failed");
     ESP_RETURN_ON_ERROR(app_button_service_init(), TAG, "button service init failed");
 
     app_ui_show_page(APP_PAGE_HOME);
+
+    /* start network async — must not block the event loop */
+    esp_err_t net_err = app_network_service_start_async();
+    if (net_err != ESP_OK) {
+        ESP_LOGW(TAG, "network async start failed: %s", esp_err_to_name(net_err));
+    }
 
     while (true) {
         app_event_t event;
@@ -65,9 +74,23 @@ static void dispatch_event(const app_event_t *event)
         app_page_manager_go_home();
         break;
 
-    case APP_EVENT_AI_ACTIVATE:
+    case APP_EVENT_AI_ACTIVATE: {
+        if (!app_network_service_is_connected()) {
+            const app_network_snapshot_t *net = app_network_service_get_snapshot();
+
+            if (net->status == APP_NETWORK_STATUS_CONNECTING) {
+                app_chat_overlay_controller_show_error("Network Connecting");
+            } else if (net->status == APP_NETWORK_STATUS_PROVISIONING ||
+                       net->provisioning_active) {
+                app_chat_overlay_controller_show_error("Setup Wi-Fi First");
+            } else {
+                app_chat_overlay_controller_show_error("Network Offline");
+            }
+            break;
+        }
         app_chat_overlay_controller_activate();
         break;
+    }
 
     case APP_EVENT_AI_REPLY_TEXT:
         app_chat_overlay_controller_set_reply_text((const char *)event->data);
@@ -80,6 +103,15 @@ static void dispatch_event(const app_event_t *event)
     case APP_EVENT_AI_ERROR:
         app_chat_overlay_controller_error();
         break;
+
+    case APP_EVENT_NETWORK_UPDATED: {
+        const app_network_snapshot_t *snap = app_network_service_get_snapshot();
+        if (snap != NULL) {
+            app_ui_set_network_snapshot(snap);
+        }
+        app_page_manager_refresh();
+        break;
+    }
 
     default:
         ESP_LOGW(TAG, "unhandled event: %s", app_event_type_to_str(event->type));
@@ -105,13 +137,41 @@ static void dispatch_button_event(const app_button_event_t *button)
         break;
 
     case APP_BUTTON_ID_KEY:
-        app_page_manager_handle_key_button(button->action);
+        dispatch_key_button(button->action);
         break;
 
     default:
         ESP_LOGW(TAG, "unknown button id: %d", button->id);
         break;
     }
+}
+
+static void dispatch_key_button(app_button_action_t action)
+{
+    if (action == APP_BUTTON_ACTION_VERY_LONG_PRESS &&
+        app_page_manager_get_current_page() == APP_PAGE_INFO) {
+        ESP_LOGI(TAG, "Info KEY very long press: reset Wi-Fi and start provisioning");
+
+        esp_err_t ret = app_network_service_reset_credentials();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "reset Wi-Fi credentials failed: %s", esp_err_to_name(ret));
+        }
+
+        ret = app_network_service_start_provisioning();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "start provisioning failed: %s", esp_err_to_name(ret));
+        }
+
+        return;
+    }
+
+    if (action == APP_BUTTON_ACTION_VERY_LONG_PRESS) {
+        ESP_LOGD(TAG, "ignore very long key action on page: %s",
+                 app_page_to_str(app_page_manager_get_current_page()));
+        return;
+    }
+
+    app_page_manager_handle_key_button(action);
 }
 
 static void dispatch_ai_active_boot_button(app_button_action_t action)

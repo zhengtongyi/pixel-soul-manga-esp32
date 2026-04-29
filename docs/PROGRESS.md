@@ -49,6 +49,20 @@ Home / Game / Info + 全局 AI Footer
   - AppCore owns explicit event dispatching.
   - PageManager and ChatOverlayController expose explicit action APIs.
   - Removed old button-derived business events.
+- Day 5 Wi-Fi 配网已实现：
+  - Async NetworkService 架构（command queue + FreeRTOS task）。
+  - AP 配网门户：captive portal + DNS + HTTP server，网页扫描/连接/状态轮询。
+  - NVS 凭据持久化，重启自动连接。
+  - 配网 AP SSID 基于 MAC 地址生成（PixelSoul-AP-XXXX）。
+  - Info 页显示实机网络状态（Wi-Fi / IP / AP 信息）。
+- Day 5 Gate Fix 已完成：
+  - Saved credentials connect failed -> auto fallback to provisioning。
+  - `/connect` 前后端协议修正：前端 `data.status === 'connecting'` + `pollStatus()` 轮询 `/status`。
+  - `connect_sta_wifi()` 失败时设置 portal status 为 `"failed"`。
+- 新增 Info 页 KEY 长按 3 秒进入 Wi-Fi 配网：
+  - 新增 `APP_BUTTON_ACTION_VERY_LONG_PRESS` 按键动作。
+  - KEY 3 秒配网仅在 Info 页生效，不影响 Home / Game 页 KEY 行为。
+  - 配网触发后会清除旧 Wi-Fi 凭据并启动 PixelSoul-AP-XXXX。
 
 ## 已完成验证
 
@@ -91,6 +105,23 @@ Home / Game / Info + 全局 AI Footer
 - BOOT 单击从返回/退出语义调整为主页面循环。
 
 ---
+
+### Day 5 - Wi-Fi Provisioning & Network Service
+
+完成 Wi-Fi 配网功能，包括 Async NetworkService、AP 配网门户、NVS 凭据持久化和 Info 页 KEY 长按 3 秒配网快捷操作。
+
+完成内容：
+
+- Async NetworkService 架构重写（command queue + FreeRTOS task + event bus）。
+- AP 配网门户：captive portal DNS + HTTP server + 配网页（扫描/连接/状态轮询）。
+- NVS 凭据存储/加载/清除，重启自动连接。
+- AP SSID 基于 MAC 地址生成（PixelSoul-AP-XXXX）。
+- 配网页 `/connect` 返回 `connecting` 后前端轮询 `/status`。
+- Saved credentials connect failed -> auto fallback to provisioning。
+- `connect_sta_wifi()` 失败时设置 portal status 为 `"failed"`。
+- Info 页 KEY 长按 3 秒：清除旧凭据并启动配网（仅 Info 页生效）。
+- 新增 `APP_BUTTON_ACTION_VERY_LONG_PRESS` 按键动作。
+- 新增 `app_page_manager_get_current_page()` API。
 
 ## 历史记录索引
 
