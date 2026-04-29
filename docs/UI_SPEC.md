@@ -49,7 +49,7 @@ FooterBar 是全局固定底栏，不归单个页面直接管理。
 
 ## 4. AI Footer 长文本策略
 
-Footer 长文本采用统一策略：**UTF-8 安全前缀 + LVGL 横向循环滚动**。
+Footer 长文本采用统一策略：**P0 截断，P1 分段轮播，P2 滚动**。
 
 - `app_footer_bar_set_ai_text()` 先按 UTF-8 字符边界截取最大字节数，避免截断半个中文字符。
 - Footer label 使用 `LV_LABEL_LONG_SCROLL_CIRCULAR`。

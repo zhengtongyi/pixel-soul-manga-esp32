@@ -98,7 +98,7 @@ P0 不接真实云端、不做真实唤醒词、不做完整音频流。P0 只�
 ## 文档维护规则
 
 - 完成记录、验证记录和每日记录只能写入 `docs/PROGRESS.md`。
-- `docs/pixel_soul_14day_kanban.html` 只作为任务清单模板，不作为进度归档。
+- `docs/pixel_soul_v05_compact_kanban.html` 只作为任务清单模板，不作为进度归档。
 - `README.md` 只保留项目概况、快速开始、当前版本入口和文档索引。
 - `CHANGELOG.md` 只记录版本级变更，不记录每日流水、构建流水或实机验证流水。
 - `docs/ACCEPTANCE.md` 只记录验收标准，不记录当前完成状态。
