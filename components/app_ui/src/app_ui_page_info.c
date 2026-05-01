@@ -80,11 +80,32 @@ static void draw_info_cat_image(lv_obj_t *parent, int x, int y)
     app_ui_disable_scroll(image);
 }
 
+static const char *info_ai_status_from_network(const app_network_snapshot_t *net)
+{
+    if (net == NULL) {
+        return "N/A";
+    }
+
+    if (net->status == APP_NETWORK_STATUS_CONNECTED &&
+        net->wifi_connected &&
+        net->has_ip) {
+        return "Ready";
+    }
+
+    if (net->status == APP_NETWORK_STATUS_PROVISIONING ||
+        net->status == APP_NETWORK_STATUS_CONFIG_REQUIRED ||
+        net->provisioning_active) {
+        return "Setup Wi-Fi";
+    }
+
+    return "Offline";
+}
+
 void app_ui_page_info_render(lv_obj_t *parent)
 {
     const app_network_snapshot_t *net = app_ui_get_network_snapshot();
     const app_sensor_snapshot_t *sensor = app_ui_get_sensor_snapshot();
-const char *sensor_text = "N/A";
+    const char *sensor_text = "N/A";
     if (sensor != NULL) {
         if (sensor->valid) {
             sensor_text = sensor->env_text;
@@ -96,7 +117,8 @@ const char *sensor_text = "N/A";
     }
 
     const char *wifi_text = "Disconnected";
-    const char *ip_text   = "--.--.--.--";
+    const char *ip_text = "--.--.--.--";
+    const char *ai_text = info_ai_status_from_network(net);
 
     if (net != NULL) {
         if (net->status == APP_NETWORK_STATUS_CONNECTED ||
@@ -117,7 +139,7 @@ const char *sensor_text = "N/A";
 
     create_info_row_flex(list, LV_SYMBOL_WIFI, NULL, "Wi-Fi", wifi_text, 356);
     create_info_row_flex(list, INFO_SYMBOL_GLOBE, &pixel_soul_info_icon_26, "IP", ip_text, 356);
-    create_info_row_flex(list, INFO_SYMBOL_AI, &pixel_soul_ai_icon_26, "AI", "Online", 356);
+    create_info_row_flex(list, INFO_SYMBOL_AI, &pixel_soul_ai_icon_26, "AI", ai_text, 356);
     create_info_row_flex(list, INFO_SYMBOL_SENSOR, &pixel_soul_info_icon_26, "Sensor", sensor_text, 292);
     create_info_row_flex(list, LV_SYMBOL_BATTERY_3, NULL, "Battery", "82%", 292);
     create_info_row_flex(list, LV_SYMBOL_SD_CARD, NULL, "SD", "OK", 292);
