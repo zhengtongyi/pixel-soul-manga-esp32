@@ -1,0 +1,32 @@
+idf_component_register(
+    SRCS
+        "src/button_service.c"
+        "src/network_service.c"
+        "src/network_types.c"
+        "src/sensor_service.c"
+        "src/sensor_types.c"
+        "src/time_service.c"
+        "src/time_types.c"
+        "src/audio_service.c"
+        "src/network/network_storage.c"
+        "src/network/network_dns.c"
+        "src/network/network_portal.c"
+        "src/network/network_portal_page.c"
+    INCLUDE_DIRS
+        "include"
+        "src/network"
+    REQUIRES
+        bsp
+        esp_common
+        esp_event
+        esp_http_server
+        esp_netif
+        esp_timer
+        esp_wifi
+        espressif__button
+        json
+        log
+        lwip
+        nvs_flash
+        freertos
+)

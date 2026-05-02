@@ -1,358 +1,926 @@
-# Pixel Soul Manga 技术架构设计 v0.5-interaction
+# Pixel Soul Manga ESP32 - Technical Design
 
-## 1. 架构目标
+## 1. 文档目标
 
-本版本围绕新的交互模型重新定义设备端架构：
+本文档用于描述 Pixel Soul Manga ESP32 项目的整体技术设计，重点说明：
 
-- 三主页面：Home / Game / Info。
-- AI 不再是独立 Chat 页面，而是全局底部 AI Footer / ChatOverlay。
-- AI 可由 BOOT 长按或唤醒词“你好，小智”触发。
-- BOOT 单击用于页面循环，双击用于返回 Home。
-- KEY 只作为当前页面操作键。
-- P0 使用 MockAIClient，P3 接入自研 Pixel Soul Cloud。
+- 项目的软件架构分层
+- 各层模块与职责边界
+- 核心业务逻辑
+- 系统数据流
+- 音频与 AI 交互链路
+- UI 与系统状态之间的关系
 
-## 2. 总体架构
+本文档只定义到**模块层级**，不强制规定具体函数接口。各模块可以根据开发阶段自行定义 `.h/.c` 接口，但必须遵守本文档中的分层职责和依赖方向。
+
+---
+
+## 2. 产品技术目标
+
+Pixel Soul Manga ESP32 是一个运行在 ESP32 设备上的像素漫画风 AI 桌宠系统。
+
+系统核心能力包括：
+
+1. 启动后进入桌宠主页。
+2. 根据系统状态、时间、传感器数据切换宠物表现。
+3. 显示 Wi-Fi、IP、传感器、AI 服务等设备信息。
+4. 支持语音输入、唤醒、云端 ASR / LLM / TTS。
+5. 支持聊天浮层状态显示。
+6. 支持后续模块化扩展，例如更多页面、更多宠物状态、更多 AI 能力。
+
+整体设计目标是：
+
+> 将硬件访问、基础能力、业务调度、UI 展示分离，方便后续按模块持续开发。
+
+---
+
+## 3. 总体软件架构
+
+项目采用典型嵌入式分层架构：
 
 ```text
 Application Layer
-  PageManager
-  ChatOverlayController
-  GameController
-  InfoController
-  PetStateMachine
-
+        ↓
 Service Layer
-  EventBus
-  ButtonService
-  UIService
-  FooterBarManager
-  AIService
-  AudioService
-  WakeWordService
-  SensorService
-  RTCService
-  StorageService
-  NetworkService
-
-Driver / Component Layer
-  espressif/button
-  LVGL
-  RLCD Driver
-  esp_timer
-  nvs_flash
-  FATFS / SD
-  Wi-Fi / esp_event
-  esp_codec_dev candidate
-
-Platform
-  ESP-IDF + FreeRTOS
-```
-
-## 3. 页面架构调整
-
-### 3.1 页面枚举
-
-```c
-typedef enum {
-    PAGE_HOME = 0,
-    PAGE_GAME,
-    PAGE_INFO,
-} page_id_t;
-```
-
-`PAGE_CHAT` 不进入 MVP。Chat 由 `ChatOverlayController` 以 Footer Overlay 形式呈现。
-
-### 3.2 页面循环
-
-```text
-Home --BOOT_SINGLE--> Game
-Game --BOOT_SINGLE--> Info
-Info --BOOT_SINGLE--> Home
-```
-
-### 3.3 全局 Home
-
-```text
-任意页面 / 任意状态 --BOOT_DOUBLE--> Home
-```
-
-如果 AI Footer 正在工作，BOOT 双击应先停止 AI 会话、停止音频、收起 Footer，再回 Home。
-
-## 4. 按键架构
-
-### 4.1 技术选型
-
-按键底层采用 `espressif/button` 组件。
-
-`ButtonService` 负责：
-
-- 注册 KEY 和 BOOT_KEY。
-- 接收 Button 组件事件。
-- 转换为项目 AppEvent。
-- 投递到 EventBus。
-
-### 4.2 BOOT 事件映射
-
-ButtonService 只上报原始按键事件，BOOT 按键的业务映射由 AppCore Dispatcher 完成：
-
-| Button 事件 | 原始事件 | AppCore 映射 | 行为 |
-|---|---|---|---|
-| Single Click | `APP_EVENT_BUTTON { BOOT, SINGLE_CLICK }` | `APP_EVENT_NAV_NEXT_PAGE` | 下一页 |
-| Double Click | `APP_EVENT_BUTTON { BOOT, DOUBLE_CLICK }` | `APP_EVENT_NAV_HOME` | 返回 Home |
-| Long Press Start | `APP_EVENT_BUTTON { BOOT, LONG_PRESS }` | `APP_EVENT_AI_ACTIVATE` | 打开 AI Footer |
-
-### 4.3 KEY 事件映射
-
-ButtonService 只上报原始按键事件，KEY 动作由 PageManager 根据当前页面处理：
-
-| Button 事件 | 原始事件 | 消费方 | 行为 |
-|---|---|---|---|
-| Single Click | `APP_EVENT_BUTTON { KEY, SINGLE_CLICK }` | PageManager | Game 页：增加功德 |
-| Long Press Start | `APP_EVENT_BUTTON { KEY, LONG_PRESS }` | PageManager | Game 页：增加功德 |
-| Long Press Hold | `APP_EVENT_BUTTON { KEY, LONG_HOLD }` | PageManager | Game 页：增加功德 |
-
-## 5. EventBus 事件模型
-
-```c
-typedef enum {
-    APP_EVENT_NONE = 0,
-
-    // Raw input events
-    APP_EVENT_BUTTON,
-
-    // Business events
-    APP_EVENT_NAV_NEXT_PAGE,
-    APP_EVENT_NAV_HOME,
-    APP_EVENT_AI_ACTIVATE,
-
-    APP_EVENT_PAGE_CHANGED,
-
-    APP_EVENT_AI_LISTENING,
-    APP_EVENT_AI_UPLOADING,
-    APP_EVENT_AI_THINKING,
-    APP_EVENT_AI_SPEAKING,
-    APP_EVENT_AI_REPLY_TEXT,
-    APP_EVENT_AI_DONE,
-    APP_EVENT_AI_ERROR,
-
-    APP_EVENT_AUDIO_PLAY_DONE,
-    APP_EVENT_SENSOR_UPDATED,
-    APP_EVENT_NETWORK_CONNECTED,
-    APP_EVENT_NETWORK_DISCONNECTED,
-} app_event_type_t;
-```
-
-### 事件流
-
-```text
-ButtonService
-  -> APP_EVENT_BUTTON { id, action }
-
-AppCore Dispatcher
-  -> BOOT single click -> APP_EVENT_NAV_NEXT_PAGE -> PageManager
-  -> BOOT double click -> APP_EVENT_NAV_HOME -> PageManager
-  -> BOOT long press   -> APP_EVENT_AI_ACTIVATE -> ChatOverlayController
-  -> KEY actions       -> PageManager handle_key_button()
-
-PageManager
-  -> next_page()
-  -> go_home()
-  -> handle_key_button()
-
-ChatOverlayController
-  -> activate()
-  -> close()
-  -> set_reply_text()
-  -> done()
-  -> error()
-```
-
-## 6. AI 激活统一入口
-
-BOOT 长按和唤醒词都应进入统一事件：
-
-```text
-APP_EVENT_BUTTON { BOOT, LONG_PRESS }
-APP_EVENT_WAKE_WORD_DETECTED (future P2)
         ↓
-APP_EVENT_AI_ACTIVATE (mapped by AppCore)
+HAL / Driver Layer
         ↓
-ChatOverlayController.activate()
+BSP Layer
+        ↓
+ESP-IDF / Hardware
 ```
 
-ChatOverlayController 不关心用户是通过按键还是语音唤醒。
+### 3.1 架构总览图
 
-P2 Future: WakeWordService may emit APP_EVENT_WAKE_WORD_DETECTED.
-AppCore should map it to APP_EVENT_AI_ACTIVATE.
+```mermaid
+flowchart TD
+    subgraph APP["Application Layer 应用层"]
+        APP_HOME["app_home_page<br/>首页 / 宠物显示"]
+        APP_INFO["app_info_page<br/>系统信息页"]
+        APP_CHAT["app_chat_overlay_controller<br/>聊天浮层状态调度"]
+        APP_PET["app_pet_state<br/>宠物状态管理"]
+    end
 
-## 7. ChatOverlayController
+    subgraph SERVICE["Service Layer 基础服务层"]
+        WIFI["wifi_service<br/>Wi-Fi / IP 状态"]
+        TIME["time_service<br/>系统时间 / SNTP"]
+        SENSOR["sensor_service<br/>温湿度数据"]
+        AUDIO["audio_service<br/>音频输入/输出链路"]
+        SR["sr_service<br/>唤醒词 / 语音识别入口"]
+        AI["ai_service<br/>ASR / LLM / TTS 云端调用"]
+        STORAGE["storage_service<br/>配置 / 持久化"]
+    end
 
-### 7.1 职责
+    subgraph HAL["HAL / Driver Layer 外设驱动层"]
+        AUDIO_IN["audio_input<br/>麦克风采集"]
+        AUDIO_OUT["audio_output<br/>扬声器播放"]
+        DISPLAY["display_driver<br/>屏幕 / LVGL 适配"]
+        TOUCH["button_or_touch_driver<br/>按键 / 触摸"]
+        SENSOR_DRV["sensor_driver<br/>温湿度传感器"]
+    end
 
-- 打开 / 关闭 AI Footer。
-- 管理 AI 会话状态。
-- 将 AI 状态映射到 FooterBar 显示。
-- 调用 AIService 启动 / 停止会话。
-- 协调 AudioService 开始/停止录音和播放。
-- 接收云端返回文本并触发 Footer 滚动/轮播。
+    subgraph BSP["BSP Layer 板级支持层"]
+        BSP_BOARD["bsp_board<br/>板级初始化"]
+        BSP_I2C["bsp_i2c<br/>I2C 总线"]
+        BSP_SPI["bsp_spi<br/>SPI 总线"]
+        BSP_AUDIO["bsp_audio<br/>音频引脚 / I2S"]
+        BSP_DISPLAY["bsp_display<br/>屏幕引脚 / 背光"]
+    end
 
-### 7.2 状态机
+    APP_HOME --> WIFI
+    APP_HOME --> TIME
+    APP_HOME --> SENSOR
+    APP_HOME --> APP_PET
+    APP_INFO --> WIFI
+    APP_INFO --> SENSOR
+    APP_INFO --> AI
+    APP_CHAT --> AUDIO
+    APP_CHAT --> SR
+    APP_CHAT --> AI
+
+    AUDIO --> AUDIO_IN
+    AUDIO --> AUDIO_OUT
+    SENSOR --> SENSOR_DRV
+    TIME --> WIFI
+    WIFI --> BSP_BOARD
+
+    AUDIO_IN --> BSP_AUDIO
+    AUDIO_OUT --> BSP_AUDIO
+    DISPLAY --> BSP_DISPLAY
+    TOUCH --> BSP_BOARD
+    SENSOR_DRV --> BSP_I2C
+
+    BSP_AUDIO --> ESPIDF["ESP-IDF / Hardware"]
+    BSP_DISPLAY --> ESPIDF
+    BSP_I2C --> ESPIDF
+    BSP_SPI --> ESPIDF
+    BSP_BOARD --> ESPIDF
+```
+
+---
+
+## 4. 分层职责
+
+## 4.1 BSP Layer：板级支持层
+
+BSP 层负责屏蔽具体开发板差异。
+
+### 职责
+
+- 定义板级引脚
+- 初始化 I2C / SPI / I2S 等总线
+- 初始化屏幕、背光、音频相关硬件
+- 封装板型差异
+- 向上层提供稳定的板级初始化能力
+
+### 典型模块
+
+| 模块 | 职责 |
+|---|---|
+| `bsp_board` | 板级统一初始化 |
+| `bsp_i2c` | I2C 总线初始化与访问封装 |
+| `bsp_spi` | SPI 总线初始化与访问封装 |
+| `bsp_display` | 屏幕、背光、显示引脚初始化 |
+| `bsp_audio` | I2S、麦克风、功放、扬声器相关初始化 |
+
+### 设计原则
+
+- BSP 不处理业务逻辑。
+- BSP 不直接依赖 Service 或 Application。
+- BSP 只面向硬件和 ESP-IDF。
+
+---
+
+## 4.2 HAL / Driver Layer：外设驱动层
+
+HAL / Driver 层负责将具体硬件能力抽象为稳定的外设接口。
+
+### 职责
+
+- 屏幕显示驱动
+- 麦克风输入驱动
+- 扬声器输出驱动
+- 温湿度传感器驱动
+- 按键 / 触摸输入驱动
+
+### 典型模块
+
+| 模块 | 职责 |
+|---|---|
+| `display_driver` | 屏幕显示、LVGL 显示适配 |
+| `audio_input` | 麦克风音频采集 |
+| `audio_output` | 扬声器音频播放 |
+| `sensor_driver` | 温湿度传感器底层读取 |
+| `button_or_touch_driver` | 用户输入事件读取 |
+
+### 设计原则
+
+- Driver 只关心外设，不关心产品业务。
+- Driver 不知道“宠物”“聊天”“AI 状态”等概念。
+- Driver 可被 Service 复用。
+
+---
+
+## 4.3 Service Layer：基础功能服务层
+
+Service 层负责向应用层提供稳定的基础能力。
+
+Service 是项目后续模块化开发的核心边界。
+
+### 职责
+
+- 管理 Wi-Fi 状态
+- 管理系统时间
+- 管理传感器数据
+- 管理音频输入/输出链路
+- 管理唤醒词 / 语音输入入口
+- 管理云端 AI 请求
+- 管理配置和持久化数据
+
+### 典型模块
+
+| 模块 | 职责 |
+|---|---|
+| `wifi_service` | Wi-Fi 连接状态、IP 地址、网络可用性 |
+| `time_service` | SNTP 同步、本地时间、时间段判断 |
+| `sensor_service` | 温湿度数据读取、缓存、状态判断 |
+| `audio_service` | 音频输入/输出链路统一管理 |
+| `sr_service` | Wake Word / 语音识别入口 |
+| `ai_service` | 云端 ASR / LLM / TTS 调用与 AI 状态 |
+| `storage_service` | NVS 配置、用户偏好、持久化数据 |
+
+### 设计原则
+
+- Service 不直接操作 UI。
+- Service 可以维护状态。
+- Service 可以内部创建任务。
+- Service 对 APP 层暴露能力，而不是暴露硬件细节。
+- Service 不依赖具体页面。
+
+---
+
+## 4.4 Application Layer：应用层
+
+Application 层负责产品逻辑、页面调度和用户体验。
+
+### 职责
+
+- 主页 UI 展示
+- 信息页 UI 展示
+- 聊天浮层状态展示
+- 宠物状态调度
+- 组合多个 Service 完成业务逻辑
+
+### 典型模块
+
+| 模块 | 职责 |
+|---|---|
+| `app_home_page` | 首页布局、宠物图像、状态显示 |
+| `app_info_page` | Wi-Fi / IP / Sensor / AI 状态展示 |
+| `app_chat_overlay_controller` | 聊天浮层状态机 |
+| `app_pet_state` | 宠物状态、表情、动作选择 |
+| `app_page_router` | 页面切换与页面生命周期管理 |
+
+### 设计原则
+
+- APP 层可以依赖 Service。
+- APP 层不直接访问 BSP。
+- APP 层不直接访问硬件 Driver，除非是极简单的 UI 适配场景。
+- APP 层负责编排，不负责底层能力实现。
+
+---
+
+## 5. 模块依赖规则
+
+### 5.1 正确依赖方向
 
 ```text
-CLOSED
-  ↓ AI_ACTIVATE
+Application → Service → HAL / Driver → BSP → ESP-IDF
+```
+
+### 5.2 禁止依赖方向
+
+```text
+Service → Application       禁止
+Driver → Service            禁止
+BSP → Driver / Service / APP 禁止
+APP → BSP                   原则上禁止
+APP → Driver                原则上避免
+```
+
+### 5.3 示例
+
+正确：
+
+```text
+app_info_page → wifi_service → ESP-IDF Wi-Fi
+app_info_page → sensor_service → sensor_driver → bsp_i2c
+app_chat_overlay_controller → audio_service → audio_input/audio_output → bsp_audio
+```
+
+不推荐：
+
+```text
+app_info_page → sensor_driver
+app_home_page → bsp_i2c
+sensor_driver → app_home_page
+audio_output → app_chat_overlay_controller
+```
+
+---
+
+## 6. 当前建议模块划分
+
+## 6.1 Application Modules
+
+| 模块 | 说明 |
+|---|---|
+| `app_home_page` | 首页 UI，显示宠物、时间状态、基础状态 |
+| `app_info_page` | 信息页，显示 Wi-Fi、IP、Sensor、AI 状态 |
+| `app_chat_overlay_controller` | 聊天浮层，显示 IDLE / LISTENING / THINKING / SPEAKING / ERROR |
+| `app_pet_state` | 根据时间、传感器、AI 状态选择宠物状态 |
+| `app_page_router` | 页面切换管理 |
+
+---
+
+## 6.2 Service Modules
+
+| 模块 | 说明 |
+|---|---|
+| `wifi_service` | 管理 Wi-Fi 连接、IP、网络状态 |
+| `time_service` | 管理 SNTP、本地时间、时间段判断 |
+| `sensor_service` | 管理温湿度读取、缓存、异常状态 |
+| `audio_service` | 管理音频输入链路和输出链路 |
+| `sr_service` | 管理唤醒词和语音输入入口 |
+| `ai_service` | 管理 ASR / LLM / TTS 请求和 AI 状态 |
+| `storage_service` | 管理 NVS 配置和资源配置 |
+| `event_service` | 可选，用于模块间事件分发 |
+
+---
+
+## 6.3 HAL / Driver Modules
+
+| 模块 | 说明 |
+|---|---|
+| `audio_input` | 麦克风采集 |
+| `audio_output` | 扬声器播放 |
+| `display_driver` | 屏幕显示适配 |
+| `sensor_driver` | 温湿度传感器读取 |
+| `button_driver` / `touch_driver` | 用户输入读取 |
+
+---
+
+## 6.4 BSP Modules
+
+| 模块 | 说明 |
+|---|---|
+| `bsp_board` | 板级初始化入口 |
+| `bsp_audio` | I2S、Codec、Mic、Speaker 初始化 |
+| `bsp_display` | 屏幕、背光初始化 |
+| `bsp_i2c` | I2C 初始化 |
+| `bsp_spi` | SPI 初始化 |
+
+---
+
+## 7. 系统启动流程
+
+系统启动时应按从底层到上层的顺序初始化。
+
+```mermaid
+flowchart TD
+    START["app_main()"] --> BSP_INIT["BSP 初始化<br/>board / i2c / spi / display / audio"]
+    BSP_INIT --> DRIVER_INIT["Driver 初始化<br/>display / sensor / audio io"]
+    DRIVER_INIT --> SERVICE_INIT["Service 初始化<br/>wifi / time / sensor / audio / ai"]
+    SERVICE_INIT --> UI_INIT["UI 初始化<br/>LVGL / page router"]
+    UI_INIT --> HOME_PAGE["进入 Home Page"]
+    HOME_PAGE --> RUNTIME["运行主循环 / 任务调度"]
+```
+
+### 启动阶段说明
+
+1. `app_main()` 作为系统入口。
+2. 首先初始化 BSP，保证硬件基础可用。
+3. 初始化各类 Driver。
+4. 初始化基础 Service。
+5. 初始化 UI。
+6. 默认进入 Home Page。
+7. 后台 Service 持续更新系统状态。
+
+---
+
+## 8. 核心运行逻辑
+
+系统运行后，主要由以下几条逻辑链路组成：
+
+```text
+1. UI 显示链路
+2. 系统状态链路
+3. 传感器数据链路
+4. 时间驱动宠物表现链路
+5. 音频输入/输出链路
+6. AI 对话链路
+```
+
+---
+
+## 9. UI 显示逻辑
+
+UI 层不直接读取硬件，而是从 Service 获取状态。
+
+```mermaid
+flowchart LR
+    WIFI["wifi_service"] --> HOME["app_home_page"]
+    TIME["time_service"] --> HOME
+    SENSOR["sensor_service"] --> HOME
+    PET["app_pet_state"] --> HOME
+
+    WIFI --> INFO["app_info_page"]
+    SENSOR --> INFO
+    AI["ai_service"] --> INFO
+
+    CHAT["app_chat_overlay_controller"] --> UI["聊天浮层 UI"]
+```
+
+### Home Page 逻辑
+
+`app_home_page` 负责展示桌宠主界面。
+
+主要输入：
+
+- 当前时间
+- Wi-Fi 状态
+- 传感器状态
+- AI 状态
+- 宠物状态
+- 资源图片
+
+主要输出：
+
+- 宠物图像
+- 状态提示
+- 基础 UI 元素
+
+首页不直接判断硬件状态，而是通过 Service 获取数据。
+
+---
+
+## 10. 宠物状态逻辑
+
+`app_pet_state` 负责把系统状态转换为宠物表现。
+
+### 输入数据
+
+| 输入 | 来源 |
+|---|---|
+| 当前时间 | `time_service` |
+| 温湿度 | `sensor_service` |
+| Wi-Fi 状态 | `wifi_service` |
+| AI 状态 | `ai_service` |
+| 聊天状态 | `app_chat_overlay_controller` |
+
+### 输出数据
+
+| 输出 | 用途 |
+|---|---|
+| 宠物状态 | idle / happy / sleepy / listening / speaking / error |
+| 图像资源 ID | 首页显示 |
+| 动作策略 | 后续动画扩展 |
+| 状态文案 | UI 提示 |
+
+### 时间驱动图像切换
+
+首页左侧宠物图像可以根据系统当前时间切换。
+
+```mermaid
+flowchart TD
+    TIME["time_service 获取当前时间"] --> PERIOD{"判断时间段"}
+    PERIOD -->|Morning| IMG_MORNING["img_home_pet_morning"]
+    PERIOD -->|Day| IMG_DAY["img_home_pet_day"]
+    PERIOD -->|Evening| IMG_EVENING["img_home_pet_evening"]
+    PERIOD -->|Night| IMG_NIGHT["img_home_pet_night"]
+
+    IMG_MORNING --> HOME["app_home_page 显示"]
+    IMG_DAY --> HOME
+    IMG_EVENING --> HOME
+    IMG_NIGHT --> HOME
+```
+
+建议时间段：
+
+| 时间段 | 宠物状态 |
+|---|---|
+| 06:00 - 11:59 | morning |
+| 12:00 - 17:59 | day |
+| 18:00 - 21:59 | evening |
+| 22:00 - 05:59 | night |
+
+具体资源命名建议：
+
+```text
+img_home_pet_morning
+img_home_pet_day
+img_home_pet_evening
+img_home_pet_night
+```
+
+---
+
+## 11. Info Page 状态逻辑
+
+`app_info_page` 负责显示系统真实状态。
+
+### 显示内容
+
+| 显示项 | 数据来源 |
+|---|---|
+| Wi-Fi 状态 | `wifi_service` |
+| IP 地址 | `wifi_service` |
+| Sensor 状态 | `sensor_service` |
+| 温度 / 湿度 | `sensor_service` |
+| AI 状态 | `ai_service` 或网络状态推导 |
+| 系统时间 | `time_service` |
+
+### 状态数据流
+
+```mermaid
+flowchart LR
+    WIFI_DRV["ESP-IDF Wi-Fi"] --> WIFI_SERVICE["wifi_service"]
+    SENSOR_DRV["sensor_driver"] --> SENSOR_SERVICE["sensor_service"]
+    SNTP["SNTP / RTC"] --> TIME_SERVICE["time_service"]
+
+    WIFI_SERVICE --> INFO["app_info_page"]
+    SENSOR_SERVICE --> INFO
+    TIME_SERVICE --> INFO
+    WIFI_SERVICE --> AI_STATE["AI 状态推导"]
+    AI_STATE --> INFO
+```
+
+### AI 状态建议
+
+AI 状态可以先根据网络状态推导：
+
+| 条件 | AI 状态 |
+|---|---|
+| Wi-Fi 未连接 | Offline |
+| Wi-Fi 已连接但云端不可用 | Unavailable |
+| Wi-Fi 已连接且云端可用 | Ready |
+| 正在请求 ASR / LLM / TTS | Busy |
+| 最近一次请求失败 | Error |
+
+---
+
+## 12. 音频系统设计
+
+音频系统分为两层：
+
+```text
+audio_input / audio_output   负责底层输入输出
+audio_service                负责统一管理输入/输出链路
+```
+
+### 12.1 设计原则
+
+音频模块应尽量保持纯粹：
+
+- 输入模块只负责采集音频。
+- 输出模块只负责播放音频。
+- `audio_service` 负责启动、停止、读、写、查询状态。
+- 聊天、唤醒、ASR、TTS 逻辑不放在底层音频模块中。
+
+### 12.2 音频模块关系
+
+```mermaid
+flowchart TD
+    APP_CHAT["app_chat_overlay_controller"] --> AUDIO_SERVICE["audio_service"]
+
+    AUDIO_SERVICE --> AUDIO_INPUT["audio_input<br/>start / stop / read / status"]
+    AUDIO_SERVICE --> AUDIO_OUTPUT["audio_output<br/>start / stop / write / status"]
+
+    AUDIO_INPUT --> BSP_AUDIO["bsp_audio / I2S Mic"]
+    AUDIO_OUTPUT --> BSP_AUDIO_OUT["bsp_audio / I2S Speaker"]
+```
+
+### 12.3 audio_service 职责
+
+`audio_service` 建议只负责：
+
+| 能力 | 说明 |
+|---|---|
+| 启动输入链路 | 打开麦克风采集 |
+| 关闭输入链路 | 停止麦克风采集 |
+| 读取输入音频 | 从输入 buffer 读取 PCM |
+| 查询输入状态 | stopped / running / error |
+| 启动输出链路 | 打开扬声器播放 |
+| 关闭输出链路 | 停止扬声器播放 |
+| 写入输出音频 | 写入 PCM 播放数据 |
+| 查询输出状态 | stopped / running / error |
+
+### 12.4 输入输出链路
+
+音频输入链路：
+
+```text
+Mic → I2S → audio_input → audio_service → sr_service / ai_service
+```
+
+音频输出链路：
+
+```text
+ai_service / TTS → audio_service → audio_output → I2S → Speaker
+```
+
+输入和输出链路应尽量独立，避免把系统设计成固定半双工模式。是否暂停输入、是否允许播放时继续监听，应由上层业务策略决定。
+
+---
+
+## 13. AI 对话链路
+
+AI 对话链路由多个模块协作完成。
+
+```mermaid
+sequenceDiagram
+    participant User as 用户
+    participant Audio as audio_service
+    participant SR as sr_service
+    participant Chat as app_chat_overlay_controller
+    participant AI as ai_service
+    participant Speaker as audio_output
+
+    User->>Audio: 语音输入
+    Audio->>SR: PCM 音频流
+    SR->>Chat: 唤醒 / 开始监听
+    Chat->>Chat: 状态 = LISTENING
+    SR->>AI: 发送语音 / ASR 请求
+    Chat->>Chat: 状态 = THINKING
+    AI->>AI: ASR → LLM → TTS
+    AI->>Audio: TTS 音频数据
+    Chat->>Chat: 状态 = SPEAKING
+    Audio->>Speaker: 播放语音
+    Speaker-->>Chat: 播放完成
+    Chat->>Chat: 状态 = IDLE
+```
+
+---
+
+## 14. 聊天浮层状态机
+
+聊天浮层状态应保持简单，建议收敛为：
+
+```text
+IDLE
 LISTENING
-  ↓ user speech end
-UPLOADING
-  ↓ upload done
 THINKING
-  ↓ ai text / audio ready
 SPEAKING
-  ↓ audio done
-RESULT
-  ↓ timeout / BOOT_SINGLE
-CLOSED
-
-任意状态 -> ERROR
+ERROR
 ```
 
-### 7.3 AI Footer 激活时按键行为
+### 状态说明
 
-| 状态 | BOOT 单击 | BOOT 双击 | BOOT 长按 |
-|---|---|---|---|
-| Listening | 取消并收起 | 停止并 Home | 重新监听 |
-| Uploading | 取消并收起 | 停止并 Home | 重新监听 |
-| Thinking | 取消并收起 | 停止并 Home | 重新监听 |
-| Speaking | 停止播放并收起 | 停止并 Home | 重新监听 |
-| Result | 收起 | Home | 重新监听 |
-| Error | 收起 | Home | 重新监听 |
+| 状态 | 说明 |
+|---|---|
+| `IDLE` | 空闲状态，等待唤醒或用户操作 |
+| `LISTENING` | 正在监听用户语音 |
+| `THINKING` | 已收到输入，正在等待 ASR / LLM / TTS |
+| `SPEAKING` | 正在播放 TTS 回复 |
+| `ERROR` | 网络、音频、AI 请求等异常 |
 
-## 8. FooterBarManager
+### 状态转换图
 
-FooterBar 从普通提示栏升级为核心交互组件。
+```mermaid
+stateDiagram-v2
+    [*] --> IDLE
 
-### 8.1 Footer 模式
+    IDLE --> LISTENING: wake word / button
+    LISTENING --> THINKING: voice captured
+    THINKING --> SPEAKING: tts ready
+    SPEAKING --> IDLE: playback finished
 
-```c
-typedef enum {
-    FOOTER_MODE_DEFAULT,
-    FOOTER_MODE_AI_LISTENING,
-    FOOTER_MODE_AI_UPLOADING,
-    FOOTER_MODE_AI_THINKING,
-    FOOTER_MODE_AI_SPEAKING,
-    FOOTER_MODE_AI_TEXT_SCROLL,
-    FOOTER_MODE_AI_ERROR,
-} footer_mode_t;
+    LISTENING --> IDLE: timeout / cancel
+    THINKING --> ERROR: ai request failed
+    SPEAKING --> ERROR: playback failed
+    ERROR --> IDLE: recover / timeout
 ```
 
-### 8.2 默认模式
+### 设计原则
 
-根据页面显示操作提示：
+`app_chat_overlay_controller` 只负责聊天状态和 UI 表现，不直接实现：
 
-- Home：`BOOT下一页  双击HOME  长按AI`
-- Game：`KEY得分  长按连击  BOOT下一页`
-- Info：`BOOT下一页  双击HOME  长按AI`
+- 麦克风驱动
+- 扬声器驱动
+- ASR 协议细节
+- LLM 协议细节
+- TTS 协议细节
 
-### 8.3 AI 模式
+这些能力应由 `audio_service`、`sr_service`、`ai_service` 提供。
 
-| 模式 | 文本 |
-|---|---|
-| LISTENING | `LISTENING...` |
-| UPLOADING | `UPLOADING...` |
-| THINKING | `THINKING...` |
-| SPEAKING | `SPEAKING...` 或 AI 文本 |
-| TEXT_SCROLL | `AI: <display_text>` |
-| ERROR | `AI ERROR` / `NET ERROR` |
+---
 
-## 9. WakeWordService
+## 15. 系统核心数据流
 
-### 9.1 职责
+### 15.1 全局数据流
 
-- 在空闲状态监听唤醒词。
-- 默认唤醒词：“你好，小智”。
-- 检测成功后投递 `APP_EVENT_WAKE_WORD_DETECTED`。
-- 在 AI 会话期间暂停监听，避免与录音会话争抢 Mic。
-- 会话结束后恢复监听。
+```mermaid
+flowchart TD
+    subgraph INPUT["输入数据"]
+        MIC["麦克风"]
+        SENSOR_HW["温湿度传感器"]
+        WIFI_HW["Wi-Fi 网络"]
+        TIME_SRC["SNTP / RTC"]
+        USER_INPUT["按键 / 触摸"]
+    end
 
-### 9.2 阶段实现
+    subgraph SERVICE["服务处理"]
+        AUDIO_SERVICE["audio_service"]
+        SENSOR_SERVICE["sensor_service"]
+        WIFI_SERVICE["wifi_service"]
+        TIME_SERVICE["time_service"]
+        AI_SERVICE["ai_service"]
+        PET_STATE["app_pet_state"]
+    end
 
-| 阶段 | 实现 |
-|---|---|
-| P0 | 不实现真实唤醒词，只保留接口 |
-| P1 | 串口/测试事件模拟唤醒词 |
-| P2 | 接入本地唤醒词检测 |
-| P3 | 唤醒词 + 云端音频流会话闭环 |
+    subgraph APP["应用表现"]
+        HOME["Home Page"]
+        INFO["Info Page"]
+        CHAT["Chat Overlay"]
+        SPEAKER["扬声器输出"]
+    end
 
-## 10. AudioService 资源仲裁
+    MIC --> AUDIO_SERVICE
+    AUDIO_SERVICE --> AI_SERVICE
+    AI_SERVICE --> AUDIO_SERVICE
+    AUDIO_SERVICE --> SPEAKER
 
-音频输入必须统一仲裁：
+    SENSOR_HW --> SENSOR_SERVICE
+    WIFI_HW --> WIFI_SERVICE
+    TIME_SRC --> TIME_SERVICE
+    USER_INPUT --> CHAT
+
+    SENSOR_SERVICE --> PET_STATE
+    WIFI_SERVICE --> PET_STATE
+    TIME_SERVICE --> PET_STATE
+    AI_SERVICE --> PET_STATE
+
+    PET_STATE --> HOME
+    WIFI_SERVICE --> INFO
+    SENSOR_SERVICE --> INFO
+    TIME_SERVICE --> INFO
+    AI_SERVICE --> INFO
+    AI_SERVICE --> CHAT
+```
+
+---
+
+## 16. 事件与状态同步
+
+项目可以采用轻量事件机制，也可以由 APP 定时查询 Service 状态。
+
+推荐方式：
 
 ```text
-Idle: WakeWordService 使用 Mic 监听
-AI Session: WakeWordService 暂停，ChatOverlay/AudioService 使用 Mic 录音
-Session End: 恢复 WakeWordService
+低频状态：APP 定时查询
+高频数据：Service 回调或消息队列
+音频数据：Ring Buffer / Stream Buffer
+UI 更新：统一回到 UI 线程执行
 ```
 
-所有音频输出也必须通过 AudioService：
+### 状态类型建议
 
-- Game 音效。
-- 系统提示音。
-- AI TTS。
+| 类型 | 示例 | 推荐方式 |
+|---|---|---|
+| 低频状态 | Wi-Fi、IP、AI Ready | 查询 / 事件 |
+| 传感器数据 | 温度、湿度 | 定时查询 |
+| UI 状态 | 页面切换、聊天状态 | APP 内部状态机 |
+| 音频 PCM | Mic PCM、TTS PCM | Buffer / Queue |
+| 错误状态 | 网络错误、播放失败 | 事件 |
 
-## 11. AIService 与 AIClient
+---
 
-### 11.1 AIClient 类型
+## 17. 任务模型
 
-```text
-AIService
-  ├── MockAIClient        P0
-  └── CustomCloudAIClient P3
-```
+项目运行时可以包含以下任务：
 
-### 11.2 MockAIClient
-
-P0 使用 MockAIClient 模拟：
-
-```text
-LISTENING -> THINKING -> SPEAKING -> RESULT
-```
-
-返回固定文本，如：
-
-```json
-{
-  "display_text": "记得带伞",
-  "speak_text": "今天可能会下雨，出门记得带伞哦。"
-}
-```
-
-### 11.3 CustomCloudAIClient
-
-P3 对接 Pixel Soul Cloud：
-
-- WebSocket 连接。
-- 音频上传。
-- 状态接收。
-- display_text / speak_text 接收。
-- TTS 音频接收或下载。
-
-## 12. 阶段路线
-
-| 阶段 | 目标 |
+| 任务 | 职责 |
 |---|---|
-| P0 | 三页面 + Button + AI Footer Mock |
-| P1 | 真实 RTC/SHTC3/Info，Footer 分段轮播 |
-| P2 | AudioService、WakeWordService、Footer 滚动 |
-| P3 | CustomCloudAIClient + Pixel Soul Cloud |
+| Main Task | 系统初始化 |
+| UI Task | LVGL 刷新、页面事件处理 |
+| Wi-Fi Task | 网络连接和状态更新 |
+| Sensor Task | 周期性读取温湿度 |
+| Audio Input Task | 麦克风采集 |
+| Audio Output Task | 扬声器播放 |
+| AI Task | ASR / LLM / TTS 请求 |
+| SR Task | 唤醒词 / 语音检测 |
 
-## 13. 线程安全规则
+### 任务关系图
 
-1. Button 回调只投递事件。
-2. WakeWord 回调只投递事件。
-3. esp_timer 回调只投递事件。
-4. LVGL API 只在 UI Task 调用。
-5. Audio 回调不直接改 UI。
-6. 网络回调不直接改 UI。
-7. Controller 不直接访问 Driver。
-8. Page 不直接访问 Service 之外的底层对象。
+```mermaid
+flowchart TD
+    MAIN["Main Task"] --> UI["UI Task"]
+    MAIN --> WIFI["Wi-Fi Service Task"]
+    MAIN --> SENSOR["Sensor Service Task"]
+    MAIN --> AUDIO_IN["Audio Input Task"]
+    MAIN --> AUDIO_OUT["Audio Output Task"]
+    MAIN --> AI["AI Service Task"]
 
+    AUDIO_IN --> SR["SR / Wake Word Task"]
+    SR --> AI
+    AI --> AUDIO_OUT
+
+    WIFI --> UI
+    SENSOR --> UI
+    AI --> UI
+```
+
+### 设计原则
+
+- UI 更新必须集中在 UI 线程或受控上下文中。
+- 音频采集和播放不要阻塞 UI。
+- 网络请求不要阻塞 UI。
+- 传感器读取失败不能影响主页显示。
+- AI 服务失败不能导致系统整体崩溃。
+
+---
+
+## 18. 资源管理设计
+
+项目资源包括：
+
+- 宠物图片
+- 图标
+- 字体
+- 音频提示音
+- UI 配置
+- 默认配置
+
+### 资源命名建议
+
+```text
+img_home_pet_morning
+img_home_pet_day
+img_home_pet_evening
+img_home_pet_night
+
+img_home_pet_idle
+img_home_pet_listening
+img_home_pet_speaking
+img_home_pet_error
+
+icon_wifi_on
+icon_wifi_off
+icon_sensor
+icon_ai_ready
+icon_ai_error
+```
+
+### 设计原则
+
+- APP 层通过资源 ID 使用资源。
+- 不在业务代码中硬编码底层图片数组名。
+- 后续可以增加 `resource_manager` 统一管理资源映射。
+
+---
+
+## 19. 错误处理策略
+
+系统应优先保证基础 UI 可用。
+
+| 错误 | 处理策略 |
+|---|---|
+| Wi-Fi 断开 | Info Page 显示 Offline，AI 状态显示 Offline |
+| 传感器读取失败 | 显示 N/A，不影响首页 |
+| 时间未同步 | 使用默认时间段或 RTC 时间 |
+| ASR 失败 | 聊天状态进入 ERROR 后回到 IDLE |
+| LLM 失败 | 显示错误状态，不影响其他页面 |
+| TTS 失败 | 不播放语音，状态回到 IDLE |
+| 音频输入失败 | 禁用语音输入，显示错误状态 |
+| 音频输出失败 | 禁用播放，系统继续运行 |
+
+---
+
+## 20. 后续开发建议
+
+### 20.1 优先保证架构边界
+
+后续开发时，优先保证：
+
+```text
+APP 不直接碰硬件
+Service 不直接碰 UI
+Driver 不包含业务状态
+BSP 不包含业务逻辑
+```
+
+### 20.2 模块开发顺序建议
+
+建议按以下顺序推进：
+
+```text
+1. BSP / Driver 基础稳定
+2. Service 能力稳定
+3. Application 页面接入
+4. 状态机和数据流完善
+5. AI / Audio 复杂链路增强
+```
+
+### 20.3 Day 8 音频相关建议
+
+音频相关开发建议拆为：
+
+```text
+audio_input
+audio_output
+audio_service
+sr_service
+ai_service
+app_chat_overlay_controller
+```
+
+其中：
+
+- `audio_input` / `audio_output` 只处理输入输出。
+- `audio_service` 只管理音频链路。
+- `sr_service` 处理唤醒和语音入口。
+- `ai_service` 处理云端 ASR / LLM / TTS。
+- `app_chat_overlay_controller` 只处理聊天状态和 UI。
+
+---
+
+## 21. 总结
+
+本项目采用：
+
+```text
+Application → Service → HAL / Driver → BSP → ESP-IDF
+```
+
+的分层架构。
+
+核心思想是：
+
+- BSP 解决板级差异。
+- Driver 解决外设访问。
+- Service 提供稳定基础能力。
+- Application 组合 Service 完成产品体验。
+
+项目底层通过 BSP 和 Driver 接入硬件，通过 Service 将硬件能力转化为系统能力，再由 Application 层完成桌宠主页、信息页、聊天浮层和 AI 交互等业务逻辑。
+
+该设计的目标不是一次性定义所有接口，而是为后续模块化开发提供清晰边界，避免模块职责混乱，使项目可以逐步扩展和维护。
