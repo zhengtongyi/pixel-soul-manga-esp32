@@ -1,0 +1,45 @@
+{
+  "text": "hello，我是你的AI助手--小叮当",
+  "prompt_audio": "cloud/tests/tts_outputs/qwen3-tts-instruct-flash.wav",
+  "results": [
+    {
+      "resource_id": "modelscope-cosyvoice2-demo",
+      "ok": true,
+      "generate_seconds": 9.575,
+      "download_seconds": 8.992,
+      "total_seconds": 18.567,
+      "duration_seconds": 3.68,
+      "sample_rate": 24000,
+      "rms": 4772,
+      "peak": 32767,
+      "bytes": 176684,
+      "file": "cloud/tests/tts_outputs/modelscope-cosyvoice2-demo-valid-prompt.wav"
+    },
+    {
+      "resource_id": "modelscope-fun-cosyvoice3-demo",
+      "ok": true,
+      "generate_seconds": 3.873,
+      "download_seconds": 0.818,
+      "total_seconds": 4.691,
+      "duration_seconds": 3.76,
+      "sample_rate": 24000,
+      "rms": 6009,
+      "peak": 32767,
+      "bytes": 180524,
+      "file": "cloud/tests/tts_outputs/modelscope-fun-cosyvoice3-demo-valid-prompt.wav"
+    },
+    {
+      "resource_id": "modelscope-indextts2-demo",
+      "ok": true,
+      "generate_seconds": 22.928,
+      "download_seconds": 8.941,
+      "total_seconds": 31.869,
+      "duration_seconds": 4.331,
+      "sample_rate": 22050,
+      "rms": 2076,
+      "peak": 17362,
+      "bytes": 191054,
+      "file": "cloud/tests/tts_outputs/modelscope-indextts2-demo-valid-prompt.wav"
+    }
+  ]
+}

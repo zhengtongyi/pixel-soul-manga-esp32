@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件面向 Codex、AI 编码助手与后续开发工程师。开发时必须优先读取：
+本文件面向 Codex、AI 编码助手与后续开发工程师。优先使用中文回复。开发时必须优先读取：
 
 1. `docs/PRD.md`
 2. `docs/TECHNICAL_DESIGN.md`
@@ -85,6 +85,17 @@ P0 不接真实云端、不做真实唤醒词、不做完整音频流。P0 只�
 - 禁止在 ESP32 固件中明文保存第三方 AI API Key。
 - 禁止 P0 阶段直接实现复杂流式 ASR/LLM/TTS。
 - 禁止为了视觉效果引入灰阶、渐变、阴影、复杂抗锯齿依赖。
+
+## Cloud 客户端
+
+Cloud 端 TTS/ASR/Agent 客户端代码在 `cloud/` 目录。关键文档与 Skill：
+
+- MCP TTS 接入模式：`cloud/MCP_INTEGRATION.md`
+- Cookie 登录态提取：`cloud/COOKIE_SKILL.md`（遇到 401/403 时加载）
+- 测试在 `cloud/tests/`，统一在 WSL 运行：
+  ```bash
+  python3 -m unittest discover -s cloud/tests
+  ```
 
 ## 文档维护规则
 

@@ -54,3 +54,9 @@ dkms.conf
 # ESP-IDF build output
 /build/
 build/
+
+# Python cache
+__pycache__/
+
+# Cloud runtime output
+cloud/.runtime/
