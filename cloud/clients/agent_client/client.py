@@ -3,8 +3,6 @@ from __future__ import annotations
 from collections.abc import Generator
 from typing import Any
 
-from configs.llm_config import get_llm_config
-
 from .config import agent_backend, validate_agent_endpoint
 from .requests.factory import AgentRequestTool, create_request_tools
 from .resolver import ResourceEndpoint, ResourceResolver
@@ -26,11 +24,7 @@ class AgentClient:
         validate_agent_endpoint(self.endpoint)
         self.request_tool = self._create_request_tool(self.endpoint)
 
-        llm_config = get_llm_config()
-        if agent_backend(self.endpoint) == "hermes" and llm_config.hermes_sync_on_init:
-            llm_config.ensure_hermes_model()
-
-        self.model = model or llm_config.default_model or self.endpoint.model
+        self.model = model or self.endpoint.model
         self.timeout_ms = timeout_ms or self.endpoint.timeout_ms
         self.metadata = metadata
 

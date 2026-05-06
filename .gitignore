@@ -60,3 +60,16 @@ __pycache__/
 
 # Cloud runtime output
 cloud/.runtime/
+cloud/configs/agent.env
+cloud/reports/
+
+# Local/manual cloud test artifacts
+cloud/tests/agent_test/
+cloud/tests/asr_in/
+cloud/tests/asr_test/
+cloud/tests/session_test/
+cloud/tests/tts_test/
+cloud/tests/tts_outputs/
+cloud/tests/logs/
+cloud/tests/**/*.zip
+cloud/tests/**/*.wav

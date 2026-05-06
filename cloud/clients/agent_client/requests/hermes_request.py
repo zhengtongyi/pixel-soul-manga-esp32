@@ -116,11 +116,9 @@ def _build_request(endpoint: ResourceEndpoint, payload: dict[str, Any]) -> tuple
     headers = {"Content-Type": "application/json"}
     api_format = endpoint.options.get("api_format")
     if api_format == "openai_chat" or endpoint.url.rstrip("/").endswith("/chat/completions"):
-        api_key_env = endpoint.options.get("api_key_env")
-        if isinstance(api_key_env, str) and api_key_env:
-            api_key = _read_env_or_hermes_env(api_key_env)
-            if api_key:
-                headers["Authorization"] = f"Bearer {api_key}"
+        api_key = _resolve_api_key(endpoint)
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
         session_id = payload.get("session_id")
         if isinstance(session_id, str) and session_id:
             headers["X-Hermes-Session-Id"] = _derive_hermes_session_id(
@@ -188,18 +186,28 @@ def _derive_hermes_session_id(
     return hashlib.sha256(":".join(parts).encode("utf-8")).hexdigest()
 
 
-def _read_env_or_hermes_env(name: str) -> str | None:
+def _read_env_or_agent_env(name: str) -> str | None:
     value = os.environ.get(name)
     if value:
         return value
-    env_path = Path.home() / ".hermes" / ".env"
     try:
-        for line in env_path.read_text(encoding="utf-8").splitlines():
+        for line in _agent_env_path().read_text(encoding="utf-8").splitlines():
             if line.startswith(f"{name}="):
                 return line.split("=", 1)[1].strip() or None
     except FileNotFoundError:
         return None
     return None
+
+
+def _resolve_api_key(endpoint: ResourceEndpoint) -> str | None:
+    api_key_env = endpoint.options.get("api_key_env")
+    if isinstance(api_key_env, str) and api_key_env:
+        return _read_env_or_agent_env(api_key_env)
+    return None
+
+
+def _agent_env_path() -> Path:
+    return Path(__file__).resolve().parents[3] / "configs" / "agent.env"
 
 
 def _to_result(response: Any, diagnostics: dict[str, Any] | None = None) -> AgentRunResult:

@@ -1,6 +1,8 @@
 import hashlib
 import json
+import os
 import sys
+import tempfile
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -121,6 +123,60 @@ class HermesRequestTest(unittest.TestCase):
         self.assertFalse(HermesHttpHandler.received_payload["stream"])
         expected_session_id = hashlib.sha256("user-1:esp32-001:conv-1".encode("utf-8")).hexdigest()
         self.assertEqual(HermesHttpHandler.received_headers["X-Hermes-Session-Id"], expected_session_id)
+
+    def test_llm_metadata_does_not_affect_openai_chat_payload(self):
+        HermesHttpHandler.response = {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "choices": [{"message": {"role": "assistant", "content": "metadata ignored"}}],
+        }
+
+        result = hermes_request.run(self.endpoint({
+            "api_format": "openai_chat",
+            "hermes": {"profile": "gemini25-cliproxy", "port": 8644},
+            "llm": {"model": "not-runtime-model", "provider": "metadata-only"},
+        }, "gemini-2.5-flash", "/v1/chat/completions"), {
+            "task": "hello",
+            "workspace": "/workspace/project",
+            "mode": "session",
+            "timeout_ms": 5000,
+        })
+
+        self.assertEqual(result.summary, "metadata ignored")
+        self.assertEqual(HermesHttpHandler.received_payload["model"], "gemini-2.5-flash")
+        self.assertNotIn("llm", HermesHttpHandler.received_payload)
+        self.assertNotIn("hermes", HermesHttpHandler.received_payload)
+
+    def test_reads_api_key_from_agent_env_config(self):
+        HermesHttpHandler.response = {
+            "id": "chatcmpl-test",
+            "object": "chat.completion",
+            "choices": [{"message": {"role": "assistant", "content": "agent env ok"}}],
+        }
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / "agent.env"
+            env_path.write_text("API_SERVER_KEY=sk-hermes-localhost\n", encoding="utf-8")
+            old_value = os.environ.pop("API_SERVER_KEY", None)
+            original_agent_env_path = hermes_request._agent_env_path
+            hermes_request._agent_env_path = lambda: env_path
+            try:
+                result = hermes_request.run(self.endpoint({
+                    "api_format": "openai_chat",
+                    "api_key_env": "API_SERVER_KEY",
+                }, "gemini-2.5-flash", "/v1/chat/completions"), {
+                    "task": "hello",
+                    "workspace": "/workspace/project",
+                    "mode": "session",
+                    "timeout_ms": 5000,
+                })
+            finally:
+                hermes_request._agent_env_path = original_agent_env_path
+                if old_value is not None:
+                    os.environ["API_SERVER_KEY"] = old_value
+
+        self.assertEqual(result.summary, "agent env ok")
+        self.assertEqual(HermesHttpHandler.received_headers["Authorization"], "Bearer sk-hermes-localhost")
 
 
 if __name__ == "__main__":

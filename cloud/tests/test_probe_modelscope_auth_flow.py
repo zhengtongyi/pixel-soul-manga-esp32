@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from tools.probe_modelscope_auth_flow import COOKIE_JSON_PREFIX, analyze_har, capture_browser_cookies, probe_flow, write_cookie_env
+from tools.modelscope.probe_modelscope_auth_flow import COOKIE_JSON_PREFIX, analyze_har, capture_browser_cookies, probe_flow, write_cookie_env
 
 
 class ModelScopeProbeHandler(BaseHTTPRequestHandler):
@@ -97,7 +97,7 @@ class ModelScopeAuthFlowProbeTest(unittest.TestCase):
             {"name": "cna", "value": "static-secret", "domain": ".alicdn.com", "path": "/"},
         ])
 
-        with patch("tools.probe_modelscope_auth_flow.subprocess.run", return_value=Mock(stdout=stdout)):
+        with patch("tools.modelscope.probe_modelscope_auth_flow.subprocess.run", return_value=Mock(stdout=stdout)):
             cookies = capture_browser_cookies("https://www.modelscope.cn/", "www.modelscope.cn")
 
         self.assertEqual(cookies, [{"name": "m_session_id", "value": "session-secret", "domain": ".modelscope.cn", "path": "/"}])

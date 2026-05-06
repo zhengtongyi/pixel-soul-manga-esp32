@@ -62,16 +62,79 @@
       }
     },
     "agent": {
-      "default": "hermes",
+      "default": "hermes-deepseek-v4-flash",
       "items": {
-        "hermes": {
-          "url": "http://127.0.0.1:8642/v1/chat/completions",
+        "hermes-qwen-bailian": {
+          "url": "http://127.0.0.1:8643/v1/chat/completions",
           "timeout_ms": 120000,
           "backend": "hermes",
           "protocol": "http",
-          "model": "qwen3.6-flash",
+          "model": "qwen3.5-flash",
           "api_format": "openai_chat",
-          "api_key_env": "API_SERVER_KEY"
+          "api_key_env": "API_SERVER_KEY",
+          "hermes": {
+            "profile": "qwen35-bailian",
+            "port": 8643
+          },
+          "llm": {
+            "model": "qwen3.5-flash",
+            "provider": "alibaba-bailian",
+            "description": "Alibaba Bailian via Hermes profile; descriptive only"
+          }
+        },
+        "hermes-gemini-cliproxy": {
+          "url": "http://127.0.0.1:8644/v1/chat/completions",
+          "timeout_ms": 120000,
+          "backend": "hermes",
+          "protocol": "http",
+          "model": "gemini-2.5-flash",
+          "api_format": "openai_chat",
+          "api_key_env": "API_SERVER_KEY",
+          "hermes": {
+            "profile": "gemini25-cliproxy",
+            "port": 8644
+          },
+          "llm": {
+            "model": "gemini-2.5-flash",
+            "provider": "cliproxyapi",
+            "description": "CLIProxyAPI via Hermes profile; descriptive only"
+          }
+        },
+        "hermes-deepseek-v4-flash": {
+          "url": "http://127.0.0.1:8645/v1/chat/completions",
+          "timeout_ms": 120000,
+          "backend": "hermes",
+          "protocol": "http",
+          "model": "deepseek-v4-flash",
+          "api_format": "openai_chat",
+          "api_key_env": "API_SERVER_KEY",
+          "hermes": {
+            "profile": "deepseek-v4-flash",
+            "port": 8645
+          },
+          "llm": {
+            "model": "deepseek-v4-flash",
+            "provider": "deepseek-dev",
+            "description": "DeepSeek developer platform via Hermes profile; descriptive only"
+          }
+        },
+        "hermes-modelscope-qwen-coder": {
+          "url": "http://127.0.0.1:8646/v1/chat/completions",
+          "timeout_ms": 120000,
+          "backend": "hermes",
+          "protocol": "http",
+          "model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+          "api_format": "openai_chat",
+          "api_key_env": "API_SERVER_KEY",
+          "hermes": {
+            "profile": "modelscope-qwen-coder",
+            "port": 8646
+          },
+          "llm": {
+            "model": "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+            "provider": "modelscope",
+            "description": "ModelScope OpenAI-compatible API via Hermes profile; descriptive only"
+          }
         },
         "mock-agent": {
           "url": "mock://agent/run",

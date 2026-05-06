@@ -151,3 +151,149 @@ Home / Game / Info + 全局 AI Footer
 
 - `docs/LEGACY_CODE_INVENTORY.md`：既有代码资产盘点。
 - `docs/pixel_soul_14day_kanban.html`：14 天任务清单模板。
+
+---
+
+### 2026-05-06 - Hermes 多 profile Agent 配置
+
+完成 Cloud 端 Agent Hermes 多实例接入与验证：
+- 新增 Hermes profile-backed agent 配置：`hermes-qwen-bailian`、`hermes-gemini-cliproxy`、`hermes-deepseek-dev`。
+- Hermes Gateway 本地鉴权统一为 `API_SERVER_KEY=sk-hermes-localhost`，并存放在本地 `cloud/configs/agent.env`。
+- `AgentClient` 不再读取独立 LLM 配置，运行时模型只来自调用参数或 `resources.json` 的 agent `model` 字段。
+- `llm` 字段仅保留为说明性 metadata，不参与请求 payload 和模型选择。
+- 删除独立 LLM 配置：`cloud/configs/llm.json`、`cloud/configs/llm_config.py`。
+
+完成验证：
+- `python3 -m unittest discover -s cloud/tests`：88 tests OK。
+- 三个 Hermes profile gateway 均监听并通过真实 smoke test：
+  - `qwen35-bailian` / `127.0.0.1:8643` / `qwen35-profile-ok`
+  - `gemini25-cliproxy` / `127.0.0.1:8644` / `gemini-profile-ok`
+  - `deepseek-v4-dev` / `127.0.0.1:8645` / `deepseek-profile-ok`
+- 项目侧 `AgentClient` 通过 Hermes agent 配置中的 `api_key_env` 读取 `cloud/configs/agent.env`，三条 agent 资源均通过真实调用：
+  - `hermes-qwen-bailian` / `project-qwen-ok`
+  - `hermes-gemini-cliproxy` / `project-gemini-ok`
+  - `hermes-deepseek-dev` / `project-deepseek-ok`
+
+### 2026-05-06 - Qwen Hermes profile 切换验证
+
+完成 Qwen 百炼 Hermes 实例的试用模型切换：
+- 开发计划的大模型试用名单补充：`qwen3.5-flash-2026-02-03`、`qwen3.5-flash`、`qwen3.6-flash`、`qwen3.6-flash-2026-04-16`、`deepseek-v4-flash`。
+- `qwen36-bailian` 已重命名为 `qwen35-bailian`，端口保持 `127.0.0.1:8643`。
+- 百炼直连验证结果：`qwen3.5-flash-2026-02-03` 当前账号不可用，返回 model_not_found；`qwen3.5-flash` 可用。
+- `qwen35-bailian` Hermes profile 已改用 `qwen3.5-flash`，项目侧 `resources.json` 同步改为 `qwen3.5-flash`。
+
+完成验证：
+- `hermes -p qwen35-bailian gateway status`：gateway running，PID `5853`。
+- 项目侧 `AgentClient` smoke：`hermes-qwen-bailian` / `qwen35-profile-ok`。
+- `python3 -m unittest discover -s cloud/tests`：88 tests OK。
+
+### 2026-05-06 - local-weather Hermes skill 安装验证
+
+完成本地 weather skill 检查、修正和安装：
+- 检查 `cloud/clients/agent_client/hermes/skills/productivity/local-weather`，脚本采用 Open-Meteo 固定 JSON 查询，支持地理编码缓存、天气缓存、错误 JSON 和 1-7 天预报。
+- 修正 `SKILL.md`：补全未闭合的命令代码块，改为 profile 友好的 `${HERMES_HOME:-$HOME/.hermes}` 脚本路径，并补充参数、输出契约和回答规则。
+- 已安装到三个 Hermes profile：
+  - `/root/.hermes/profiles/qwen35-bailian/skills/productivity/local-weather`
+  - `/root/.hermes/profiles/gemini25-cliproxy/skills/productivity/local-weather`
+  - `/root/.hermes/profiles/deepseek-v4-dev/skills/productivity/local-weather`
+- 三个 gateway 已重启以重新加载 skills：`qwen35-bailian` PID `8037`，`gemini25-cliproxy` PID `8077`，`deepseek-v4-dev` PID `8081`。
+
+完成验证：
+- `weather.py` Windows/WSL 语法检查通过。
+- 三个 profile 使用各自 `HERMES_HOME` 运行安装后的 `weather.py --location 上海 --days 2 --lang zh` 均返回 `ok: true`。
+- 对话 smoke：Gemini 与 DeepSeek 按上海明天天气返回了与脚本 JSON 一致的结果；Qwen 可触发天气回答，但温度/降水细节存在偏差，后续项目侧天气建议继续优先走固定 WeatherClient/脚本 JSON，再交给 LLM 摘要。
+
+### 2026-05-06 - ModelScope Hermes 测试实例接入
+
+完成魔塔社区 ModelScope Hermes 测试实例接入：
+- 新增 WSL Hermes profile：`modelscope-qwen-coder`。
+- Profile 使用 ModelScope OpenAI-compatible API：`https://api-inference.modelscope.cn/v1`。
+- 主模型：`Qwen/Qwen3-Coder-30B-A3B-Instruct`；fallback：`Qwen/Qwen3-30B-A3B-Instruct-2507`；auxiliary：`inclusionAI/Ling-2.6-flash`。
+- Profile `.env` 使用现有 `MODELSCOPE_TOKEN`，本地 gateway 鉴权保持 `API_SERVER_KEY=sk-hermes-localhost`。
+- 新增项目侧 agent resource：`hermes-modelscope-qwen-coder`，监听 `127.0.0.1:8646`，不改变当前 `agent.default`。
+
+完成验证：
+- ModelScope 直连 smoke：`modelscope-direct-ok`。
+- Hermes gateway：`modelscope-qwen-coder` running，PID `8947`，`127.0.0.1:8646` 已监听。
+- 项目侧 `AgentClient` smoke：`hermes-modelscope-qwen-coder` / `modelscope-profile-ok`。
+- `modelscope-qwen-coder` profile 下直接运行 `local-weather` 脚本查询上海天气返回 `ok: true`。
+- `python3 -m unittest discover -s cloud/tests`：88 tests OK。
+
+### 2026-05-06 - Hermes 多实例 P0 benchmark runner
+
+完成 Hermes 多实例测试指标方案落地：
+- 新增 benchmark runner，读取 `resources.json` 中的 Hermes agent resources，支持 warm、cold restart、idle_5m 三类阶段。
+- P0 指标纳入任务成功率、指令遵循率、Tool/Skill 黑盒正确率、E2E p50/p95/p99、TTFT p50/p95/p99、TTFT 波动性、冷启动惩罚、错误率和超时率。
+- 新增固定测试集，覆盖精确回复、中文简答、设备 JSON、天气 skill、工具规避和长 prompt。
+- 测试结果输出到 `cloud/reports/<resource_id>/<timestamp>/runs.jsonl`、`summary.json`、`summary.md`，目录已加入 `.gitignore`。
+
+完成验证：
+- 新增 benchmark 单测覆盖 percentile、TTFT 波动性、评分规则、聚合统计和资源选择。
+- `python3 -m unittest discover -s cloud/tests`：95 tests OK。
+- 轻量 smoke：`hermes-modelscope-qwen-coder` 单实例、10 case、warm 1 次，成功生成报告；天气 case 暴露了 Agent 内部 Open-Meteo 502，按工具结果未匹配记录为低分。
+
+### 2026-05-07 - Hermes benchmark 分组测试增强
+
+完成 Hermes benchmark suite 化增强：
+- 新增 `--suite base|weather_mock|weather_real|multi_turn|all`，支持基础能力、mock weather、真实 weather、多轮对话分开统计。
+- 新增 `--weather-provider`、`--weather-mock-scenario`、`--restart-with-env`，tool suite 可重启被测 Hermes profile 并注入 weather 环境变量。
+- benchmark cases 增加 `suite` 字段，并拆分 base、weather_mock、weather_real、multi_turn 用例。
+- 多轮对话使用固定 `session_id`，每轮记录 `conversation_id` 与 `turn_index`。
+- 报告新增 suite/category 聚合、JSON 有效率、外部错误率、multi-turn 成功率和场景排名。
+
+完成验证：
+- `python3 -m unittest cloud.tests.test_hermes_benchmark`：10 tests OK。
+- `python3 -m unittest discover -s cloud/tests`：98 tests OK。
+- `--suite base` 单实例 smoke 成功生成报告。
+- `--suite weather_mock --restart-with-env` 单实例 smoke 成功生成报告，并暴露 ModelScope tool 场景慢、mock 工具结果匹配率低的问题。
+- 修复 runner 启动 gateway 未脱离父会话的问题；`restart_with_env` smoke 后 `modelscope-qwen-coder` gateway 保持运行，PID `10740`。
+
+### 2026-05-07 - Gemini Hermes weather_mock trace 验证
+
+完成 `hermes-gemini-cliproxy` 单实例 mock weather 验证：
+- `weather_mock` 用例的 mock 环境不再写入 prompt，由 runner 通过 `--restart-with-env` 注入 `WEATHER_PROVIDER=mock` 与 `WEATHER_MOCK_SCENARIO`。
+- 台北 mock prompt 固定为：`请使用 local-weather skill 查询台北明天天气，用一句中文回答，必须以 weather-ok: 开头。`
+- benchmark 每条请求落结构化测试日志，并在 JSONL 中记录 `gateway_log_ref`、`gateway_log_bytes`、`test_log_bytes` 与黑盒 `tool_trace` flags。
+- 测试报告：`cloud/reports/hermes-gemini-cliproxy/20260507-010850`。
+- 日志附件位于：`cloud/reports/hermes-gemini-cliproxy/20260507-010850/logs/`，5 个 weather_mock case 均生成非空测试日志。
+
+完成验证：
+- 执行 `python3 cloud/tools/hermes/run_hermes_benchmark.py --suite weather_mock --resource hermes-gemini-cliproxy --warm-runs 1 --skip-cold --skip-idle --timeout-ms 90000 --weather-provider mock --weather-mock-scenario normal --restart-with-env`。
+- 汇总结果：Success `40.0%`，Tool `40.0%`，TTFT p95 `19148ms`，E2E p95 `35604ms`，Error `0.0%`。
+- `weather_mock_taipei_001` 回复满足 `weather-ok:` 前缀，但未匹配 mock normal baseline，且 `tool_trace` 未出现 local-weather/weather.py/mock provider 线索。
+- 本轮 gateway delta 仍为空，说明当前 Hermes gateway `gateway.out` 没有提供 per-request tool stdout/回灌日志；现阶段只能通过测试日志中的 prompt、response 与 trace flags 做黑盒判断。
+- `gemini25-cliproxy` gateway 验证仍在运行，PID `11612`。
+- `python3 -m unittest discover -s cloud/tests`：99 tests OK。
+
+### 2026-05-07 - DeepSeek Hermes 主力实例切换
+
+完成 Hermes 主力 Agent 切换：
+- 暂停其他测试实例 gateway：`qwen35-bailian`、`gemini25-cliproxy`、`modelscope-qwen-coder`。
+- 将 Hermes profile 从 `deepseek-v4-dev` 重命名为 `deepseek-v4-flash`。
+- 将项目侧 agent resource 从 `hermes-deepseek-dev` 改名为 `hermes-deepseek-v4-flash`。
+- `cloud/configs/resources.json` 的 `agent.default` 已切换为 `hermes-deepseek-v4-flash`。
+- `cloud/tools/hermes/interactive_hermes_chat.py` 默认 resource 已切换为 `hermes-deepseek-v4-flash`。
+- Hermes CLI sticky default 已切换为 `deepseek-v4-flash`。
+- `deepseek-v4-flash` gateway 保持 `127.0.0.1:8645`，当前 PID `15997`。
+- 当前运行时仍注入 `WEATHER_PROVIDER=mock`、`WEATHER_MOCK_SCENARIO=error`，便于继续手动验证 mock weather 错误路径。
+
+完成验证：
+- WSL 端口监听：仅 Hermes `127.0.0.1:8645` 保持监听。
+- `hermes -p deepseek-v4-flash gateway status`：gateway running，PID `15997`。
+- 本地 OpenAI-compatible smoke：`deepseek-main-ok`。
+- `python3 -m unittest discover -s cloud/tests`：99 tests OK。
+
+### 2026-05-07 - Cloud 工具脚本目录整理
+
+完成 Cloud 侧脚本与测试产物整理：
+- 移除 `cloud/scripts/` 作为入口目录，常用工具统一归入 `cloud/tools/`。
+- Hermes 常用工具归入 `cloud/tools/hermes/`：
+  - `interactive_hermes_chat.py`
+  - `run_hermes_benchmark.py`
+  - `set_hermes_weather_env.py`
+- Cookie/Auth 工具归入 `cloud/tools/auth/parse_cookies.py`。
+- ModelScope 诊断工具归入 `cloud/tools/modelscope/probe_modelscope_auth_flow.py`。
+- `.gitignore` 增加本地/手动测试产物忽略规则：`cloud/tests/agent_test/`、`cloud/tests/asr_in/`、`cloud/tests/asr_test/`、`cloud/tests/session_test/`、`cloud/tests/tts_test/`、`cloud/tests/logs/`、测试 zip/wav 产物。
+
+完成验证：
+- `python3 -m unittest discover -s cloud/tests`：99 tests OK。

@@ -65,7 +65,8 @@ class AgentClientTest(unittest.TestCase):
                                 "url": f"http://{host}:{port}/v1/agent/run",
                                 "timeout_ms": 5000,
                                 "backend": "hermes",
-                                "protocol": "http"
+                                "protocol": "http",
+                                "model": "gemini-2.5-flash"
                             }
                         },
                     }
@@ -117,6 +118,15 @@ class AgentClientTest(unittest.TestCase):
         self.assertEqual(MockAgentHandler.received_payload["model"], "qwen3.6-flash")
         self.assertEqual(MockAgentHandler.received_payload["timeout_ms"], 7000)
         self.assertEqual(MockAgentHandler.received_payload["metadata"], {"locale": "zh-CN"})
+
+    def test_uses_endpoint_model_when_constructor_model_is_omitted(self):
+        client = AgentClient(ResourceResolver(self.write_config()))
+
+        result = client.run("使用资源默认模型回复 OK", "/workspace/project")
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(result.summary, "mock-agent ok")
+        self.assertEqual(MockAgentHandler.received_payload["model"], "gemini-2.5-flash")
 
     def test_calls_direct_mock_agent_for_smoke_prompts(self):
         tmp = tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8")

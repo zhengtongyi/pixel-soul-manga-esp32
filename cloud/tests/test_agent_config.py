@@ -65,6 +65,27 @@ class AgentConfigTest(unittest.TestCase):
             with self.subTest(resource_id=resource_id):
                 validate_agent_endpoint(resolver.resolve("agent", resource_id))
 
+    def test_default_hermes_profiles_are_declared(self):
+        resolver = ResourceResolver(ROOT / "configs" / "resources.json")
+        expected = {
+            "hermes-qwen-bailian": ("qwen35-bailian", 8643, "qwen3.5-flash"),
+            "hermes-gemini-cliproxy": ("gemini25-cliproxy", 8644, "gemini-2.5-flash"),
+            "hermes-deepseek-v4-flash": ("deepseek-v4-flash", 8645, "deepseek-v4-flash"),
+            "hermes-modelscope-qwen-coder": (
+                "modelscope-qwen-coder",
+                8646,
+                "Qwen/Qwen3-Coder-30B-A3B-Instruct",
+            ),
+        }
+
+        for resource_id, (profile, port, model) in expected.items():
+            with self.subTest(resource_id=resource_id):
+                endpoint = resolver.resolve("agent", resource_id)
+                validate_agent_endpoint(endpoint)
+                self.assertEqual(endpoint.model, model)
+                self.assertEqual(endpoint.options["hermes"], {"profile": profile, "port": port})
+                self.assertEqual(endpoint.options["llm"]["model"], model)
+
 
 if __name__ == "__main__":
     unittest.main()

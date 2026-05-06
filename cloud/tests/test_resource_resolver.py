@@ -47,6 +47,36 @@ class ResourceResolverTest(unittest.TestCase):
         self.assertEqual(endpoint.model, "qwen3.6-flash")
         self.assertEqual(endpoint.options, {"header_name": "header-value"})
 
+    def test_preserves_hermes_profile_and_llm_metadata_options(self):
+        path = self.write_config({
+            "resources": {
+                "agent": {
+                    "default": "hermes-gemini-cliproxy",
+                    "items": {
+                        "hermes-gemini-cliproxy": {
+                            "url": "http://127.0.0.1:8644/v1/chat/completions",
+                            "timeout_ms": 120000,
+                            "backend": "hermes",
+                            "protocol": "http",
+                            "model": "gemini-2.5-flash",
+                            "api_format": "openai_chat",
+                            "api_key_env": "API_SERVER_KEY",
+                            "hermes": {"profile": "gemini25-cliproxy", "port": 8644},
+                            "llm": {"model": "gemini-2.5-flash", "provider": "cliproxyapi"},
+                        }
+                    },
+                }
+            }
+        })
+
+        endpoint = ResourceResolver(path).resolve("agent")
+
+        self.assertEqual(endpoint.model, "gemini-2.5-flash")
+        self.assertEqual(endpoint.options["api_format"], "openai_chat")
+        self.assertEqual(endpoint.options["api_key_env"], "API_SERVER_KEY")
+        self.assertEqual(endpoint.options["hermes"], {"profile": "gemini25-cliproxy", "port": 8644})
+        self.assertEqual(endpoint.options["llm"], {"model": "gemini-2.5-flash", "provider": "cliproxyapi"})
+
     def test_resolves_explicit_resource(self):
         path = self.write_config({
             "resources": {
