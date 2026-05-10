@@ -1,0 +1,9 @@
+{"ts_ms": 1778438423436, "case_id": "suite", "event": "suite_started"}
+{"ts_ms": 1778438423449, "case_id": "smoke_mock", "event": "case_started"}
+{"ts_ms": 1778438423450, "case_id": "smoke_mock", "event": "case_finished", "result": "passed"}
+{"ts_ms": 1778438423467, "case_id": "smoke_qwen3_local_real", "event": "case_started"}
+{"ts_ms": 1778438423468, "case_id": "smoke_qwen3_local_real", "event": "asr_request_enqueued", "provider": "qwen3_local", "trace_id": "smoke_qwen3_local_real_001"}
+{"ts_ms": 1778438438158, "case_id": "smoke_qwen3_local_real", "event": "asr_worker_stopped", "provider": "qwen3_local"}
+{"ts_ms": 1778438438159, "case_id": "smoke_qwen3_local_real", "event": "asr_job_finished", "provider": "qwen3_local", "trace_id": "smoke_qwen3_local_real_001", "transcript": "hello，啊hello，听得到我说什么吗？", "queue_wait_ms": 13357, "infer_latency_ms": 1313}
+{"ts_ms": 1778438438159, "case_id": "smoke_qwen3_local_real", "event": "case_finished", "result": "passed"}
+{"ts_ms": 1778438438200, "case_id": "suite", "event": "suite_finished", "result": "passed"}

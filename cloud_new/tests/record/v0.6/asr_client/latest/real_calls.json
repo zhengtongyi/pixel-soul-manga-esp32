@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "calls": [
+    {
+      "case_id": "smoke_qwen3_local_real",
+      "provider": "qwen3_local",
+      "model_path": "D:\\Tools\\ESP-IDF\\projects\\LLM_Agent\\models\\Qwen3-ASR-06B",
+      "trace_id": "smoke_qwen3_local_real_001",
+      "input_path": "D:\\Tools\\ESP-IDF\\projects\\LLM_Agent\\debug_wavs\\stream_20260420_204145_round04_end_stream_raw.wav",
+      "transcript": "hello，啊hello，听得到我说什么吗？",
+      "is_empty_transcript": false,
+      "latency_ms": 14670,
+      "queue_wait_ms": 13357,
+      "infer_latency_ms": 1313,
+      "error": null
+    }
+  ]
+}

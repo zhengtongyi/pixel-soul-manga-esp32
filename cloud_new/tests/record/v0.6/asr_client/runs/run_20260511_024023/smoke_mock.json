@@ -1,0 +1,55 @@
+{
+  "case_id": "smoke_mock",
+  "suite": "clients/asr_client",
+  "result": "passed",
+  "started_at_ms": 1778438423449,
+  "ended_at_ms": 1778438423449,
+  "duration_ms": 0,
+  "provider": "mock",
+  "mode": "mock",
+  "input": {
+    "audio_source": "audio_bytes",
+    "audio_artifact": "artifacts/sample_100ms_silence.pcm",
+    "audio_format": "pcm_s16le",
+    "sample_rate": 16000,
+    "channels": 1,
+    "bits_per_sample": 16,
+    "duration_ms": 100,
+    "bytes_len": 3200,
+    "language": "zh-CN"
+  },
+  "assertions": [
+    {
+      "name": "transcript_matches",
+      "result": "passed"
+    },
+    {
+      "name": "provider_is_mock",
+      "result": "passed"
+    },
+    {
+      "name": "latency_recorded",
+      "result": "passed"
+    }
+  ],
+  "asr_results": [
+    {
+      "trace_id": "smoke_mock_001",
+      "transcript": "你好",
+      "is_empty_transcript": false,
+      "timing": {
+        "latency_ms": 0,
+        "provider_latency_ms": 0
+      },
+      "provider_info": {
+        "provider": "mock",
+        "model": "mock-asr",
+        "request_id": null,
+        "raw": {
+          "trace_id": "smoke_mock_001"
+        }
+      }
+    }
+  ],
+  "errors": []
+}

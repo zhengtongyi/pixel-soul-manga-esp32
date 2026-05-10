@@ -1,0 +1,19 @@
+{
+  "run_id": "run_20260511_024023",
+  "suite": "clients/asr_client",
+  "started_at_ms": 1778438423435,
+  "ended_at_ms": 1778438438189,
+  "duration_ms": 14754,
+  "python_version": "3.11.9",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "total": 2,
+  "passed": 2,
+  "failed": 0,
+  "skipped": 0,
+  "real_provider_enabled": true,
+  "providers_tested": [
+    "mock",
+    "qwen3_local"
+  ],
+  "result": "passed"
+}
