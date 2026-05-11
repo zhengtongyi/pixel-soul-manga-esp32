@@ -40,6 +40,11 @@ def validate_output_config(output: TtsOutputConfig, *, provider: str) -> None:
 def validate_audio_ref(audio: TtsAudioRef, *, provider: str) -> None:
     has_bytes = audio.bytes_data is not None and len(audio.bytes_data) > 0
     has_path = bool(audio.path)
+    if has_path:
+        from pathlib import Path
+
+        path = Path(audio.path or "")
+        has_path = path.is_file() and path.stat().st_size > 0
     if not has_bytes and not has_path:
         from .errors import TTS_OUTPUT_EMPTY, TtsProviderError
 

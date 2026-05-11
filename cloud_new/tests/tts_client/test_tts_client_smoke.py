@@ -16,6 +16,7 @@ from cloud_new.clients.tts_client import (
     TtsClientConfig,
     TtsInputError,
     TtsOutputConfig,
+    TtsProviderError,
     TtsRequest,
     TtsVoiceConfig,
     VoxCpm2VoicePreset,
@@ -171,6 +172,246 @@ class TtsClientSmokeTests(unittest.TestCase):
         with self.assertRaises(TtsInputError):
             create_tts_client(TtsClientConfig(provider="voxcpm_local"))
 
+    def test_tts_request_validation_rejects_tts_specific_invalid_inputs(self) -> None:
+        client = create_tts_client(
+            TtsClientConfig(
+                provider="gpt_sovits_api",
+                default_voice_id="voice0",
+                max_text_chars=4,
+                voices={
+                    "voice0": GptSovitsVoicePreset(
+                        voice_id="voice0",
+                        refer_wav_path="/tmp/prompt.wav",
+                        prompt_text="你好，小智",
+                    )
+                },
+            )
+        )
+        invalid_requests = [
+            TtsRequest(text="   "),
+            TtsRequest(text="超过四个字"),
+            TtsRequest(text="你好", output=TtsOutputConfig(mode="stream")),
+            TtsRequest(text="你好", output=TtsOutputConfig(preferred_format="mp3")),
+            TtsRequest(text="你好", output=TtsOutputConfig(mode="file")),
+            TtsRequest(text="你好", voice=TtsVoiceConfig(prompt_audio_bytes=b"not-supported-yet")),
+        ]
+
+        for request_obj in invalid_requests:
+            with self.subTest(request=request_obj):
+                with self.assertRaises(TtsInputError):
+                    asyncio.run(client.synthesize(request_obj))
+        asyncio.run(client.close())
+
+    def test_gpt_sovits_api_uses_selected_voice_preset_for_bytes_output(self) -> None:
+        audio_bytes = _make_wav_bytes(sample_rate=24000, channels=1, frames=240)
+        with _GptSovitsMockServer(audio_bytes) as server:
+            client = create_tts_client(
+                TtsClientConfig(
+                    provider="gpt_sovits_api",
+                    url=server.base_url,
+                    default_voice_id="voice0",
+                    default_text_language="zh",
+                    speed=0.9,
+                    voices={
+                        "voice0": GptSovitsVoicePreset(
+                            voice_id="voice0",
+                            refer_wav_path="/mnt/d/voice0.wav",
+                            prompt_text="默认音色",
+                            prompt_language="zh",
+                        ),
+                        "voice1": GptSovitsVoicePreset(
+                            voice_id="voice1",
+                            refer_wav_path="/mnt/d/voice1.wav",
+                            prompt_text="第二个音色",
+                            prompt_language="zh",
+                        ),
+                    },
+                )
+            )
+
+            result = asyncio.run(
+                client.synthesize(
+                    TtsRequest(
+                        text="  你好，小智  ",
+                        voice=TtsVoiceConfig(voice_id="voice1", language=None),
+                    )
+                )
+            )
+            asyncio.run(client.close())
+
+        self.assertEqual(result.audio.bytes_data, audio_bytes)
+        self.assertIsNone(result.audio.path)
+        self.assertEqual(result.audio.mime_type, "audio/wav")
+        self.assertEqual(result.provider_info.voice_id, "voice1")
+        payload = server.payloads[0]
+        self.assertEqual(payload["refer_wav_path"], "/mnt/d/voice1.wav")
+        self.assertEqual(payload["prompt_text"], "第二个音色")
+        self.assertEqual(payload["text"], "你好，小智")
+        self.assertEqual(payload["text_language"], "zh")
+        self.assertEqual(payload["speed"], 0.9)
+
+    def test_gpt_sovits_api_rejects_missing_voice_preset(self) -> None:
+        with _GptSovitsMockServer(_make_wav_bytes(sample_rate=24000, channels=1, frames=24)) as server:
+            client = create_tts_client(
+                TtsClientConfig(
+                    provider="gpt_sovits_api",
+                    url=server.base_url,
+                    default_voice_id="voice0",
+                    voices={
+                        "voice0": GptSovitsVoicePreset(
+                            voice_id="voice0",
+                            refer_wav_path="/mnt/d/voice0.wav",
+                            prompt_text="默认音色",
+                        )
+                    },
+                )
+            )
+
+            with self.assertRaises(TtsInputError):
+                asyncio.run(client.synthesize(TtsRequest(text="你好", voice=TtsVoiceConfig(voice_id="missing"))))
+            asyncio.run(client.close())
+        self.assertEqual(server.payloads, [])
+
+    def test_gpt_sovits_api_rejects_json_success_response(self) -> None:
+        with _GptSovitsMockServer(b"", json_payload={"message": "not audio"}) as server:
+            client = create_tts_client(
+                TtsClientConfig(
+                    provider="gpt_sovits_api",
+                    url=server.base_url,
+                    default_voice_id="voice0",
+                    voices={
+                        "voice0": GptSovitsVoicePreset(
+                            voice_id="voice0",
+                            refer_wav_path="/mnt/d/voice0.wav",
+                            prompt_text="默认音色",
+                        )
+                    },
+                )
+            )
+
+            with self.assertRaises(TtsProviderError) as caught:
+                asyncio.run(client.synthesize(TtsRequest(text="你好")))
+            asyncio.run(client.close())
+        self.assertIn("JSON instead of audio", str(caught.exception))
+
+    def test_gpt_sovits_api_rejects_empty_audio_response(self) -> None:
+        with _GptSovitsMockServer(b"") as server:
+            client = create_tts_client(
+                TtsClientConfig(
+                    provider="gpt_sovits_api",
+                    url=server.base_url,
+                    default_voice_id="voice0",
+                    voices={
+                        "voice0": GptSovitsVoicePreset(
+                            voice_id="voice0",
+                            refer_wav_path="/mnt/d/voice0.wav",
+                            prompt_text="默认音色",
+                        )
+                    },
+                )
+            )
+
+            with self.assertRaises(TtsProviderError) as caught:
+                asyncio.run(client.synthesize(TtsRequest(text="你好")))
+            asyncio.run(client.close())
+        self.assertIn("empty response", str(caught.exception))
+
+    def test_factory_rejects_invalid_queue_and_timeout_boundaries(self) -> None:
+        for provider in ("gpt_sovits_api", "voxcpm2"):
+            with self.subTest(provider=provider, field="max_queue_size"):
+                with self.assertRaises(TtsInputError):
+                    create_tts_client(_config_for_provider(provider, max_queue_size=0))
+            with self.subTest(provider=provider, field="timeout_s"):
+                with self.assertRaises(TtsInputError):
+                    create_tts_client(_config_for_provider(provider, timeout_s=0))
+
+    def test_voxcpm2_factory_keeps_prompt_audio_sample_rate_default(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            reference_wav = root / "reference.wav"
+            reference_wav.write_bytes(_make_wav_bytes(sample_rate=8000, channels=1, frames=24))
+
+            client = create_tts_client(
+                TtsClientConfig(
+                    provider="voxcpm2",
+                    url="http://127.0.0.1:9/",
+                    default_voice_id="voice0",
+                    timeout_s=0.1,
+                    voices={
+                        "voice0": VoxCpm2VoicePreset(
+                            voice_id="voice0",
+                            reference_wav_path=str(reference_wav),
+                        )
+                    },
+                )
+            )
+
+            with self.assertRaises(TtsInputError):
+                client._reference_wav_value(client.config.voices["voice0"])
+            asyncio.run(client.close())
+
+    def test_gpt_sovits_api_rejects_empty_file_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with _GptSovitsMockServer(b"") as server:
+                client = create_tts_client(
+                    TtsClientConfig(
+                        provider="gpt_sovits_api",
+                        url=server.base_url,
+                        default_voice_id="voice0",
+                        voices={
+                            "voice0": GptSovitsVoicePreset(
+                                voice_id="voice0",
+                                refer_wav_path="/mnt/d/voice0.wav",
+                                prompt_text="默认音色",
+                            )
+                        },
+                    )
+                )
+
+                with self.assertRaises(TtsProviderError):
+                    asyncio.run(
+                        client.synthesize(
+                            TtsRequest(
+                                text="你好",
+                                output=TtsOutputConfig(mode="file", output_dir=temp_dir),
+                            )
+                        )
+                    )
+                asyncio.run(client.close())
+
+    def test_voxcpm2_mcp_rejects_empty_file_output(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            reference_wav = root / "reference.wav"
+            output_dir = root / "tts_output"
+            reference_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=24))
+            with _VoxCpm2MockServer(b"") as server:
+                client = create_tts_client(
+                    TtsClientConfig(
+                        provider="voxcpm2",
+                        url=server.base_url,
+                        default_voice_id="voice0",
+                        voices={
+                            "voice0": VoxCpm2VoicePreset(
+                                voice_id="voice0",
+                                reference_wav_path=str(reference_wav),
+                                prompt_text="你好，小智",
+                            )
+                        },
+                    )
+                )
+
+                with self.assertRaises(TtsProviderError):
+                    asyncio.run(
+                        client.synthesize(
+                            TtsRequest(
+                                text="你好，小智",
+                                output=TtsOutputConfig(mode="file", output_dir=str(output_dir)),
+                            )
+                        )
+                    )
+                asyncio.run(client.close())
+
     def test_gpt_sovits_api_synthesizes_with_http_args(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -262,7 +503,7 @@ class TtsClientSmokeTests(unittest.TestCase):
                 )
             )
 
-            with self.assertRaises(Exception) as caught:
+            with self.assertRaises(TtsProviderError) as caught:
                 asyncio.run(client.synthesize(TtsRequest(text="你好，小智")))
             asyncio.run(client.close())
 
@@ -273,7 +514,8 @@ class TtsClientSmokeTests(unittest.TestCase):
             root = Path(temp_dir)
             reference_wav = root / "reference.wav"
             reference_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=24))
-            with _VoxCpm2MockServer(_make_wav_bytes(sample_rate=24000, channels=1, frames=240)) as server:
+            expected_audio = _make_wav_bytes(sample_rate=24000, channels=1, frames=240)
+            with _VoxCpm2MockServer(expected_audio) as server:
                 client = create_tts_client(
                     TtsClientConfig(
                         provider="voxcpm2",
@@ -302,7 +544,7 @@ class TtsClientSmokeTests(unittest.TestCase):
                 )
                 asyncio.run(client.close())
 
-        self.assertIsNotNone(result.audio.bytes_data)
+        self.assertEqual(result.audio.bytes_data, expected_audio)
         self.assertEqual(result.audio.format, "wav")
         self.assertEqual(result.provider_info.provider, "voxcpm2")
         self.assertEqual(result.provider_info.voice_id, "voice0")
@@ -328,7 +570,8 @@ class TtsClientSmokeTests(unittest.TestCase):
             reference_wav = root / "reference.wav"
             output_dir = root / "tts_output"
             reference_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=24))
-            with _VoxCpm2MockServer(_make_wav_bytes(sample_rate=24000, channels=1, frames=240)) as server:
+            expected_audio = _make_wav_bytes(sample_rate=24000, channels=1, frames=240)
+            with _VoxCpm2MockServer(expected_audio) as server:
                 client = create_tts_client(
                     TtsClientConfig(
                         provider="modelscope-voxcpm2-demo",
@@ -355,8 +598,31 @@ class TtsClientSmokeTests(unittest.TestCase):
                 self.assertIsNone(result.audio.bytes_data)
                 self.assertIsNotNone(result.audio.path)
                 self.assertTrue(Path(result.audio.path or "").is_file())
+                self.assertEqual(Path(result.audio.path or "").read_bytes(), expected_audio)
                 self.assertEqual(result.audio.format, "wav")
                 asyncio.run(client.close())
+
+
+def _config_for_provider(provider: str, **overrides: Any) -> TtsClientConfig:
+    if provider == "gpt_sovits_api":
+        return TtsClientConfig(
+            provider=provider,
+            default_voice_id="voice0",
+            voices={
+                "voice0": GptSovitsVoicePreset(
+                    voice_id="voice0",
+                    refer_wav_path="/tmp/prompt.wav",
+                    prompt_text="你好，小智",
+                )
+            },
+            **overrides,
+        )
+    if provider == "voxcpm2":
+        return TtsClientConfig(
+            provider=provider,
+            **overrides,
+        )
+    raise ValueError(provider)
 
 
 class _GptSovitsMockServer:

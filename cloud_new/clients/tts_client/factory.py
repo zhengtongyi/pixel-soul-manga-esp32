@@ -64,10 +64,10 @@ def create_tts_client(config: TtsClientConfig | None = None) -> TtsClient:
                 do_normalize=config.do_normalize if config.do_normalize is not None else default_config.do_normalize,
                 denoise=config.denoise if config.denoise is not None else default_config.denoise,
                 upload_files=config.upload_files if config.upload_files is not None else default_config.upload_files,
-                min_prompt_sample_rate=config.min_prompt_sample_rate,
+                min_prompt_sample_rate=config.min_prompt_sample_rate if config.min_prompt_sample_rate is not None else default_config.min_prompt_sample_rate,
                 max_text_chars=config.max_text_chars if config.max_text_chars is not None else default_config.max_text_chars,
-                max_queue_size=config.max_queue_size or default_config.max_queue_size,
-                timeout_s=config.timeout_s or default_config.timeout_s,
+                max_queue_size=config.max_queue_size if config.max_queue_size is not None else default_config.max_queue_size,
+                timeout_s=config.timeout_s if config.timeout_s is not None else default_config.timeout_s,
                 voices={key: value for key, value in config.voices.items() if isinstance(value, VoxCpm2VoicePreset)},
             )
         )
@@ -94,8 +94,8 @@ def create_tts_client(config: TtsClientConfig | None = None) -> TtsClient:
                 if_sr=config.if_sr if config.if_sr is not None else default_config.if_sr,
                 default_format=config.default_format or default_config.default_format,
                 max_text_chars=config.max_text_chars if config.max_text_chars is not None else default_config.max_text_chars,
-                max_queue_size=config.max_queue_size or default_config.max_queue_size,
-                timeout_s=config.timeout_s or default_config.timeout_s,
+                max_queue_size=config.max_queue_size if config.max_queue_size is not None else default_config.max_queue_size,
+                timeout_s=config.timeout_s if config.timeout_s is not None else default_config.timeout_s,
                 voices=default_config.voices,
             )
         )
