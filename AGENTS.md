@@ -1,12 +1,12 @@
 # AGENTS.md
 
-本文件面向 Codex、AI 编码助手与后续开发工程师。优先使用中文回复。开发时必须优先读取：
+请始终使用中文进行思考和回复。本文件面向 Codex、AI 编码助手与后续开发工程师。。开发时必须优先读取：
 
 1. `docs/PRD.md`
 2. `docs/TECHNICAL_DESIGN.md`
 3. `docs/UI_SPEC.md`
 4. `docs/ACCEPTANCE.md`
-5. `docs/CLOUD_PROTOCOL.md`
+5. `cloud/docs/CLOUD_PROTOCOL.md`
 
 ## 项目上下文
 
@@ -92,9 +92,11 @@ Cloud 端 TTS/ASR/Agent 客户端代码在 `cloud/` 目录。关键文档与 Ski
 
 - MCP TTS 接入模式：`cloud/MCP_INTEGRATION.md`
 - Cookie 登录态提取：`cloud/COOKIE_SKILL.md`（遇到 401/403 时加载）
-- 测试在 `cloud/tests/`，统一在 WSL 运行：
+- 测试在 `cloud/tests/`，统一在 WSL `Ubuntu-24.04-PIXEL` 运行。
+- Codex 工具默认沙箱用户可能看不到用户已注册的 WSL distro；运行 WSL 测试时必须使用宿主授权/提权方式执行 `wsl -d Ubuntu-24.04-PIXEL`，不要用普通沙箱命令反复判断 distro 不存在。
+- 标准测试命令：
   ```bash
-  python3 -m unittest discover -s cloud/tests
+  wsl -d Ubuntu-24.04-PIXEL -- bash -lc 'cd /mnt/d/Tools/ESP-IDF/projects/pixel-soul-manga-esp32 && python3 -m unittest discover -s cloud/tests'
   ```
 
 ## 文档维护规则

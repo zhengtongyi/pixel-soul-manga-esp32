@@ -9,10 +9,10 @@
 | R-005 | 唤醒词误触发 | 中 | 中 | P2 | 阈值调试，增加确认音效，支持关闭唤醒词 | WakeWordService 测试 | Open |
 | R-006 | 唤醒词占用 Mic，和 AI 录音冲突 | 高 | 高 | P2 | AudioService 统一仲裁，AI 会话期间暂停唤醒词 | Mic 资源测试 | Open |
 | R-007 | 用户说出唤醒词后第一句话丢失 | 中 | 中 | P2 | MVP 采用唤醒后再说问题；高级版再做连续捕获 | 语音流程测试 | Open |
-| R-008 | 云端回复过长，Footer 显示不下 | 高 | 中 | P3 | 云端限制 display_text <= 40 中文字符 | 协议测试 | Open |
+| R-008 | 云端回复过长，Footer 显示不下 | 高 | 中 | P3 | Cloud v1 统一 reply_text，优先控制在 100 中文字符内，端侧保留 UTF-8 安全截断/滚动 | 协议测试 | Open |
 | R-009 | 自研云端范围膨胀 | 高 | 高 | P3 | Cloud P0-P3 分阶段，不在 P0 做真实 AI | 里程碑审查 | Open |
 | R-010 | 音频链路调试复杂 | 高 | 高 | P2 | 先 WAV 播放，再 Mic RMS，再 AI 音频 | Audio Spike | Open |
-| R-011 | WebSocket 协议漂移 | 中 | 高 | P3 | 先冻结 CLOUD_PROTOCOL.md，变更必须记录 ADR | 协议兼容测试 | Open |
+| R-011 | 设备云端协议漂移 | 中 | 高 | P3 | 以 cloud/docs/CLOUD_PROTOCOL.md 的 HTTP v1 为当前对接基线，WebSocket 作为后续扩展 | 协议兼容测试 | Open |
 | R-012 | API Key 泄露 | 中 | 高 | P3 | 第三方 AI Key 只保存在云端，ESP32 不保存 | 代码审查 | Open |
 | R-013 | LVGL 线程安全问题 | 中 | 高 | P0 | 只允许 UI Task 调用 LVGL API | 静态检查/代码审查 | Open |
 | R-014 | KEY 长按连击刷分过快影响 UI | 中 | 低 | P0 | 连击限速 150-200ms 或改为一次性 +5 | Game 测试 | Open |
@@ -34,7 +34,6 @@ P2 前必须验证：
 
 P3 前必须验证：
 
-1. R-008：display_text 长度。
+1. R-008：reply_text 长度。
 2. R-011：协议稳定性。
 3. R-012：API Key 安全。
-

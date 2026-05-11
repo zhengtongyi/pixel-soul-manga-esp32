@@ -31,9 +31,6 @@ docs/
   TECHNICAL_DESIGN.md
   UI_SPEC.md
   ACCEPTANCE.md
-  CLOUD_ARCHITECTURE.md
-  CLOUD_PROTOCOL.md
-  CLOUD_API.md
   DECISIONS.md
   RISK_REGISTER.md
   ARCHITECTURE.md
@@ -41,4 +38,8 @@ docs/
   LEGACY_CODE_INVENTORY.md
   diagrams/
   ui/
+cloud/docs/
+  CLOUD_ARCHITECTURE.md
+  CLOUD_PROTOCOL.md
+  CLOUD_API.md
 ```

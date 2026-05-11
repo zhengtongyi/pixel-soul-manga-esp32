@@ -31,7 +31,7 @@
                                 │
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────┐
-│                         Orchestrator                                │
+│                           Session                                   │
 │                                                                     │
 │  每个活跃设备一个 DeviceConversationWorker                          │
 │  - 独立 device_id / conversation_id / trace_id                      │
@@ -302,14 +302,25 @@ ASR/TTS/Agent 不通过 Orchestrator 内部代码分支切换，而是作为可�
 {
   "resources": {
     "agent": {
-      "default": "hermes",
+      "default": "hermes-gemini-cliproxy",
       "items": {
-        "hermes": {
-          "url": "http://127.0.0.1:28082/v1/agent/run",
+        "hermes-qwen-bailian": {
+          "url": "http://127.0.0.1:8643/v1/chat/completions",
           "timeout_ms": 120000,
           "backend": "hermes",
           "protocol": "http",
-          "model": "qwen3.6-flash"
+          "model": "qwen3.5-flash",
+          "api_format": "openai_chat",
+          "api_key_env": "API_SERVER_KEY",
+          "hermes": {
+            "profile": "qwen35-bailian",
+            "port": 8643
+          },
+          "llm": {
+            "model": "qwen3.5-flash",
+            "provider": "alibaba-bailian",
+            "description": "Descriptive only"
+          }
         },
         "mock-agent": {
           "url": "mock://agent/run",
@@ -857,15 +868,15 @@ orchestrator 为 mock/local/remote 写业务分支
 
 推荐测试矩阵：
 
-| 模块 | Unit | Contract | Smoke | 真实 API |
-|---|---|---|---|---|
-| config/logging/errors | 必须 | 不需要 | 必须 | 不需要 |
-| ResourceResolver | 必须 | 配置 schema 必须 | 必须 | 不需要 |
-| TTS Resource | 必须 | 必须 | 必须 | 可选 |
-| ASR Resource | 必须 | 必须 | 必须 | 可选 |
-| AgentClient/request adapter | 必须 | 必须 | 必须 | 必须 |
-| Orchestrator | 必须 | 必须 | 必须 | 分阶段 |
-| App Gateway | 必须 | 必须 | 必须 | 最终 E2E |
+| 模块                          | Unit | Contract     | Smoke | 真实 API |
+| --------------------------- | ---- | ------------ | ----- | ------ |
+| config/logging/errors       | 必须   | 不需要          | 必须    | 不需要    |
+| ResourceResolver            | 必须   | 配置 schema 必须 | 必须    | 不需要    |
+| TTS Resource                | 必须   | 必须           | 必须    | 可选     |
+| ASR Resource                | 必须   | 必须           | 必须    | 可选     |
+| AgentClient/request adapter | 必须   | 必须           | 必须    | 必须     |
+| Orchestrator                | 必须   | 必须           | 必须    | 分阶段    |
+| App Gateway                 | 必须   | 必须           | 必须    | 最终 E2E |
 
 ## 9. 最小闭环里程碑
 
@@ -957,7 +968,10 @@ ASR 候选：
   fun-asr-flash-8k-realtime-2026-01-28
 
 Agent/LLM 候选：
+  qwen3.5-flash-2026-02-03
+  qwen3.5-flash
   qwen3.6-flash
+  qwen3.6-flash-2026-04-16
   qwen3.6-27b
   qwen3.6-max-preview
   qwen3.5-plus-2026-04-20
@@ -970,7 +984,7 @@ Agent/LLM 候选：
 默认选择建议：
 
 ```text
-开发期文本/Agent 默认：qwen3.6-flash
+开发期 Qwen Agent 试用：qwen3.5-flash
 开发期 ASR 默认：qwen3-asr-flash-2026-02-10
 开发期实时 ASR 默认：qwen3-asr-flash-realtime-2026-02-10
 开发期 TTS 默认：qwen3-tts-instruct-flash
@@ -994,9 +1008,9 @@ DASHSCOPE_API_KEY=
 DASHSCOPE_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 RESOURCES_CONFIG=./cloud/configs/resources.json
 DEFAULT_ASR_RESOURCE=qwen3-asr-flash-2026-02-10
-DEFAULT_AGENT_RESOURCE=hermes
+DEFAULT_AGENT_RESOURCE=hermes-qwen-bailian
 DEFAULT_TTS_RESOURCE=alibaba-tts
-DEFAULT_AGENT_MODEL=qwen3.6-flash
+DEFAULT_AGENT_MODEL=qwen3.5-flash
 DEFAULT_ASR_MODEL=qwen3-asr-flash-2026-02-10
 DEFAULT_ASR_REALTIME_MODEL=qwen3-asr-flash-realtime-2026-02-10
 DEFAULT_TTS_MODEL=qwen3-tts-instruct-flash
@@ -1099,20 +1113,20 @@ Step 3: 端到端语音闭环（ESP32 录音 → 云端 ASR → Agent → TTS �
 
 ### 16.1 当前瓶颈
 
-| 步骤 | 耗时 | 占比 | 原因 |
-|---|---|---|---|
-| ASR | ~0.9s | 6% | DashScope qwen3-asr-flash HTTP 调用 |
+| 步骤    | 耗时     | 占比  | 原因                                                                   |
+| ----- | ------ | --- | -------------------------------------------------------------------- |
+| ASR   | ~0.9s  | 6%  | DashScope qwen3-asr-flash HTTP 调用                                    |
 | Agent | ~11.7s | 77% | Hermes Agent 全启动（system prompt + AGENTS.md + tools/skills + Qwen 推理） |
-| TTS | ~2.6s | 17% | DashScope qwen3-tts HTTP 调用 |
+| TTS   | ~2.6s  | 17% | DashScope qwen3-tts HTTP 调用                                          |
 
 ### 16.2 优化方向
 
-| 优先级 | 方向 | 预期收益 | 实现方式 |
-|---|---|---|---|
-| P0 | 轻量模型调用 | Agent 降到 2-4s | 绕过 Hermes Agent 全启动流程，直接调 DashScope `/chat/completions` 用 `qwen3.6-flash` |
-| P1 | 流式 TTS | 感知延迟降 2s+ | Agent 每出半句即喂给 TTS 流式播放，不等完整文本 |
-| P2 | 连接预热 | 首次降 1-2s | HTTP keep-alive 复用，缓存常见问候回复 |
-| P3 | 实时流式 ASR | 首字感知降 0.5s+ | `qwen3-asr-flash-realtime` WebSocket 流式识别，边说边出字 |
+| 优先级 | 方向       | 预期收益          | 实现方式                                                                      |
+| --- | -------- | ------------- | ------------------------------------------------------------------------- |
+| P0  | 轻量模型调用   | Agent 降到 2-4s | 绕过 Hermes Agent 全启动流程，直接调 DashScope `/chat/completions` 用 `qwen3.5-flash` |
+| P1  | 流式 TTS   | 感知延迟降 2s+     | Agent 每出半句即喂给 TTS 流式播放，不等完整文本                                             |
+| P2  | 连接预热     | 首次降 1-2s      | HTTP keep-alive 复用，缓存常见问候回复                                               |
+| P3  | 实时流式 ASR | 首字感知降 0.5s+   | `qwen3-asr-flash-realtime` WebSocket 流式识别，边说边出字                           |
 
 ### 16.3 架构兼容性
 
@@ -1121,4 +1135,3 @@ Step 3: 端到端语音闭环（ESP32 录音 → 云端 ASR → Agent → TTS �
 - `hermes_request` 的 `api_format: "openai_chat"` 可直接切换到纯模型调用
 - `resources.json` 新增一个 `agent-direct` 资源指向 DashScope 直连即可
 - ASR/TTS 流式能力在各自 request adapter 内实现，Session 层不感知
-

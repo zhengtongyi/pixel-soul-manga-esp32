@@ -136,7 +136,7 @@
 
 - 复用等级：中。
 - 旧 `cloud` 适合作为 `CustomCloudAIClient` 的传输层参考。
-- 协议必须适配当前 `docs/CLOUD_PROTOCOL.md` 中的 AI Footer / ChatOverlay 语义。
+- 协议必须适配当前 `cloud/docs/CLOUD_PROTOCOL.md` 中的 AI Footer / ChatOverlay 语义。
 - 下行事件需映射为 `APP_EVENT_AI_LISTENING`、`APP_EVENT_AI_THINKING`、`APP_EVENT_AI_SPEAKING`、`APP_EVENT_AI_REPLY_TEXT` 等。
 
 主要风险：
@@ -322,7 +322,7 @@
 ### 需要重构
 
 - `ai_robot/main/demo/speech_demo.c`：只能作为验证流程参考，不能作为新项目入口。
-- `ai_robot/components/cloud/cloud_protocol.*`：需对齐 `docs/CLOUD_PROTOCOL.md` 的 v0.5 AI Footer 协议。
+- `ai_robot/components/cloud/cloud_protocol.*`：需对齐 `cloud/docs/CLOUD_PROTOCOL.md` 的 v1 HTTP 非流式设备协议。
 - `LLM_Agent/audio_session.py`：需要抽出协议层、ASR/VAD/session 边界，避免 WebSocket 服务和业务状态继续混在一起。
 - `LLM_Agent/demo/*`：实验脚本未随当前压缩包归档；如后续补充，应重构为 `LLMService` / `TTSService` 才能进入主链路。
 

@@ -297,3 +297,17 @@ Home / Game / Info + 全局 AI Footer
 
 完成验证：
 - `python3 -m unittest discover -s cloud/tests`：99 tests OK。
+
+### 2026-05-10 - Cloud v0.4 mock case 覆盖验证
+
+- 新增 Cloud v0.4 mock case 结构化测试，覆盖 `CLOUD_MOCK_TEST_PLAN_v0.4.md` 中 20 个主 case。
+- WSL `Ubuntu-24.04` 执行 `python3 -m unittest discover -s cloud/tests` 通过，结果：`Ran 146 tests in 25.735s OK`。
+- 测试记录写入 `cloud/tests/app_test/20260510_025503_a5b271b4-e54b-4cb3-9602-43a3d36ffcb1_cloud_v04_mock_cases`，包含每 case JSON、`summary.json`、`summary.md`。
+
+### 2026-05-10 - Cloud v0.6 任务与真实 smoke 验证
+
+- 完成 v0.6 个人部署语义：默认禁用 legacy REST，仅保留 `/healthz`；`agent_session_key = sha256(device_id + ":" + session_id)`；Cloud state 不再输出 `listening`，仅通过 `device_state_hint` 表达监听态；WS cold warmup 下发 `tts_chunk_begin -> binary PCM -> tts_chunk_end -> tts_done`；`audio_upload_end` 校验声明 bytes 与实际 bytes。
+- 完成 VoxCPM2 MCP 本地参考音频上传 URL 修正，真实 TTS 生成 wav/PCM 可落盘。
+- WSL `Ubuntu-24.04` 执行 `python3 -m unittest cloud.tests.test_cloud_v06_cases` 通过，10/10 case OK；latest summary：`cloud/tests/app_test/20260510_054739_660880_e167f298-de89-4a5d-9cc7-a2b0622c37fc_cloud_v06_summary`。
+- Full real smoke 记录：`cloud/tests/app_test/20260510_054747_184084_8d5b1396-d4ee-49d8-b517-d0982d5e6a0a_case_real_05_full_cloud_smoke`，包含 `audio_t1/audio_t2` PCM、VoxCPM2 TTS 输出、`response.json` 与真实 `hermes_session.jsonl`。
+- WSL `Ubuntu-24.04` 执行 `python3 -m unittest discover -s cloud/tests` 通过，结果：`Ran 156 tests in 109.418s OK`。
