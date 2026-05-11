@@ -32,12 +32,14 @@ class EmptyAsrClient:
 
 
 class FakeAgentClient:
-    def __init__(self):
+    def __init__(self, summary=None):
         self.calls = []
+        self.summary = summary
 
     def run(self, task, workspace, **kwargs):
         self.calls.append({"task": task, "workspace": workspace, **kwargs})
-        return AgentRunResult("completed", f"agent reply to: {task}", [], "mock-log", {"agent_http_ttfb_ms": 234.5, "agent_response_bytes": 512})
+        summary = self.summary if self.summary is not None else f"agent reply to: {task}"
+        return AgentRunResult("completed", summary, [], "mock-log", {"agent_http_ttfb_ms": 234.5, "agent_response_bytes": 512})
 
 
 class FakeTtsClient:
@@ -96,13 +98,31 @@ class SessionAudioTest(unittest.TestCase):
         self.assertEqual(data["status"], "completed")
         self.assertEqual(data["asr_text"], "transcribed: /tmp/audio.wav")
         self.assertEqual(data["agent_summary"], "agent reply to: transcribed: /tmp/audio.wav")
+        self.assertEqual(data["reply_text"], "agent reply to: transcribed: /tmp/audio.wav")
         self.assertIn("mock://tts/", data["tts_audio_url"])
         self.assertEqual(data["tts_format"], "mp3")
         self.assertEqual(data["asr_details"]["language"], "zh-CN")
         self.assertEqual(data["asr_details"]["duration_ms"], 3200)
         self.assertIn("agent_ms", data["timing_ms"])
+        self.assertIn("reply_build_ms", data["timing_ms"])
         self.assertEqual(data["timing_ms"]["agent_http_ttfb_ms"], 234.5)
         self.assertEqual(data["timing_ms"]["agent_response_bytes"], 512)
+
+    def test_tts_uses_built_reply_text_not_raw_agent_summary(self):
+        asr = FakeAsrClient()
+        agent = FakeAgentClient(summary="hello **city** https://example.com file:///tmp/a.wav mock://tts/1.mp3")
+        tts = FakeTtsClient()
+        manager = SessionManager(agent, asr_client=asr, tts_client=tts)
+
+        response = manager.handle_audio(self.audio_request())
+
+        self.assertTrue(response["ok"])
+        data = response["data"]
+        self.assertEqual(data["agent_summary"], "hello **city** https://example.com file:///tmp/a.wav mock://tts/1.mp3")
+        self.assertEqual(data["reply_text"], "hello city")
+        self.assertEqual(tts.calls[0]["text"], "hello city")
+        self.assertEqual(data["tts_chunks"][0]["text"], "hello city")
+        self.assertEqual(data["reply_transform"]["transform_type"], "clean_only")
 
     def test_asr_failure_shortcuts_with_asr_failed(self):
         manager = SessionManager(FakeAgentClient(), asr_client=FailingAsrClient(), tts_client=FakeTtsClient())

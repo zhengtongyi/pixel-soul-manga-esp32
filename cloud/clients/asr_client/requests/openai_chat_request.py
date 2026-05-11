@@ -3,12 +3,12 @@ from __future__ import annotations
 import base64
 import json
 import mimetypes
-import os
 from pathlib import Path
 from typing import Any
 from urllib import error, request
 
 from clients.agent_client.resolver import ResourceEndpoint
+from clients.env_config import config_env_path, resolve_env_value
 
 from ..types import AsrTranscriptionResult
 
@@ -17,7 +17,8 @@ class OpenAiChatRequest:
     api_format = "openai_chat"
 
     def run(self, endpoint: ResourceEndpoint, payload: dict[str, Any]) -> AsrTranscriptionResult:
-        api_key = os.environ.get(str(endpoint.options.get("api_key_env", "DASHSCOPE_API_KEY")))
+        api_key_env = str(endpoint.options.get("api_key_env", "DASHSCOPE_API_KEY"))
+        api_key = resolve_env_value(api_key_env, _asr_env_path())
         if not api_key:
             raise RuntimeError("DASHSCOPE_API_KEY is required for OpenAI Chat ASR API")
 
@@ -100,6 +101,10 @@ def _to_result(response: Any) -> AsrTranscriptionResult:
     if not isinstance(logs_ref, str):
         logs_ref = None
     return AsrTranscriptionResult("completed", text, language, None, [], logs_ref)
+
+
+def _asr_env_path() -> Path:
+    return config_env_path("asr.env")
 
 
 def _extract_text(data: dict[str, Any]) -> str:

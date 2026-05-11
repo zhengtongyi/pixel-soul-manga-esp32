@@ -74,9 +74,10 @@ class SessionManagerTest(unittest.TestCase):
         self.assertEqual(agent.calls[0]["mode"], "session")
         self.assertEqual(agent.calls[0]["model"], "qwen3.6-flash")
         self.assertEqual(agent.calls[0]["timeout_ms"], 5000)
-        self.assertEqual(agent.calls[0]["user_id"], "user-1")
+        self.assertNotIn("user_id", agent.calls[0])
         self.assertEqual(agent.calls[0]["device_id"], "esp32-001")
         self.assertEqual(agent.calls[0]["session_id"], "conv-1")
+        self.assertTrue(agent.calls[0]["agent_session_key"])
         self.assertEqual(agent.calls[0]["metadata"], {"locale": "zh-CN"})
 
     def test_generates_session_id_when_missing(self):

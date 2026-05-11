@@ -3,7 +3,6 @@ from __future__ import annotations
 import io
 import json
 import mimetypes
-import os
 import uuid
 import wave
 from pathlib import Path
@@ -12,6 +11,7 @@ from urllib import error, request
 from urllib.parse import quote, urljoin, urlparse
 
 from clients.agent_client.resolver import ResourceEndpoint
+from clients.env_config import config_env_path, resolve_env_value
 
 from ..types import TtsSynthesisResult
 
@@ -37,7 +37,7 @@ def _headers(endpoint: ResourceEndpoint, *, content_type: str | None = None, acc
         headers["Accept"] = accept
     cookie_env = endpoint.options.get("cookie_env")
     if isinstance(cookie_env, str):
-        cookie = os.environ.get(cookie_env)
+        cookie = resolve_env_value(cookie_env, _tts_env_path())
         if cookie:
             headers["Cookie"] = cookie
     return headers
@@ -317,3 +317,7 @@ def _is_filedata(value: Any) -> bool:
 
 def _mime_type(path: Path) -> str:
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+
+def _tts_env_path() -> Path:
+    return config_env_path("tts.env")

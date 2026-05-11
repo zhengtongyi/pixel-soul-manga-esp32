@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from clients.agent_client import ResourceResolver
 from clients.tts_client import TtsClient
+from clients.tts_client.requests import dashscope_multimodal_request
 
 
 class TtsHttpHandler(BaseHTTPRequestHandler):
@@ -255,6 +256,42 @@ class TtsClientTest(unittest.TestCase):
         self.assertEqual(TtsHttpHandler.received_payload["input"]["voice"], "Cherry")
         self.assertEqual(TtsHttpHandler.received_payload["input"]["language_type"], "Auto")
 
+    def test_reads_api_key_from_tts_env_config(self):
+        client = TtsClient(ResourceResolver(self.write_config()), resource_id="qwen3-tts-instruct-flash")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / "tts.env"
+            env_path.write_text("DASHSCOPE_API_KEY=sk-tts-local\n", encoding="utf-8")
+            old_value = os.environ.pop("DASHSCOPE_API_KEY", None)
+            original_tts_env_path = dashscope_multimodal_request._tts_env_path
+            dashscope_multimodal_request._tts_env_path = lambda: env_path
+            try:
+                result = client.synthesize("你好，像素灵魂")
+            finally:
+                dashscope_multimodal_request._tts_env_path = original_tts_env_path
+                if old_value is not None:
+                    os.environ["DASHSCOPE_API_KEY"] = old_value
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(TtsHttpHandler.received_headers["Authorization"], "Bearer sk-tts-local")
+
+    def test_environment_api_key_overrides_tts_env_config(self):
+        client = TtsClient(ResourceResolver(self.write_config()), resource_id="qwen3-tts-instruct-flash")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / "tts.env"
+            env_path.write_text("DASHSCOPE_API_KEY=sk-tts-file\n", encoding="utf-8")
+            original_tts_env_path = dashscope_multimodal_request._tts_env_path
+            dashscope_multimodal_request._tts_env_path = lambda: env_path
+            try:
+                with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "sk-tts-env"}):
+                    result = client.synthesize("你好，像素灵魂")
+            finally:
+                dashscope_multimodal_request._tts_env_path = original_tts_env_path
+
+        self.assertEqual(result.status, "completed")
+        self.assertEqual(TtsHttpHandler.received_headers["Authorization"], "Bearer sk-tts-env")
+
     def test_calls_gradio_tts_resource(self):
         client = TtsClient(ResourceResolver(self.write_config()), resource_id="modelscope-cosyvoice2-demo")
 
@@ -309,7 +346,8 @@ class TtsClientTest(unittest.TestCase):
 
     def test_rejects_low_sample_rate_prompt_audio(self):
         low_rate = tempfile.NamedTemporaryFile("wb", delete=False, suffix=".wav")
-        with wave.open(low_rate, "wb") as audio:
+        low_rate.close()
+        with wave.open(str(low_rate.name), "wb") as audio:
             audio.setnchannels(1)
             audio.setsampwidth(2)
             audio.setframerate(8000)
@@ -346,6 +384,7 @@ class TtsClientTest(unittest.TestCase):
 
     def test_default_resources_include_modelscope_tts_spaces(self):
         resources = json.loads((ROOT / "configs" / "resources.json").read_text(encoding="utf-8"))
+        self.assertEqual(resources["resources"]["tts"]["default"], "modelscope-voxcpm2-demo")
         items = resources["resources"]["tts"]["items"]
 
         gradio_ids = [

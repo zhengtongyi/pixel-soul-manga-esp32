@@ -145,7 +145,7 @@
       }
     },
     "tts": {
-      "default": "mock-tts",
+      "default": "modelscope-voxcpm2-demo",
       "items": {
         "mock-tts": {
           "url": "mock://tts/synthesize",

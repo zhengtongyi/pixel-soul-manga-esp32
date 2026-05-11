@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import tempfile
 import uuid
 from pathlib import Path
@@ -9,6 +8,7 @@ from typing import Any
 from urllib import error, request
 
 from clients.agent_client.resolver import ResourceEndpoint
+from clients.env_config import config_env_path, resolve_env_value
 
 from ..types import TtsSynthesisResult
 
@@ -17,7 +17,8 @@ class OpenAiSpeechRequest:
     api_format = "openai_speech"
 
     def run(self, endpoint: ResourceEndpoint, payload: dict[str, Any]) -> TtsSynthesisResult:
-        api_key = os.environ.get(str(endpoint.options.get("api_key_env", "DASHSCOPE_API_KEY")))
+        api_key_env = str(endpoint.options.get("api_key_env", "DASHSCOPE_API_KEY"))
+        api_key = resolve_env_value(api_key_env, _tts_env_path())
         if not api_key:
             raise RuntimeError("DASHSCOPE_API_KEY is required for OpenAI Speech TTS API")
 
@@ -86,3 +87,7 @@ def _to_binary_result(endpoint: ResourceEndpoint, audio_bytes: bytes, payload: d
     audio_path = path / f"tts-{uuid.uuid4().hex}.{audio_format}"
     audio_path.write_bytes(audio_bytes)
     return TtsSynthesisResult("completed", audio_path.as_uri(), audio_format, None, f"openai-speech:{endpoint.resource_id}")
+
+
+def _tts_env_path() -> Path:
+    return config_env_path("tts.env")

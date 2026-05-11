@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import time
 from pathlib import Path
 from typing import Any
 from urllib import error, parse, request
+
+from clients.env_config import resolve_env_value
 
 from ..resolver import ResourceEndpoint
 from ..types import AgentRunResult
@@ -43,7 +44,7 @@ def run(endpoint: ResourceEndpoint, payload: dict[str, Any]) -> AgentRunResult:
             t_read = time.monotonic()
             response = json.loads(raw_response.decode("utf-8"))
             t_parsed = time.monotonic()
-            diagnostics = _build_diagnostics(endpoint, body, raw_response, resp.headers, t_start, t_headers, t_read, t_parsed)
+            diagnostics = _build_diagnostics(endpoint, body, raw_response, resp.headers, headers, t_start, t_headers, t_read, t_parsed)
     except error.HTTPError as exc:
         message = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(f"Hermes HTTP request failed: {exc.code} {message}") from exc
@@ -119,10 +120,12 @@ def _build_request(endpoint: ResourceEndpoint, payload: dict[str, Any]) -> tuple
         api_key = _resolve_api_key(endpoint)
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
+        agent_session_key = payload.get("agent_session_key")
         session_id = payload.get("session_id")
-        if isinstance(session_id, str) and session_id:
+        if isinstance(agent_session_key, str) and agent_session_key:
+            headers["X-Hermes-Session-Id"] = agent_session_key
+        elif isinstance(session_id, str) and session_id:
             headers["X-Hermes-Session-Id"] = _derive_hermes_session_id(
-                payload.get("user_id"),
                 payload.get("device_id"),
                 session_id,
             )
@@ -139,6 +142,7 @@ def _build_diagnostics(
     request_body: bytes,
     response_body: bytes,
     response_headers: Any,
+    request_headers: dict[str, str],
     t_start: float,
     t_headers: float,
     t_read: float,
@@ -156,6 +160,7 @@ def _build_diagnostics(
         "agent_endpoint_host": host,
         "agent_endpoint_is_loopback": host in {"127.0.0.1", "localhost", "::1"},
         "agent_response_headers": _selected_response_headers(response_headers),
+        "hermes_session_id": request_headers.get("X-Hermes-Session-Id"),
     }
 
 
@@ -168,18 +173,11 @@ def _selected_response_headers(response_headers: Any) -> dict[str, str]:
 
 
 def _derive_hermes_session_id(
-    user_id: Any,
     device_id: Any,
     session_id: str,
 ) -> str:
-    """Derive a stable Hermes session ID from (user_id, device_id, session_id).
-
-    Hashing the triple prevents session collision when different users or devices
-    happen to use the same session_id string.
-    """
+    """Legacy fallback: derive stable Hermes session ID from (device_id, session_id)."""
     parts: list[str] = []
-    if isinstance(user_id, str) and user_id:
-        parts.append(user_id)
     if isinstance(device_id, str) and device_id:
         parts.append(device_id)
     parts.append(session_id)
@@ -187,16 +185,7 @@ def _derive_hermes_session_id(
 
 
 def _read_env_or_agent_env(name: str) -> str | None:
-    value = os.environ.get(name)
-    if value:
-        return value
-    try:
-        for line in _agent_env_path().read_text(encoding="utf-8").splitlines():
-            if line.startswith(f"{name}="):
-                return line.split("=", 1)[1].strip() or None
-    except FileNotFoundError:
-        return None
-    return None
+    return resolve_env_value(name, _agent_env_path())
 
 
 def _resolve_api_key(endpoint: ResourceEndpoint) -> str | None:

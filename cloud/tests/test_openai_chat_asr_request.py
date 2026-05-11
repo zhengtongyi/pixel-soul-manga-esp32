@@ -118,6 +118,44 @@ class OpenAiChatAsrRequestTest(unittest.TestCase):
         self.assertEqual(result.language, "zh-CN")
         self.assertEqual(result.logs_ref, "asr-log")
 
+    def test_reads_api_key_from_asr_env_config(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / "asr.env"
+            env_path.write_text("DASHSCOPE_API_KEY=sk-asr-local\n", encoding="utf-8")
+            old_value = os.environ.pop("DASHSCOPE_API_KEY", None)
+            original_asr_env_path = openai_chat_request._asr_env_path
+            openai_chat_request._asr_env_path = lambda: env_path
+            try:
+                result = openai_chat_request.OpenAiChatRequest().run(self.endpoint(), {
+                    "audio_ref": str(self.audio_path),
+                    "timeout_ms": 5000,
+                })
+            finally:
+                openai_chat_request._asr_env_path = original_asr_env_path
+                if old_value is not None:
+                    os.environ["DASHSCOPE_API_KEY"] = old_value
+
+        self.assertEqual(result.text, "direct api asr ok")
+        self.assertEqual(OpenAiChatAsrHttpHandler.received_auth, "Bearer sk-asr-local")
+
+    def test_environment_api_key_overrides_asr_env_config(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            env_path = Path(tmpdir) / "asr.env"
+            env_path.write_text("DASHSCOPE_API_KEY=sk-asr-file\n", encoding="utf-8")
+            original_asr_env_path = openai_chat_request._asr_env_path
+            openai_chat_request._asr_env_path = lambda: env_path
+            try:
+                with patch.dict(os.environ, {"DASHSCOPE_API_KEY": "sk-asr-env"}):
+                    result = openai_chat_request.OpenAiChatRequest().run(self.endpoint(), {
+                        "audio_ref": str(self.audio_path),
+                        "timeout_ms": 5000,
+                    })
+            finally:
+                openai_chat_request._asr_env_path = original_asr_env_path
+
+        self.assertEqual(result.text, "direct api asr ok")
+        self.assertEqual(OpenAiChatAsrHttpHandler.received_auth, "Bearer sk-asr-env")
+
 
 if __name__ == "__main__":
     unittest.main()

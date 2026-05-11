@@ -407,7 +407,7 @@ def capture_gateway_trace(
     if log_dir is not None:
         log_path = log_dir / f"{record_name}.log"
         log_path.write_text(test_log_text, encoding="utf-8", errors="replace")
-        log_ref = str(log_path.relative_to(log_dir.parent))
+        log_ref = log_path.relative_to(log_dir.parent).as_posix()
     return {
         "gateway_log_ref": log_ref,
         "gateway_log_bytes": len(log_text.encode("utf-8")),

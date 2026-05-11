@@ -3,15 +3,15 @@ from __future__ import annotations
 import io
 import json
 import mimetypes
-import os
 import uuid
 import wave
 from pathlib import Path
 from typing import Any
 from urllib import error, request
-from urllib.parse import urljoin, urlparse
+from urllib.parse import quote, urljoin, urlparse
 
 from clients.agent_client.resolver import ResourceEndpoint
+from clients.env_config import config_env_path, resolve_env_value
 
 from ..types import TtsSynthesisResult
 
@@ -146,7 +146,8 @@ def _upload_to_mcp(endpoint: ResourceEndpoint, filename: str, data: bytes, mime_
         raise RuntimeError(f"MCP TTS upload failed: {exc.code} {message}") from exc
     if not isinstance(response, list) or not response or not isinstance(response[0], str):
         raise RuntimeError(f"MCP TTS upload unexpected response: {response!r}")
-    return {"path": response[0], "url": response[0], "orig_name": filename, "mime_type": mime_type,
+    url = _gradio_file_url(endpoint, response[0])
+    return {"path": response[0], "url": url, "orig_name": filename, "mime_type": mime_type,
             "meta": {"_type": "gradio.FileData"}}
 
 
@@ -158,10 +159,20 @@ def _headers(endpoint: ResourceEndpoint, *, content_type: str | None = None, acc
         hdrs["Accept"] = accept
     cookie_env = endpoint.options.get("cookie_env")
     if isinstance(cookie_env, str):
-        cookie = os.environ.get(cookie_env)
+        cookie = resolve_env_value(cookie_env, _tts_env_path())
         if cookie:
             hdrs["Cookie"] = cookie
     return hdrs
+
+
+def _gradio_file_url(endpoint: ResourceEndpoint, value: str) -> str:
+    if value.startswith(("http://", "https://")):
+        return value
+    if value.startswith("/gradio_api/") or value.startswith("/file="):
+        return urljoin(endpoint.url.rstrip("/") + "/", value.lstrip("/"))
+    if value.startswith("/"):
+        return urljoin(endpoint.url.rstrip("/") + "/", "gradio_api/file=" + quote(value, safe=""))
+    return urljoin(endpoint.url.rstrip("/") + "/", value)
 
 
 def _tools_call(mcp_url: str, tool_name: str, arguments: dict[str, Any], timeout_ms: int,
@@ -312,3 +323,7 @@ def _audio_format(audio_url: str, payload: dict[str, Any], endpoint: ResourceEnd
 
 def _mime_type(path: Path) -> str:
     return mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+
+
+def _tts_env_path() -> Path:
+    return config_env_path("tts.env")

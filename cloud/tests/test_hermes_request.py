@@ -118,10 +118,11 @@ class HermesRequestTest(unittest.TestCase):
         self.assertEqual(result.diagnostics["agent_endpoint_host"], "127.0.0.1")
         self.assertTrue(result.diagnostics["agent_endpoint_is_loopback"])
         self.assertEqual(result.diagnostics["agent_response_headers"], {"Server-Timing": "hermes;dur=12.3"})
+        expected_session_id = hashlib.sha256("esp32-001:conv-1".encode("utf-8")).hexdigest()
+        self.assertEqual(result.diagnostics["hermes_session_id"], expected_session_id)
         self.assertEqual(HermesHttpHandler.received_payload["model"], "qwen3.6-flash")
         self.assertEqual(HermesHttpHandler.received_payload["messages"], [{"role": "user", "content": "hello"}])
         self.assertFalse(HermesHttpHandler.received_payload["stream"])
-        expected_session_id = hashlib.sha256("user-1:esp32-001:conv-1".encode("utf-8")).hexdigest()
         self.assertEqual(HermesHttpHandler.received_headers["X-Hermes-Session-Id"], expected_session_id)
 
     def test_llm_metadata_does_not_affect_openai_chat_payload(self):

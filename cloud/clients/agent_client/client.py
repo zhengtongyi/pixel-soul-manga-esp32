@@ -40,6 +40,7 @@ class AgentClient:
         user_id: str | None = None,
         device_id: str | None = None,
         session_id: str | None = None,
+        agent_session_key: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> AgentRunResult:
         endpoint, request_tool = self._resolve_request(resource_id)
@@ -59,6 +60,8 @@ class AgentClient:
             payload["device_id"] = device_id
         if session_id:
             payload["session_id"] = session_id
+        if agent_session_key:
+            payload["agent_session_key"] = agent_session_key
         effective_metadata = metadata or self.metadata
         if effective_metadata:
             payload["metadata"] = effective_metadata
@@ -76,6 +79,7 @@ class AgentClient:
         user_id: str | None = None,
         device_id: str | None = None,
         session_id: str | None = None,
+        agent_session_key: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> Generator[dict[str, Any], None, None]:
         endpoint, request_tool = self._resolve_request(None)
@@ -95,6 +99,8 @@ class AgentClient:
             payload["device_id"] = device_id
         if session_id:
             payload["session_id"] = session_id
+        if agent_session_key:
+            payload["agent_session_key"] = agent_session_key
         effective_metadata = metadata or self.metadata
         if effective_metadata:
             payload["metadata"] = effective_metadata

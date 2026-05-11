@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import json
-import os
 import tempfile
 import uuid
 from pathlib import Path
@@ -10,6 +9,7 @@ from typing import Any
 from urllib import error, request
 
 from clients.agent_client.resolver import ResourceEndpoint
+from clients.env_config import config_env_path, resolve_env_value
 
 from ..types import TtsSynthesisResult
 
@@ -18,7 +18,8 @@ class DashScopeMultimodalRequest:
     api_format = "dashscope_multimodal"
 
     def run(self, endpoint: ResourceEndpoint, payload: dict[str, Any]) -> TtsSynthesisResult:
-        api_key = os.environ.get(str(endpoint.options.get("api_key_env", "DASHSCOPE_API_KEY")))
+        api_key_env = str(endpoint.options.get("api_key_env", "DASHSCOPE_API_KEY"))
+        api_key = resolve_env_value(api_key_env, _tts_env_path())
         if not api_key:
             raise RuntimeError("DASHSCOPE_API_KEY is required for DashScope TTS API")
 
@@ -114,3 +115,7 @@ def _write_audio(endpoint: ResourceEndpoint, audio_data: str, audio_format: str)
 def _logs_ref(response: dict[str, Any]) -> str | None:
     request_id = response.get("request_id")
     return request_id if isinstance(request_id, str) else None
+
+
+def _tts_env_path() -> Path:
+    return config_env_path("tts.env")
