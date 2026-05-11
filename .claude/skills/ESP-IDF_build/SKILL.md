@@ -1,5 +1,5 @@
 ---
-name: esp-idf-build
+name: ESP-IDF_build
 description: "ESP-IDF v5.5.3 项目构建与烧录 (esp32s3, PowerShell)。当用户提到 build, 编译, flash, 烧录, idf.py, 构建 或 ESP32 项目时，自动加载本技能。使用其中定义的环境路径和命令。"
 allowed-tools:
   - "Bash(powershell.exe:*)"

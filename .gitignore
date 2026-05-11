@@ -42,7 +42,7 @@
 *.idb
 *.pdb
 
-# Kernel Module Compile Results
+# Kenel Module Compile Results
 *.mod*
 *.cmd
 .tmp_versions/
@@ -58,10 +58,26 @@ build/
 # Python cache
 __pycache__/
 
+# Environment secrets
+.env
+*.env
+**/*.env
+!*.env.example
+!**/*.env.example
+
 # Cloud runtime output
 cloud/.runtime/
-cloud/configs/agent.env
 cloud/reports/
+cloud_new/clients/asr_client/asr_client.config.json
+cloud_new/clients/asr_client/*.local.json
+cloud_new/clients/asr_client/*secret*.json
+cloud_new/clients/tts_client/tts_client.config.json
+cloud_new/clients/tts_client/*.local.json
+cloud_new/clients/tts_client/*secret*.json
+cloud_new/clients/models/
+cloud_new/clients/Qwen3-ASR-06B/
+cloud_new/clients/Qwen3-TTS-12Hz-0___6B-Base/
+cloud_new/clients/Qwen3-TTS-12Hz-0___6B-CustomVoice/
 
 # Local/manual cloud test artifacts
 cloud/tests/agent_test/
