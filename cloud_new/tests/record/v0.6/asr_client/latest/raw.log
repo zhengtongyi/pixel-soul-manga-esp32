@@ -1,4 +1,8 @@
-[2026-05-11T02:40:23.436+08:00] [INFO] asr_client test run started run_id=run_20260511_024023
-[2026-05-11T02:40:23.450+08:00] [INFO] case_finished smoke_mock result=passed
-[2026-05-11T02:40:38.159+08:00] [INFO] case_finished smoke_qwen3_local_real result=passed
-[2026-05-11T02:40:38.200+08:00] [INFO] asr_client test run finished result=passed
+[2026-05-12T02:31:56.165+08:00] [INFO] asr_client test run started run_id=run_20260512_023156
+[2026-05-12T02:31:56.174+08:00] [INFO] case_finished test_asr_factory result=passed
+[2026-05-12T02:31:56.301+08:00] [INFO] case_finished test_asr_request_validation result=passed
+[2026-05-12T02:31:56.367+08:00] [INFO] case_finished test_qwen3_local_cancel_close result=passed
+[2026-05-12T02:31:56.591+08:00] [INFO] case_finished test_qwen3_local_queue result=passed
+[2026-05-12T02:31:56.636+08:00] [INFO] asr_client test run finished result=passed
+[2026-05-12T02:31:56.647+08:00] [INFO] asr_client test run started run_id=run_20260512_023156
+[2026-05-12T02:31:56.665+08:00] [INFO] asr_client test run finished result=passed

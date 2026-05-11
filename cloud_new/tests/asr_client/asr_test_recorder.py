@@ -26,7 +26,7 @@ class AsrTestRecorder:
         self.run_dir = run_dir or RECORD_ROOT / "runs" / make_run_id()
         self.artifacts_dir = self.run_dir / "artifacts"
         self.started_at_ms = now_ms()
-        self._mock_calls: list[dict[str, Any]] = []
+        self._local_test_calls: list[dict[str, Any]] = []
         self._real_calls: list[dict[str, Any]] = []
         self._timing_cases: list[dict[str, Any]] = []
         self.run_dir.mkdir(parents=True, exist_ok=True)
@@ -43,11 +43,11 @@ class AsrTestRecorder:
         self._write_json(self.run_dir / f"{case_id}.json", payload)
         self._write_raw("INFO", f"case_finished {case_id} result={payload.get('result')}")
 
-    def record_mock_call(self, payload: dict[str, Any]) -> None:
-        self._mock_calls.append(payload)
-
     def record_real_call(self, payload: dict[str, Any]) -> None:
         self._real_calls.append(payload)
+
+    def record_local_test_call(self, payload: dict[str, Any]) -> None:
+        self._local_test_calls.append(payload)
 
     def record_timing(self, payload: dict[str, Any]) -> None:
         self._timing_cases.append(payload)
@@ -57,7 +57,16 @@ class AsrTestRecorder:
         path.write_bytes(content)
         return str(path.relative_to(self.run_dir)).replace("\\", "/")
 
-    def finalize(self, *, total: int, passed: int, failed: int, skipped: int, real_provider_enabled: bool) -> None:
+    def finalize(
+        self,
+        *,
+        total: int,
+        passed: int,
+        failed: int,
+        skipped: int,
+        real_provider_enabled: bool,
+        providers_tested: list[str] | None = None,
+    ) -> None:
         ended_at_ms = now_ms()
         summary = {
             "run_id": self.run_dir.name,
@@ -72,11 +81,11 @@ class AsrTestRecorder:
             "failed": failed,
             "skipped": skipped,
             "real_provider_enabled": real_provider_enabled,
-            "providers_tested": self._providers_tested(real_provider_enabled),
+            "providers_tested": providers_tested or self._providers_tested(real_provider_enabled),
             "result": "passed" if failed == 0 else "failed",
         }
         self._write_json(self.run_dir / "summary.json", summary)
-        self._write_json(self.run_dir / "mock_calls.json", {"mock_calls": self._mock_calls})
+        self._write_json(self.run_dir / "local_test_calls.json", {"calls": self._local_test_calls})
         self._write_json(self.run_dir / "real_calls.json", {"enabled": real_provider_enabled, "calls": self._real_calls})
         self._write_json(self.run_dir / "timing.json", self._timing_payload())
         self.event("suite", "suite_finished", result=summary["result"])
@@ -86,6 +95,10 @@ class AsrTestRecorder:
     def _timing_payload(self) -> dict[str, Any]:
         latencies = [case.get("latency_ms") for case in self._timing_cases if case.get("latency_ms") is not None]
         queue_waits = [case.get("queue_wait_ms") for case in self._timing_cases if case.get("queue_wait_ms") is not None]
+        model_loads = [case.get("model_load_ms") for case in self._timing_cases if case.get("model_load_ms") is not None]
+        audio_prepares = [
+            case.get("audio_prepare_ms") for case in self._timing_cases if case.get("audio_prepare_ms") is not None
+        ]
         infer_latencies = [
             case.get("infer_latency_ms") for case in self._timing_cases if case.get("infer_latency_ms") is not None
         ]
@@ -96,12 +109,14 @@ class AsrTestRecorder:
                 "max_latency_ms": max(latencies) if latencies else None,
                 "avg_latency_ms": sum(latencies) / len(latencies) if latencies else None,
                 "max_queue_wait_ms": max(queue_waits) if queue_waits else None,
+                "max_model_load_ms": max(model_loads) if model_loads else None,
+                "max_audio_prepare_ms": max(audio_prepares) if audio_prepares else None,
                 "max_infer_latency_ms": max(infer_latencies) if infer_latencies else None,
             },
         }
 
     def _providers_tested(self, real_provider_enabled: bool) -> list[str]:
-        providers = {"mock"}
+        providers: set[str] = set()
         if real_provider_enabled:
             providers.add("qwen3_local")
         return sorted(providers)

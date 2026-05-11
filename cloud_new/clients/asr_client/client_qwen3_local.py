@@ -9,7 +9,7 @@ from typing import Any
 from .audio_input import load_float32_mono_audio, validate_audio_source
 from .errors import (
     ASR_CLIENT_CLOSED,
-    ASR_INPUT_EMPTY,
+    ASR_INVALID_CONFIG,
     ASR_PROVIDER_BUSY,
     ASR_PROVIDER_ERROR,
     AsrInputError,
@@ -46,8 +46,16 @@ class Qwen3LocalAsrClient:
 
     def __init__(self, config: Qwen3LocalAsrConfig | None = None) -> None:
         self.config = config or Qwen3LocalAsrConfig()
-        self._model: Any | None = None
-        self._model_lock: asyncio.Lock | None = None
+        if self.config.max_queue_size < 1:
+            raise AsrInputError(
+                ASR_INVALID_CONFIG,
+                "qwen3_local max_queue_size must be >= 1",
+                provider=self.provider,
+            )
+        model_load_started_at_ms = now_ms()
+        self._model: Any = self._load_model()
+        self.model_load_ms = now_ms() - model_load_started_at_ms
+        self.model_loaded_at_ms = now_ms()
         self._queue: asyncio.Queue[_AsrJob | _StopJob] | None = None
         self._worker_task: asyncio.Task[None] | None = None
         self._closing = False
@@ -107,8 +115,6 @@ class Qwen3LocalAsrClient:
     def _ensure_worker(self) -> None:
         if self._queue is None:
             self._queue = asyncio.Queue(maxsize=self.config.max_queue_size)
-        if self._model_lock is None:
-            self._model_lock = asyncio.Lock()
         if self._worker_task is None or self._worker_task.done():
             self._worker_task = asyncio.create_task(self._worker_loop())
 
@@ -122,11 +128,7 @@ class Qwen3LocalAsrClient:
                 if job.future.cancelled():
                     continue
 
-                model = await self._get_model()
-                if job.future.cancelled():
-                    continue
-
-                result = await asyncio.to_thread(self._transcribe_sync, model, job)
+                result = await asyncio.to_thread(self._transcribe_sync, self._model, job)
                 if not job.future.cancelled():
                     job.future.set_result(result)
             except asyncio.CancelledError:
@@ -137,20 +139,10 @@ class Qwen3LocalAsrClient:
             finally:
                 self._queue.task_done()
 
-    async def _get_model(self) -> Any:
-        if self._model is not None:
-            return self._model
-
-        assert self._model_lock is not None
-        async with self._model_lock:
-            if self._model is None:
-                self._model = await asyncio.to_thread(self._load_model)
-        return self._model
-
     def _transcribe_sync(self, model: Any, job: _AsrJob) -> AsrResult:
         request = job.request
+        audio_prepare_started_at_ms = now_ms()
         audio = load_float32_mono_audio(request, provider=self.provider)
-
         infer_started_at_ms = now_ms()
         try:
             results = model.transcribe(
@@ -165,8 +157,9 @@ class Qwen3LocalAsrClient:
             ) from exc
         infer_ended_at_ms = now_ms()
 
+        audio_prepare_ms = infer_started_at_ms - audio_prepare_started_at_ms
         infer_latency_ms = infer_ended_at_ms - infer_started_at_ms
-        queue_wait_ms = infer_started_at_ms - job.enqueued_at_ms
+        queue_wait_ms = audio_prepare_started_at_ms - job.enqueued_at_ms
         return AsrResult(
             transcript=_extract_text(results).strip(),
             segments=[],
@@ -184,7 +177,10 @@ class Qwen3LocalAsrClient:
                 raw={
                     "trace_id": request.trace_id,
                     "queue_wait_ms": queue_wait_ms,
+                    "audio_prepare_ms": audio_prepare_ms,
                     "infer_latency_ms": infer_latency_ms,
+                    "model_load_ms": self.model_load_ms,
+                    "model_loaded_at_ms": self.model_loaded_at_ms,
                     "audio_duration_ms": request.metadata.duration_ms,
                     "bytes_len": request.metadata.bytes_len,
                     "language": self.config.language,
@@ -197,7 +193,7 @@ class Qwen3LocalAsrClient:
     def _load_model(self) -> Any:
         if not self.config.model_path:
             raise AsrInputError(
-                ASR_INPUT_EMPTY,
+                ASR_INVALID_CONFIG,
                 "qwen3_local model_path must be configured explicitly",
                 provider=self.provider,
             )
@@ -205,7 +201,7 @@ class Qwen3LocalAsrClient:
         model_path = Path(self.config.model_path)
         if not model_path.exists():
             raise AsrInputError(
-                ASR_INPUT_EMPTY,
+                ASR_INVALID_CONFIG,
                 f"Qwen3 local ASR model path not found: {self.config.model_path}",
                 provider=self.provider,
             )

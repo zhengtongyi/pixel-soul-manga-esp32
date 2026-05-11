@@ -32,6 +32,7 @@ class AsrTimeoutError(AsrError):
 
 
 ASR_INPUT_EMPTY = "asr_input_empty"
+ASR_INVALID_CONFIG = "asr_invalid_config"
 ASR_UNSUPPORTED_AUDIO_FORMAT = "asr_unsupported_audio_format"
 ASR_UNSUPPORTED_PROVIDER = "asr_unsupported_provider"
 ASR_PROVIDER_BUSY = "asr_provider_busy"

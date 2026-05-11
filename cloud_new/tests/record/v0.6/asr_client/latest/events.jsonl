@@ -1,9 +1,16 @@
-{"ts_ms": 1778438423436, "case_id": "suite", "event": "suite_started"}
-{"ts_ms": 1778438423449, "case_id": "smoke_mock", "event": "case_started"}
-{"ts_ms": 1778438423450, "case_id": "smoke_mock", "event": "case_finished", "result": "passed"}
-{"ts_ms": 1778438423467, "case_id": "smoke_qwen3_local_real", "event": "case_started"}
-{"ts_ms": 1778438423468, "case_id": "smoke_qwen3_local_real", "event": "asr_request_enqueued", "provider": "qwen3_local", "trace_id": "smoke_qwen3_local_real_001"}
-{"ts_ms": 1778438438158, "case_id": "smoke_qwen3_local_real", "event": "asr_worker_stopped", "provider": "qwen3_local"}
-{"ts_ms": 1778438438159, "case_id": "smoke_qwen3_local_real", "event": "asr_job_finished", "provider": "qwen3_local", "trace_id": "smoke_qwen3_local_real_001", "transcript": "hello，啊hello，听得到我说什么吗？", "queue_wait_ms": 13357, "infer_latency_ms": 1313}
-{"ts_ms": 1778438438159, "case_id": "smoke_qwen3_local_real", "event": "case_finished", "result": "passed"}
-{"ts_ms": 1778438438200, "case_id": "suite", "event": "suite_finished", "result": "passed"}
+{"ts_ms": 1778524316165, "case_id": "suite", "event": "suite_started"}
+{"ts_ms": 1778524316173, "case_id": "test_asr_factory", "event": "case_started"}
+{"ts_ms": 1778524316175, "case_id": "test_asr_factory", "event": "case_finished", "result": "passed"}
+{"ts_ms": 1778524316190, "case_id": "test_asr_request_validation", "event": "case_started"}
+{"ts_ms": 1778524316301, "case_id": "test_asr_request_validation", "event": "case_finished", "result": "passed"}
+{"ts_ms": 1778524316321, "case_id": "test_qwen3_local_cancel_close", "event": "case_started"}
+{"ts_ms": 1778524316336, "case_id": "test_qwen3_local_cancel_close", "event": "asr_job_cancelled", "trace_id": "cancel_2"}
+{"ts_ms": 1778524316364, "case_id": "test_qwen3_local_cancel_close", "event": "asr_client_closed", "code": "asr_client_closed"}
+{"ts_ms": 1778524316367, "case_id": "test_qwen3_local_cancel_close", "event": "case_finished", "result": "passed"}
+{"ts_ms": 1778524316385, "case_id": "test_qwen3_local_queue", "event": "case_started"}
+{"ts_ms": 1778524316575, "case_id": "test_qwen3_local_queue", "event": "asr_queue_full", "provider": "qwen3_local", "code": "asr_provider_busy"}
+{"ts_ms": 1778524316591, "case_id": "test_qwen3_local_queue", "event": "case_finished", "result": "passed"}
+{"ts_ms": 1778524316636, "case_id": "suite", "event": "suite_finished", "result": "passed"}
+{"ts_ms": 1778524316647, "case_id": "suite", "event": "suite_started"}
+{"ts_ms": 1778524316649, "case_id": "smoke_qwen3_local_real", "event": "case_skipped", "reason": "PIXEL_SOUL_ASR_REAL_SMOKE is not 1"}
+{"ts_ms": 1778524316665, "case_id": "suite", "event": "suite_finished", "result": "passed"}

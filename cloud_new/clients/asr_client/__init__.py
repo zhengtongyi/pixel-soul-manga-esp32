@@ -2,6 +2,7 @@ from .base import AsrClient
 from .errors import (
     ASR_CLIENT_CLOSED,
     ASR_INPUT_EMPTY,
+    ASR_INVALID_CONFIG,
     ASR_PARSE_ERROR,
     ASR_PROVIDER_BUSY,
     ASR_PROVIDER_ERROR,
@@ -13,15 +14,15 @@ from .errors import (
     AsrProviderError,
     AsrTimeoutError,
 )
-from .factory import AsrClientConfig, create_asr_client
-from .mock import MockAsrClient
-from .provider_qwen3_gradio import Qwen3GradioAsrClient, Qwen3GradioAsrConfig
-from .provider_qwen3_local import Qwen3LocalAsrClient, Qwen3LocalAsrConfig
+from .config import load_asr_client_config
+from .factory import AsrClientConfig, create_asr_client, create_asr_client_from_config_file
+from .client_qwen3_local import Qwen3LocalAsrClient, Qwen3LocalAsrConfig
 from .types import AsrAudioMetadata, AsrProviderInfo, AsrRequest, AsrResult, AsrSegment, AsrTiming
 
 __all__ = [
     "ASR_INPUT_EMPTY",
     "ASR_CLIENT_CLOSED",
+    "ASR_INVALID_CONFIG",
     "ASR_PARSE_ERROR",
     "ASR_PROVIDER_BUSY",
     "ASR_PROVIDER_ERROR",
@@ -40,10 +41,9 @@ __all__ = [
     "AsrSegment",
     "AsrTimeoutError",
     "AsrTiming",
-    "MockAsrClient",
-    "Qwen3GradioAsrClient",
-    "Qwen3GradioAsrConfig",
     "Qwen3LocalAsrClient",
     "Qwen3LocalAsrConfig",
     "create_asr_client",
+    "create_asr_client_from_config_file",
+    "load_asr_client_config",
 ]

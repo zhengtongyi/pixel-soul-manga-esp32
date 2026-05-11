@@ -113,6 +113,13 @@ def _resolve_audio_source(request_data: AsrRequest, *, provider: str) -> tuple[P
 
 def _validate_pcm16le_metadata(request_data: AsrRequest, *, provider: str) -> None:
     metadata = request_data.metadata
+    audio_format = _normalized_format(request_data)
+    if audio_format != "pcm_s16le":
+        raise AsrInputError(
+            ASR_UNSUPPORTED_AUDIO_FORMAT,
+            f"unsupported PCM audio_format: {metadata.audio_format}",
+            provider=provider,
+        )
     if metadata.sample_rate != 16000:
         raise AsrInputError(
             ASR_UNSUPPORTED_AUDIO_FORMAT,

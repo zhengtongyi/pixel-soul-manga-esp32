@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
 import unittest
 import wave
@@ -8,36 +9,14 @@ from pathlib import Path
 
 from cloud_new.clients.asr_client import (
     AsrAudioMetadata,
-    AsrClientConfig,
     AsrError,
     AsrRequest,
     Qwen3LocalAsrClient,
     Qwen3LocalAsrConfig,
-    create_asr_client,
 )
+from cloud_new.clients.asr_client.config import load_asr_client_config
 
 from .asr_test_recorder import AsrTestRecorder, now_ms
-
-
-DEFAULT_MODEL_PATH = Path("D:/Tools/ESP-IDF/projects/LLM_Agent/models/Qwen3-ASR-06B")
-DEFAULT_INPUT_WAV = Path(
-    "D:/Tools/ESP-IDF/projects/LLM_Agent/debug_wavs/stream_20260420_204145_round04_end_stream_raw.wav"
-)
-
-
-def _pcm_silence_100ms() -> bytes:
-    return b"\x00\x00" * 1600
-
-
-def _metadata_for_pcm(pcm: bytes) -> AsrAudioMetadata:
-    return AsrAudioMetadata(
-        audio_format="pcm_s16le",
-        sample_rate=16000,
-        channels=1,
-        bits_per_sample=16,
-        duration_ms=100,
-        bytes_len=len(pcm),
-    )
 
 
 def _metadata_for_wav(path: Path) -> AsrAudioMetadata:
@@ -59,6 +38,13 @@ def _real_smoke_enabled() -> bool:
     return os.environ.get("PIXEL_SOUL_ASR_REAL_SMOKE") == "1"
 
 
+def _path_record(path: Path) -> dict[str, str]:
+    return {
+        "basename": path.name,
+        "sha256_12": hashlib.sha256(str(path).encode("utf-8")).hexdigest()[:12],
+    }
+
+
 class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -78,71 +64,6 @@ class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
             real_provider_enabled=_real_smoke_enabled(),
         )
 
-    async def test_smoke_mock(self) -> None:
-        case_id = "smoke_mock"
-        type(self).total += 1
-        started_at_ms = now_ms()
-        self.recorder.event(case_id, "case_started")
-        pcm = _pcm_silence_100ms()
-        artifact = self.recorder.write_artifact_bytes("sample_100ms_silence.pcm", pcm)
-
-        client = create_asr_client(AsrClientConfig(provider="mock", mock_transcript="你好"))
-        request = AsrRequest(metadata=_metadata_for_pcm(pcm), audio_bytes=pcm, trace_id="smoke_mock_001")
-        result = await client.transcribe(request)
-
-        self.assertEqual(result.transcript, "你好")
-        self.assertEqual(result.provider_info.provider, "mock")
-        self.assertGreaterEqual(result.timing.latency_ms, 0)
-        ended_at_ms = now_ms()
-        type(self).passed += 1
-        self.recorder.record_mock_call(
-            {
-                "case_id": case_id,
-                "provider": "mock",
-                "trace_id": request.trace_id,
-                "input_bytes_len": len(pcm),
-                "input_artifact": artifact,
-                "metadata": request.metadata.__dict__,
-                "returned_transcript": result.transcript,
-                "latency_ms": result.timing.latency_ms,
-            }
-        )
-        self.recorder.record_timing(
-            {
-                "case_id": case_id,
-                "provider": "mock",
-                "latency_ms": result.timing.latency_ms,
-                "queue_wait_ms": None,
-                "infer_latency_ms": None,
-            }
-        )
-        self.recorder.write_case(
-            case_id,
-            {
-                "case_id": case_id,
-                "suite": "clients/asr_client",
-                "result": "passed",
-                "started_at_ms": started_at_ms,
-                "ended_at_ms": ended_at_ms,
-                "duration_ms": ended_at_ms - started_at_ms,
-                "provider": "mock",
-                "mode": "mock",
-                "input": {
-                    "audio_source": "audio_bytes",
-                    "audio_artifact": artifact,
-                    **request.metadata.__dict__,
-                },
-                "assertions": [
-                    {"name": "transcript_matches", "result": "passed"},
-                    {"name": "provider_is_mock", "result": "passed"},
-                    {"name": "latency_recorded", "result": "passed"},
-                ],
-                "asr_results": [_asr_result_record(request.trace_id, result)],
-                "errors": [],
-            },
-        )
-        self.recorder.event(case_id, "case_finished", result="passed")
-
     async def test_smoke_qwen3_local_real_model(self) -> None:
         case_id = "smoke_qwen3_local_real"
         type(self).total += 1
@@ -153,8 +74,21 @@ class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
 
         started_at_ms = now_ms()
         self.recorder.event(case_id, "case_started")
-        model_path = Path(os.environ.get("PIXEL_SOUL_QWEN3_ASR_MODEL_PATH", str(DEFAULT_MODEL_PATH)))
-        audio_path = Path(os.environ.get("PIXEL_SOUL_ASR_SMOKE_WAV", str(DEFAULT_INPUT_WAV)))
+        config = load_asr_client_config()
+        if config.provider.strip().lower() != "qwen3_local":
+            type(self).skipped += 1
+            self.recorder.event(case_id, "case_skipped", reason="ASR config provider is not qwen3_local")
+            self.skipTest("ASR config provider must be qwen3_local for real local smoke")
+        if not config.model_path:
+            type(self).failed += 1
+            self.fail("ASR config qwen3_local.model_path is required")
+        smoke_wav = os.environ.get("PIXEL_SOUL_ASR_SMOKE_WAV")
+        if not smoke_wav:
+            type(self).failed += 1
+            self.fail("PIXEL_SOUL_ASR_SMOKE_WAV is required for real local smoke")
+
+        model_path = Path(config.model_path)
+        audio_path = Path(smoke_wav)
         if not model_path.exists():
             type(self).failed += 1
             self.fail(f"model path not found: {model_path}")
@@ -164,19 +98,22 @@ class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
 
         metadata = _metadata_for_wav(audio_path)
         request = AsrRequest(metadata=metadata, audio_path=str(audio_path), trace_id="smoke_qwen3_local_real_001")
+        client_create_started_at_ms = now_ms()
         client = Qwen3LocalAsrClient(
             Qwen3LocalAsrConfig(
                 model_path=str(model_path),
-                device_map=os.environ.get("PIXEL_SOUL_QWEN3_ASR_DEVICE_MAP", "cuda:0"),
-                dtype=os.environ.get("PIXEL_SOUL_QWEN3_ASR_DTYPE", "bfloat16"),
-                language=os.environ.get("PIXEL_SOUL_QWEN3_ASR_LANGUAGE") or None,
-                max_new_tokens=int(os.environ.get("PIXEL_SOUL_QWEN3_ASR_MAX_NEW_TOKENS", "256")),
-                max_queue_size=1,
+                device_map=config.device_map or "cuda:0",
+                dtype=config.dtype or "bfloat16",
+                language=config.language,
+                max_new_tokens=config.max_new_tokens or 256,
+                max_queue_size=config.max_queue_size or 1,
             )
         )
+        client_create_ms = now_ms() - client_create_started_at_ms
 
         try:
             self.recorder.event(case_id, "asr_request_enqueued", provider="qwen3_local", trace_id=request.trace_id)
+            self.recorder.event(case_id, "asr_job_started", provider="qwen3_local", trace_id=request.trace_id)
             result = await asyncio.wait_for(client.transcribe(request), timeout=300)
             self.assertIsInstance(result.transcript, str)
             self.assertEqual(result.provider_info.provider, "qwen3_local")
@@ -199,13 +136,16 @@ class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
             {
                 "case_id": case_id,
                 "provider": "qwen3_local",
-                "model_path": str(model_path),
+                "model_path": _path_record(model_path),
                 "trace_id": request.trace_id,
-                "input_path": str(audio_path),
+                "input_path": _path_record(audio_path),
                 "transcript": result.transcript,
                 "is_empty_transcript": result.transcript == "",
+                "client_create_ms": client_create_ms,
                 "latency_ms": result.timing.latency_ms,
                 "queue_wait_ms": raw.get("queue_wait_ms"),
+                "model_load_ms": raw.get("model_load_ms"),
+                "audio_prepare_ms": raw.get("audio_prepare_ms"),
                 "infer_latency_ms": raw.get("infer_latency_ms"),
                 "error": None,
             }
@@ -216,6 +156,8 @@ class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
                 "provider": "qwen3_local",
                 "latency_ms": result.timing.latency_ms,
                 "queue_wait_ms": raw.get("queue_wait_ms"),
+                "model_load_ms": raw.get("model_load_ms"),
+                "audio_prepare_ms": raw.get("audio_prepare_ms"),
                 "infer_latency_ms": raw.get("infer_latency_ms"),
             }
         )
@@ -230,9 +172,10 @@ class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
                 "duration_ms": ended_at_ms - started_at_ms,
                 "provider": "qwen3_local",
                 "mode": "real_model",
+                "client_create_ms": client_create_ms,
                 "input": {
                     "audio_source": "audio_path",
-                    "audio_path": str(audio_path),
+                    "audio_path": _path_record(audio_path),
                     **metadata.__dict__,
                 },
                 "assertions": [

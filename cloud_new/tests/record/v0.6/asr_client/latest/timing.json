@@ -1,25 +1,12 @@
 {
   "suite": "clients/asr_client",
-  "cases": [
-    {
-      "case_id": "smoke_mock",
-      "provider": "mock",
-      "latency_ms": 0,
-      "queue_wait_ms": null,
-      "infer_latency_ms": null
-    },
-    {
-      "case_id": "smoke_qwen3_local_real",
-      "provider": "qwen3_local",
-      "latency_ms": 14670,
-      "queue_wait_ms": 13357,
-      "infer_latency_ms": 1313
-    }
-  ],
+  "cases": [],
   "summary": {
-    "max_latency_ms": 14670,
-    "avg_latency_ms": 7335.0,
-    "max_queue_wait_ms": 13357,
-    "max_infer_latency_ms": 1313
+    "max_latency_ms": null,
+    "avg_latency_ms": null,
+    "max_queue_wait_ms": null,
+    "max_model_load_ms": null,
+    "max_audio_prepare_ms": null,
+    "max_infer_latency_ms": null
   }
 }
