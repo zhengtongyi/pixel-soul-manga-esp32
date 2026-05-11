@@ -3,9 +3,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
-import sys
 import tempfile
-import types
 import unittest
 import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +11,6 @@ from pathlib import Path
 from typing import Any
 
 from cloud_new.clients.tts_client import (
-    FunCosyVoice3VoicePreset,
     GptSovitsVoicePreset,
     TtsAudioRef,
     TtsClientConfig,
@@ -26,7 +23,6 @@ from cloud_new.clients.tts_client import (
     load_tts_client_config,
     normalize_tts_audio,
 )
-from cloud_new.clients.tts_client.client_fun_cosyvoice3_gradio import DEFAULT_INSTRUCT_TEXT
 
 
 class TtsClientSmokeTests(unittest.TestCase):
@@ -40,50 +36,6 @@ class TtsClientSmokeTests(unittest.TestCase):
         self.assertEqual(normalized.channels, 1)
         self.assertEqual(normalized.bit_depth, 16)
         self.assertGreater(len(normalized.bytes_data), 0)
-
-    def test_config_loads_fun_cosyvoice3_gradio_provider(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            prompt_wav = root / "prompt.wav"
-            prompt_txt = root / "prompt.txt"
-            config_path = root / "tts_client.config.json"
-            prompt_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=24))
-            prompt_txt.write_text("你好，小智", encoding="utf-8")
-            config_path.write_text(
-                """
-                {
-                  "default_provider": "fun_cosyvoice3_gradio",
-                  "providers": {
-                    "fun_cosyvoice3_gradio": {
-                      "url": "https://example.invalid/gradio/",
-                      "default_voice_id": "voice0",
-                      "seed": 7,
-                      "max_text_chars": 123,
-                      "max_queue_size": 1,
-                      "timeout_s": 12.5,
-                      "voices": {
-                        "voice0": {
-                          "prompt_wav_path": "prompt.wav",
-                          "prompt_text_path": "prompt.txt"
-                        }
-                      }
-                    }
-                  }
-                }
-                """,
-                encoding="utf-8",
-            )
-
-            config = load_tts_client_config(config_path)
-
-        self.assertEqual(config.provider, "fun_cosyvoice3_gradio")
-        self.assertEqual(config.url, "https://example.invalid/gradio/")
-        self.assertEqual(config.default_voice_id, "voice0")
-        self.assertEqual(config.seed, 7)
-        self.assertEqual(config.max_text_chars, 123)
-        self.assertEqual(config.max_queue_size, 1)
-        self.assertEqual(config.timeout_s, 12.5)
-        self.assertEqual(config.voices["voice0"].prompt_text, "你好，小智")
 
     def test_config_loads_gpt_sovits_api_provider(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -218,99 +170,6 @@ class TtsClientSmokeTests(unittest.TestCase):
     def test_factory_rejects_unsupported_provider(self) -> None:
         with self.assertRaises(TtsInputError):
             create_tts_client(TtsClientConfig(provider="voxcpm_local"))
-
-    def test_fun_cosyvoice3_gradio_synthesizes_with_documented_3s_clone_args(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            prompt_wav = root / "prompt.wav"
-            output_wav = root / "output.wav"
-            prompt_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=24))
-            output_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=240))
-            fake_module = _install_fake_gradio_client(output_wav)
-            try:
-                client = create_tts_client(
-                    TtsClientConfig(
-                        provider="fun_cosyvoice3_gradio",
-                        url="https://example.invalid/gradio/",
-                        default_voice_id="voice0",
-                        seed=0,
-                        max_queue_size=1,
-                        timeout_s=3,
-                        voices={
-                            "voice0": FunCosyVoice3VoicePreset(
-                                voice_id="voice0",
-                                prompt_wav_path=str(prompt_wav),
-                                prompt_text="你好，小智",
-                            )
-                        },
-                    )
-                )
-
-                result = asyncio.run(client.synthesize(TtsRequest(text="你好啊，朋友")))
-                asyncio.run(client.close())
-            finally:
-                sys.modules.pop("gradio_client", None)
-
-        self.assertIsNotNone(result.audio.bytes_data)
-        self.assertEqual(result.audio.format, "wav")
-        self.assertEqual(result.provider_info.provider, "fun_cosyvoice3_gradio")
-        self.assertEqual(result.provider_info.voice_id, "voice0")
-        self.assertEqual(result.provider_info.raw["mode"], "3s极速复刻")
-        self.assertIsNotNone(result.timing.provider_latency_ms)
-        self.assertEqual(fake_module.client.instances[0].url, "https://example.invalid/gradio/")
-        self.assertEqual(fake_module.client.instances[0].httpx_kwargs, {"timeout": 3})
-        call = fake_module.client.instances[0].calls[0]
-        self.assertEqual(call["api_name"], "/generate_audio")
-        self.assertEqual(call["tts_text"], "你好啊，朋友")
-        self.assertEqual(call["mode_checkbox_group"], "3s极速复刻")
-        self.assertEqual(call["prompt_text"], "你好，小智")
-        self.assertEqual(call["prompt_wav_upload"], {"path": str(prompt_wav)})
-        self.assertEqual(call["prompt_wav_record"], {"path": str(prompt_wav)})
-        self.assertEqual(call["instruct_text"], DEFAULT_INSTRUCT_TEXT)
-        self.assertEqual(call["seed"], 0)
-        self.assertEqual(call["stream"], "false")
-
-    def test_fun_cosyvoice3_gradio_supports_file_output(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            root = Path(temp_dir)
-            prompt_wav = root / "prompt.wav"
-            output_wav = root / "output.wav"
-            output_dir = root / "tts_output"
-            prompt_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=24))
-            output_wav.write_bytes(_make_wav_bytes(sample_rate=24000, channels=1, frames=240))
-            _install_fake_gradio_client(output_wav)
-            try:
-                client = create_tts_client(
-                    TtsClientConfig(
-                        provider="fun_cosyvoice3_gradio",
-                        url="https://example.invalid/gradio/",
-                        default_voice_id="voice0",
-                        voices={
-                            "voice0": FunCosyVoice3VoicePreset(
-                                voice_id="voice0",
-                                prompt_wav_path=str(prompt_wav),
-                                prompt_text="你好，小智",
-                            )
-                        },
-                    )
-                )
-
-                result = asyncio.run(
-                    client.synthesize(
-                        TtsRequest(
-                            text="你好啊，朋友",
-                            voice=TtsVoiceConfig(prompt_text="你好，小智，咱们明天去哪里玩？"),
-                            output=TtsOutputConfig(mode="file", output_dir=str(output_dir)),
-                        )
-                    )
-                )
-                self.assertIsNone(result.audio.bytes_data)
-                self.assertIsNotNone(result.audio.path)
-                self.assertTrue(Path(result.audio.path or "").is_file())
-                self.assertEqual(result.audio.format, "wav")
-                asyncio.run(client.close())
-            finally:
-                sys.modules.pop("gradio_client", None)
 
     def test_gpt_sovits_api_synthesizes_with_http_args(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -498,32 +357,6 @@ class TtsClientSmokeTests(unittest.TestCase):
                 self.assertTrue(Path(result.audio.path or "").is_file())
                 self.assertEqual(result.audio.format, "wav")
                 asyncio.run(client.close())
-
-
-def _install_fake_gradio_client(output_wav: Path) -> types.SimpleNamespace:
-    fake_module = types.SimpleNamespace()
-
-    class FakeClient:
-        instances: list[FakeClient] = []
-
-        def __init__(self, url: str, httpx_kwargs: dict[str, object]) -> None:
-            self.url = url
-            self.httpx_kwargs = httpx_kwargs
-            self.calls: list[dict[str, object]] = []
-            self.instances.append(self)
-
-        def predict(self, **kwargs: object) -> str:
-            self.calls.append(kwargs)
-            return str(output_wav)
-
-    def fake_handle_file(path: str) -> dict[str, str]:
-        return {"path": path}
-
-    fake_module.Client = FakeClient
-    fake_module.handle_file = fake_handle_file
-    fake_module.client = FakeClient
-    sys.modules["gradio_client"] = fake_module
-    return fake_module
 
 
 class _GptSovitsMockServer:

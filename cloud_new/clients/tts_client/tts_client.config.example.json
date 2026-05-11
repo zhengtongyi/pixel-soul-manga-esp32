@@ -16,7 +16,7 @@
       "sample_steps": 32,
       "if_sr": false,
       "default_format": "wav",
-      "max_text_chars": 200,
+      "max_text_chars": 120,
       "max_queue_size": 1,
       "timeout_s": 240,
       "voices": {
@@ -45,20 +45,6 @@
       "voices": {
         "voice0_template": {
           "reference_wav_path": "voice/voice0_template.wav",
-          "prompt_text_path": "voice/voice0_template.txt"
-        }
-      }
-    },
-    "fun_cosyvoice3_gradio": {
-      "url": "https://funaudiollm-fun-cosyvoice3-0-5b.ms.show/",
-      "default_voice_id": "voice0_template",
-      "seed": 0,
-      "max_text_chars": 200,
-      "max_queue_size": 2,
-      "timeout_s": 60,
-      "voices": {
-        "voice0_template": {
-          "prompt_wav_path": "voice/voice0_template.wav",
           "prompt_text_path": "voice/voice0_template.txt"
         }
       }

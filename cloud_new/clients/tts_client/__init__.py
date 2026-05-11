@@ -2,11 +2,6 @@ from __future__ import annotations
 
 from .audio_normalizer import NormalizedAudio, normalize_tts_audio
 from .base import TtsClient
-from .client_fun_cosyvoice3_gradio import (
-    FunCosyVoice3GradioTtsClient,
-    FunCosyVoice3GradioTtsConfig,
-    FunCosyVoice3VoicePreset,
-)
 from .client_gpt_sovits_api import (
     GptSovitsApiTtsClient,
     GptSovitsApiTtsConfig,
@@ -51,9 +46,6 @@ __all__ = [
     "TTS_TEXT_TOO_LONG",
     "TTS_TIMEOUT",
     "TTS_UNSUPPORTED_PROVIDER",
-    "FunCosyVoice3GradioTtsClient",
-    "FunCosyVoice3GradioTtsConfig",
-    "FunCosyVoice3VoicePreset",
     "GptSovitsApiTtsClient",
     "GptSovitsApiTtsConfig",
     "GptSovitsVoicePreset",

@@ -5,11 +5,6 @@ from pathlib import Path
 from typing import Union
 
 from .base import TtsClient
-from .client_fun_cosyvoice3_gradio import (
-    FunCosyVoice3GradioTtsClient,
-    FunCosyVoice3GradioTtsConfig,
-    FunCosyVoice3VoicePreset,
-)
 from .client_gpt_sovits_api import (
     GptSovitsApiTtsClient,
     GptSovitsApiTtsConfig,
@@ -18,7 +13,7 @@ from .client_gpt_sovits_api import (
 from .client_voxcpm2 import VoxCpm2TtsClient, VoxCpm2TtsConfig, VoxCpm2VoicePreset
 from .errors import TTS_UNSUPPORTED_PROVIDER, TtsInputError
 
-TtsVoicePreset = Union[FunCosyVoice3VoicePreset, GptSovitsVoicePreset, VoxCpm2VoicePreset]
+TtsVoicePreset = Union[GptSovitsVoicePreset, VoxCpm2VoicePreset]
 
 
 @dataclass(frozen=True)
@@ -26,7 +21,6 @@ class TtsClientConfig:
     provider: str = "voxcpm2"
     url: str | None = None
     default_voice_id: str | None = None
-    seed: int | None = None
     max_text_chars: int | None = None
     max_queue_size: int | None = None
     timeout_s: float | None = None
@@ -99,23 +93,6 @@ def create_tts_client(config: TtsClientConfig | None = None) -> TtsClient:
                 sample_steps=config.sample_steps if config.sample_steps is not None else default_config.sample_steps,
                 if_sr=config.if_sr if config.if_sr is not None else default_config.if_sr,
                 default_format=config.default_format or default_config.default_format,
-                max_text_chars=config.max_text_chars if config.max_text_chars is not None else default_config.max_text_chars,
-                max_queue_size=config.max_queue_size or default_config.max_queue_size,
-                timeout_s=config.timeout_s or default_config.timeout_s,
-                voices=default_config.voices,
-            )
-        )
-    if provider in {"fun_cosyvoice3_gradio", "fun-cosyvoice3-gradio", "cosyvoice3_gradio", "cosyvoice3-gradio"}:
-        default_config = FunCosyVoice3GradioTtsConfig(
-            url=config.url or "",
-            default_voice_id=config.default_voice_id or "",
-            voices={key: value for key, value in config.voices.items() if isinstance(value, FunCosyVoice3VoicePreset)},
-        )
-        return FunCosyVoice3GradioTtsClient(
-            FunCosyVoice3GradioTtsConfig(
-                url=config.url or default_config.url,
-                default_voice_id=config.default_voice_id or default_config.default_voice_id,
-                seed=config.seed if config.seed is not None else default_config.seed,
                 max_text_chars=config.max_text_chars if config.max_text_chars is not None else default_config.max_text_chars,
                 max_queue_size=config.max_queue_size or default_config.max_queue_size,
                 timeout_s=config.timeout_s or default_config.timeout_s,

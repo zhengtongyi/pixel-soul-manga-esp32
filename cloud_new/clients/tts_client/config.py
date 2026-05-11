@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .client_fun_cosyvoice3_gradio import FunCosyVoice3VoicePreset
 from .client_gpt_sovits_api import GptSovitsVoicePreset
 from .client_voxcpm2 import VoxCpm2VoicePreset
 from .errors import TTS_INVALID_CONFIG, TtsInputError
@@ -36,7 +35,6 @@ def load_tts_client_config(path: str | Path | None = None) -> TtsClientConfig:
         provider=provider,
         url=_optional_str(provider_payload.get("url")),
         default_voice_id=_optional_str(provider_payload.get("default_voice_id")),
-        seed=_optional_int(provider_payload.get("seed")),
         max_text_chars=_optional_int(provider_payload.get("max_text_chars")),
         max_queue_size=_optional_int(provider_payload.get("max_queue_size")),
         timeout_s=_optional_float(provider_payload.get("timeout_s")),
@@ -103,28 +101,7 @@ def _load_voice_presets(provider: str, value: Any, *, base_dir: Path) -> dict[st
         return _load_voxcpm2_voice_presets(value, base_dir=base_dir)
     if provider_key in {"gpt_sovits_api", "gpt-sovits-api", "gpt_sovits", "gpt-sovits"}:
         return _load_gpt_sovits_voice_presets(value, base_dir=base_dir)
-    return _load_fun_cosyvoice3_voice_presets(value, base_dir=base_dir)
-
-
-def _load_fun_cosyvoice3_voice_presets(value: dict[str, Any], *, base_dir: Path) -> dict[str, TtsVoicePreset]:
-    voices: dict[str, TtsVoicePreset] = {}
-    for voice_id, payload in value.items():
-        if not isinstance(payload, dict):
-            raise TtsInputError(TTS_INVALID_CONFIG, f"TTS voice config must be an object: {voice_id}", provider="config")
-        prompt_wav_path = _required_str(payload.get("prompt_wav_path"), field="prompt_wav_path")
-        prompt_text = _optional_str(payload.get("prompt_text"))
-        prompt_text_path = _optional_str(payload.get("prompt_text_path"))
-        if prompt_text is None and prompt_text_path is not None:
-            prompt_text = _resolve_path(prompt_text_path, base_dir=base_dir).read_text(encoding="utf-8").strip()
-        if prompt_text is None:
-            raise TtsInputError(TTS_INVALID_CONFIG, f"TTS prompt_text is required for voice: {voice_id}", provider="config")
-        voice_key = str(voice_id)
-        voices[voice_key] = FunCosyVoice3VoicePreset(
-            voice_id=voice_key,
-            prompt_wav_path=str(_resolve_path(prompt_wav_path, base_dir=base_dir)),
-            prompt_text=prompt_text,
-        )
-    return voices
+    return {}
 
 
 def _load_voxcpm2_voice_presets(value: dict[str, Any], *, base_dir: Path) -> dict[str, TtsVoicePreset]:
