@@ -1,6 +1,10 @@
 # AGENTS.md
 
-本文件面向 Codex、AI 编码助手与后续开发工程师。优先使用中文回复。开发时必须优先读取：
+本文件面向 Codex、AI 编码助手与后续开发工程师。优先使用中文回复。
+
+## 使用方式
+
+开发时优先读取：
 
 1. `docs/PRD.md`
 2. `docs/TECHNICAL_DESIGN.md`
@@ -18,7 +22,7 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 - AI：自研 Pixel Soul Cloud，固件端通过 `CustomCloudAIClient` 对接。
 - MVP：`Home / Game / Info` 三主页面 + 全局 `AI Footer / ChatOverlay`。
 
-## 当前交互基线 v0.5
+## 固件交互基线
 
 ### BOOT_KEY
 
@@ -34,10 +38,10 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 
 ### KEY
 
-- Home：P0 暂无操作。
+- Home：暂无操作。
 - Game：单击得分，长按连击/连续得分。
-- Info：P0 暂无操作。
-- AI Footer：P0 暂无操作，后续可扩展为打断/清空。
+- Info：暂无操作。
+- AI Footer：暂无操作，后续可扩展为打断/清空。
 
 ## 强制架构约束
 
@@ -47,12 +51,38 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 4. Button 回调中禁止直接操作 LVGL、页面对象、音频、网络。
 5. Button 回调只允许投递 AppEvent。
 6. LVGL API 只允许在 LVGL/UI Task 中调用。
-7. AI 后端必须通过 `AIClient` 抽象，P0 使用 `MockAIClient`，P3 使用 `CustomCloudAIClient`。
+7. AI 后端必须通过 `AIClient` 抽象，固件 mock 阶段使用 `MockAIClient`，云端联调阶段使用 `CustomCloudAIClient`。
 8. 音频播放、录音、TTS、提示音必须通过 `AudioService` 统一管理。
 9. 唤醒词检测必须通过 `WakeWordService` 统一管理，不得绕过 AudioService 直接抢占麦克风。
 10. 页面不得直接访问底层驱动。
 11. 不得使用整屏复杂 bitmap 作为 UI 主体。
-12. Footer 长文本滚动 P0 不强制实现，允许先截断或分段轮播。
+12. Footer 长文本滚动不强制实现，允许先截断或分段轮播。
+
+## 代码开发风格
+
+本项目按个人开发者长期维护优化，优先选择简洁、直接、低嵌套的实现。
+
+- 优先标准库，非必要不新增依赖。
+- 优先 dataclass / Enum / 小函数，避免复杂类层级。
+- 函数只做一件事，命名表达意图。
+- 使用 early return 减少嵌套。
+- 不为假设中的未来需求预留抽象层。
+- 不写大型状态机；必要状态用清晰 enum 和小型纯函数表达。
+- 错误处理只覆盖真实边界：用户输入、外部输入、空值、非法状态、网络/文件/模型调用。
+- 测试按行为场景命名，少 mock 内部实现，多验证输入输出和边界行为。
+- 注释只解释不明显的设计约束或取舍，不复述代码做了什么。
+- 单个文件保持短小；如果一个模块开始承担两个职责，优先拆成两个小模块。
+- 避免深层嵌套、过长函数、过度泛型、复杂装饰器、动态元编程。
+
+## Cloud / cloud_new 开发边界
+
+- 旧 `cloud/` 目录保留为既有实现、文档和历史参考。
+- 新开发优先看 `cloud_new/`，尤其是 `cloud_new/clients/*` 与后续 `cloud_new/session/*`。
+- ASR/TTS/Agent provider client 只负责 provider 调用，不感知 WebSocket、设备状态、PCM 下发协议。
+- Session / VoicePipeline 负责设备会话、状态流转、ASR -> Agent -> TTS 编排。
+- Agent/Hermes backend 负责长期记忆和 Agent 语义上下文；项目侧 client 不实现长期记忆。
+- `agent_session_key = sha256(device_id + ":" + active_session_id)`，仅内部使用，不下发给设备。
+- 主链路不再引入 `user_id`、`guest_user_id`、`profile_id`。
 
 ## 推荐工程模块
 
@@ -66,36 +96,38 @@ firmware/
     display/
 ```
 
-## P0 开发目标
+## Legacy P0 目标（历史参考）
 
-P0 不接真实云端、不做真实唤醒词、不做完整音频流。P0 只要求：
-
-- 三主页面可显示。
-- BOOT 单击可翻页。
-- BOOT 双击可回 Home。
-- BOOT 长按可打开 AI Footer。
-- AI Footer 可模拟 `LISTENING -> THINKING -> SPEAKING -> RESULT`。
-- Game 页 KEY 单击得分。
-- UI 在 1bit 屏上清晰可读。
+P0 阶段曾以 mock 为主：三主页面、BOOT 翻页/回 Home/打开 AI Footer、AI Footer 模拟状态、Game 页 KEY 得分、1bit UI 清晰可读。当前新开发不要被 P0 mock 范围限制。
 
 ## 禁止事项
 
 - 禁止把 Chat 重新实现为独立页面，除非先更新 PRD 和 Decisions。
 - 禁止新增 `APP_PAGE_CHAT` 或任何有效独立 Chat 页面切换逻辑。
 - 禁止在 ESP32 固件中明文保存第三方 AI API Key。
-- 禁止 P0 阶段直接实现复杂流式 ASR/LLM/TTS。
 - 禁止为了视觉效果引入灰阶、渐变、阴影、复杂抗锯齿依赖。
+- 禁止绕过 `AIClient` / `AudioService` / `WakeWordService` 等核心抽象直接调用底层实现。
 
-## Cloud 客户端
+## 测试与运行
 
-Cloud 端 TTS/ASR/Agent 客户端代码在 `cloud/` 目录。关键文档与 Skill：
+Cloud 相关测试和 runtime 默认在 WSL 环境运行。
 
-- MCP TTS 接入模式：`cloud/MCP_INTEGRATION.md`
-- Cookie 登录态提取：`cloud/COOKIE_SKILL.md`（遇到 401/403 时加载）
-- 测试在 `cloud/tests/`，统一在 WSL 运行：
-  ```bash
-  python3 -m unittest discover -s cloud/tests
-  ```
+旧 `cloud/` 测试：
+
+```bash
+python3 -m unittest discover -s cloud/tests
+```
+
+`cloud_new` 测试优先按子目录运行 unit/mock 测试，避免默认触发真实模型或外部服务：
+
+```bash
+python3 -m unittest discover -s cloud_new/tests/agent_client
+python3 -m unittest discover -s cloud_new/tests/asr_client
+python3 -m unittest discover -s cloud_new/tests/tts_client
+python3 -m unittest discover -s cloud_new/tests/session
+```
+
+如果某个测试需要真实模型、Hermes、GPT-SoVITS 或第三方 API，必须用环境变量显式开启，不得作为默认单元测试依赖。
 
 ## 文档维护规则
 
