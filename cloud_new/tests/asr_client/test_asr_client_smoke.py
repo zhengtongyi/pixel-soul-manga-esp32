@@ -16,7 +16,7 @@ from cloud_new.clients.asr_client import (
 )
 from cloud_new.clients.asr_client.config import load_asr_client_config
 
-from .asr_test_recorder import AsrTestRecorder, now_ms
+from cloud_new.tests.asr_client.asr_test_recorder import AsrTestRecorder, now_ms
 
 
 def _metadata_for_wav(path: Path) -> AsrAudioMetadata:

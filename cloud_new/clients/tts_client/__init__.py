@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from .audio_normalizer import NormalizedAudio, normalize_tts_audio
 from .base import TtsClient
 from .client_gpt_sovits_api import (
     GptSovitsApiTtsClient,
@@ -49,7 +48,6 @@ __all__ = [
     "GptSovitsApiTtsClient",
     "GptSovitsApiTtsConfig",
     "GptSovitsVoicePreset",
-    "NormalizedAudio",
     "TtsAudioRef",
     "TtsClient",
     "TtsClientConfig",
@@ -70,5 +68,5 @@ __all__ = [
     "create_tts_client",
     "create_tts_client_from_config_file",
     "load_tts_client_config",
-    "normalize_tts_audio",
+
 ]

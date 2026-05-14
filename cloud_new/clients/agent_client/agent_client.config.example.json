@@ -1,0 +1,23 @@
+{
+  "default_provider": "openai_chat",
+  "providers": {
+    "openai_chat": {
+      "url": "http://127.0.0.1:8645/v1/chat/completions",
+      "model": "deepseek-v4-flash",
+      "api_key_env": "API_SERVER_KEY",
+      "session_header": "X-Hermes-Session-Id",
+      "max_text_chars": 4000,
+      "timeout_s": 120,
+      "streaming": true,
+      "hermes": {
+        "profile": "deepseek-v4-flash",
+        "port": 8645
+      }
+    },
+    "mock": {
+      "max_text_chars": 4000,
+      "timeout_s": 5,
+      "streaming": true
+    }
+  }
+}

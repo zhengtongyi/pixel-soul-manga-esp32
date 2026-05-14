@@ -6,8 +6,8 @@ import wave
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import TTS_INVALID_CONFIG, TTS_OUTPUT_EMPTY, TTS_PROVIDER_ERROR, TtsInputError, TtsProviderError
-from .types import TtsAudioRef
+from cloud_new.clients.tts_client.errors import TTS_INVALID_CONFIG, TTS_OUTPUT_EMPTY, TTS_PROVIDER_ERROR, TtsInputError, TtsProviderError
+from cloud_new.clients.tts_client.types import TtsAudioRef
 
 
 @dataclass(frozen=True)

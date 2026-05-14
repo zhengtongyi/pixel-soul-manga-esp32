@@ -10,6 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from cloud_new.audio import normalize_tts_audio
 from cloud_new.clients.tts_client import (
     GptSovitsVoicePreset,
     TtsAudioRef,
@@ -22,7 +23,6 @@ from cloud_new.clients.tts_client import (
     VoxCpm2VoicePreset,
     create_tts_client,
     load_tts_client_config,
-    normalize_tts_audio,
 )
 
 

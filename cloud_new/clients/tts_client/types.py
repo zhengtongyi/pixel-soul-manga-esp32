@@ -30,7 +30,6 @@ class TtsOutputConfig:
 class TtsRequestMetadata:
     session_id: str | None = None
     turn_id: str | None = None
-    user_id: str | None = None
     device_id: str | None = None
     text_len: int | None = None
 

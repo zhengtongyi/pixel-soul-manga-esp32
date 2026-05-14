@@ -24,7 +24,7 @@ from cloud_new.clients.asr_client import (
     create_asr_client,
 )
 from cloud_new.clients.asr_client.config import load_asr_client_config
-from .asr_test_recorder import AsrTestRecorder, now_ms
+from cloud_new.tests.asr_client.asr_test_recorder import AsrTestRecorder, now_ms
 
 
 def _pcm_bytes(ms: int = 100) -> bytes:
