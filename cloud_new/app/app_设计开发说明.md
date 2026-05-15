@@ -21,7 +21,7 @@ cloud_new/app/
 1. `server.py` 只做真实 WebSocket server 入口和 frame 适配。
 2. `runtime.py` 只做真实 server 启动前的本地依赖检查和可选脚本启动。
 3. `gateway.py` 只做入口握手，代码应保持短小。
-4. `device_session.py` 拥有单设备连接，处理 `connect_ack / hello / audio / end`。
+4. `device_session.py` 拥有单设备连接，处理 `connect_ack / hello / audio / cancel / end`。
 5. `factory.py` 只负责把 provider clients、`VoicePipeline`、`DeviceSession`、`Gateway` 串起来。
 6. `__init__.py` 暴露 app 层对外 API。
 
@@ -68,7 +68,7 @@ await run_server(gateway, host="0.0.0.0", port=8765)
 
 1. `run_server()` 只监听连接并把 connection 交给 `Gateway`。
 2. `main()` 先执行 `ensure_runtime_dependencies()`，再使用 `create_gateway_from_config_files()` 创建 Gateway。
-3. server 不处理 `connect / hello / audio / end` 业务语义。
+3. server 不处理 `connect / hello / audio / cancel / end` 业务语义。
 4. server 不直接调用 ASR / Agent / TTS provider。
 5. 当前不做 TLS、认证、限流、健康检查和 provider shutdown。
 
@@ -165,7 +165,7 @@ async def handle_device_ws(ws):
 
         old = sessions.get(connect.device_id)
         if old is not None:
-            await old.close()
+            await old.close(reason="session_replaced")
         sessions[connect.device_id] = session
 
         await session.run(connect.payload)
@@ -193,11 +193,11 @@ Gateway 读取第一条 `connect` 后，不再读取该连接上的普通业务�
 
 音频配置只允许当前主链路支持的合理值：
 
-- `input_audio_format`: `pcm_s16le / wav`
-- `output_audio_format`: `pcm_s16le`
-- `sample_rate`: `16000 / 24000 / 48000`
-- `channels`: `1`
-- `bits_per_sample`: `16`
+- `input_audio_config.format`: `pcm_s16le / wav`
+- `output_audio_config.format`: `pcm_s16le`
+- input/output `sample_rate`: `16000 / 24000 / 48000`
+- input/output `channels`: `1`
+- input/output `bits_per_sample`: `16`
 
 ### 3.5 Gateway 错误
 
@@ -206,7 +206,7 @@ Gateway 只处理入口错误：
 1. 第一帧不是 JSON。
 2. 第一条消息不是 `connect`。
 3. `device_id` 缺失或非法。
-4. `audio_config` 缺失或不支持。
+4. `input_audio_config / output_audio_config` 缺失或不支持。
 5. 创建 `DeviceSession` 失败。
 
 其他业务错误由 `DeviceSession` 返回给设备。
@@ -266,12 +266,16 @@ snapshot = session.snapshot()
 
 ```python
 @dataclass(frozen=True)
-class DeviceAudioConfig:
-    input_audio_format: str = "pcm_s16le"
-    output_audio_format: str = "pcm_s16le"
+class DeviceAudioStreamConfig:
+    format: str = "pcm_s16le"
     sample_rate: int = 16000
     channels: int = 1
     bits_per_sample: int = 16
+
+@dataclass(frozen=True)
+class DeviceAudioConfig:
+    input: DeviceAudioStreamConfig = field(default_factory=DeviceAudioStreamConfig)
+    output: DeviceAudioStreamConfig = field(default_factory=DeviceAudioStreamConfig)
 ```
 
 MVP 不提供运行期 `set_audio_config()`。
@@ -285,6 +289,7 @@ DeviceSession.run()
   -> start voice_worker once
   -> recv_loop reads websocket messages
   -> audio/hello wake job goes to voice_worker
+  -> cancel cancels current voice job and keeps active session
   -> end/disconnect cancels worker job and closes transport
 ```
 
@@ -295,7 +300,8 @@ DeviceSession.run()
 3. `voice_worker` 串行执行 wake/audio job。
 4. worker 正忙或已有 pending job 时，新 `audio` 返回 `voice_pipeline_busy`，不排队。
 5. worker 正忙或已有 pending job 时，`recv_loop` 暂停 idle timeout，避免长语音任务被误判为空闲。
-6. `end / disconnect / idle timeout` 触发 `set_cancel_requested(True)`，并取消 worker task；取消路径由 DeviceSession 收口，不向设备暴露内部 `CancelledError`。
+6. `cancel` 触发 `set_cancel_requested(True)`，取消当前 worker task 后重启常驻 worker，并保留 active session。
+7. `end / disconnect / idle timeout` 触发 `set_cancel_requested(True)`，取消 worker task 并关闭连接；取消路径由 DeviceSession 收口，不向设备暴露内部 `CancelledError`。
 
 ### 4.5 主循环
 
@@ -309,7 +315,11 @@ async def run(connect_payload):
     try:
         while True:
             timeout_s = None if voice_worker_busy() else idle_timeout_s
-            msg = await transport.recv_json(timeout_s=timeout_s)
+            try:
+                msg = await transport.recv_json(timeout_s=timeout_s)
+            except asyncio.TimeoutError:
+                await close(reason="idle_timeout")
+                return
 
             if msg["type"] == "hello":
                 await handle_hello(msg)
@@ -323,9 +333,13 @@ async def run(connect_payload):
                 submit_audio_job(msg, audio)
                 continue
 
+            if msg["type"] == "cancel":
+                await handle_cancel(msg)
+                continue
+
             if msg["type"] == "end":
                 await handle_end(msg)
-                continue
+                return
 
             await send_error("unsupported_message_type", ...)
     finally:
@@ -336,7 +350,7 @@ async def run(connect_payload):
 `handle_connect()` 只做本次连接确认：
 
 1. 校验 `connect_payload.device_id == self.device_id`。
-2. 发送 `connect_ack`，回显已绑定的 `DeviceAudioConfig`。
+2. 发送 `connect_ack`，回显已绑定的 `input_audio_config / output_audio_config`。
 3. 不创建 `active_session_id / agent_session_key / turn_id`。
 4. 不触发冷启动问候。
 
@@ -378,9 +392,11 @@ DeviceSession 负责：
 - `session_not_started`
 - `voice_pipeline_busy`
 - `invalid_audio_metadata`
+- `invalid_cancel / session_id_mismatch / turn_id_mismatch`
 - `device_control`
+- `turn_cancelled`
 - `PipelineError` 到 error JSON
-- idle timeout cleanup
+- idle timeout `disconnect`
 
 DeviceSession 不负责：
 
@@ -388,16 +404,28 @@ DeviceSession 不负责：
 - connect audio config 支持性校验。
 - provider 原始错误细节透传。
 
-### 4.8 打断与关闭
+### 4.8 cancel、打断与关闭
 
-当前 MVP 的打断是 best-effort，不强杀本地模型推理。
+当前 MVP 的打断是 best-effort，不强杀本地模型推理。`cancel` 只取消当前 turn 或播放等待，不结束 active session；`end / disconnect / idle timeout` 会结束 active session 并关闭连接。
 
 触发来源：
 
-1. 设备发送 `end`。
-2. WebSocket 断开。
-3. 等待下一条消息超时。
-4. 后续可选新增 `cancel`，只取消当前 turn，不结束 active session。
+1. 设备发送 `cancel`。
+2. 设备发送 `end`。
+3. WebSocket 断开。
+4. 等待下一条消息超时。
+
+`cancel` 实现：
+
+```text
+cancel
+  -> validate session_id and optional turn_id
+  -> set_cancel_requested(True) if voice job running
+  -> discard pending voice jobs
+  -> cancel and restart voice_worker
+  -> send turn_cancelled
+  -> keep active_session_id / agent_session_key
+```
 
 当前 worker 实现：
 
@@ -407,6 +435,7 @@ end / disconnect / idle timeout
   -> cancel voice_worker task
   -> clear active_session_id / agent_session_key / current_turn_id
   -> send session_ended if websocket still usable
+  -> send disconnect(reason=...) if cloud actively closes
   -> close transport
 ```
 
@@ -440,6 +469,7 @@ def create_device_session_factory(
 1. 复用传入的 ASR / Agent / TTS provider clients。
 2. 新建一个独立 `VoicePipeline`。
 3. 用当前 `device_id / transport / audio_config / idle_timeout_s` 创建 `DeviceSession`。
+4. 根据 `audio_config.output` 派生该 session 的 `VoicePipelineConfig.target_*`，确保下行 chunk 采样率和设备声明一致。
 
 ### 5.2 create_gateway
 
@@ -493,7 +523,7 @@ gateway = create_gateway_from_config_files(...)
 `__init__.py` 暴露 app 层主入口：
 
 ```python
-from cloud_new.app.device_session import DeviceAudioConfig, DeviceSession, DeviceWebSocketTransport
+from cloud_new.app.device_session import DeviceAudioConfig, DeviceAudioStreamConfig, DeviceSession, DeviceWebSocketTransport
 from cloud_new.app.factory import create_device_session_factory, create_gateway, create_gateway_from_config_files
 from cloud_new.app.gateway import Gateway, GatewayWebSocket
 from cloud_new.app.server import WebSocketTransport, main, run_server
@@ -514,8 +544,8 @@ Gateway 默认单测覆盖：
 5. 同一 `device_id` 新连接会关闭旧 session。
 6. 新 session 创建失败时旧 session 继续保留。
 7. 旧 session 延迟结束时不误删新 session。
-8. Gateway 不消费 `hello / audio / end`。
-9. `device_id` 和 `audio_config` 非法值会被拒绝。
+8. Gateway 不消费 `hello / audio / cancel / end`。
+9. `device_id`、`input_audio_config` 和 `output_audio_config` 非法值会被拒绝。
 
 DeviceSession 默认单测覆盖：
 
@@ -525,14 +555,16 @@ DeviceSession 默认单测覆盖：
 4. control-only 不调用 TTS。
 5. 未 hello 的 audio 返回 `session_not_started`。
 6. metadata 非法返回 `invalid_audio_metadata`。
-7. audio metadata 必须匹配 `DeviceAudioConfig`。
+7. audio metadata 必须匹配 `DeviceAudioConfig.input`。
 8. provider error 转成 error JSON。
 9. `end` 和 disconnect 做 cleanup。
 10. idle timeout 做 cleanup。
 11. `connect` 不创建 active session，也不触发 wake turn。
 12. turn cancel 后不继续下发该 turn 的 audio chunk。
 13. voice worker 正忙时，新 audio 返回 `voice_pipeline_busy`。
-14. `recv_loop` 在 voice job 执行期间仍能处理 `end`。
+14. `recv_loop` 在 voice job 执行期间仍能处理 `cancel / end`。
+15. `cancel` 取消当前 voice job 后保留 active session。
+16. idle timeout 下发 `disconnect(reason="idle_timeout")`。
 
 app 本地集成测试覆盖：
 
@@ -541,7 +573,8 @@ app 本地集成测试覆盖：
 3. ASR 文本进入 Agent，Agent delta 切句后进入 TTS。
 4. control-only 文本短路为 `device_control`，不调用 Agent/TTS。
 5. voice worker 忙时第二条 audio 返回 `voice_pipeline_busy`。
-6. `end` 关闭 session，且下行不泄漏 `agent_session_key`。
+6. output config 为 24k 时，下行 `audio_chunk.sample_rate` 为 24000。
+7. `end` 关闭 session，且下行不泄漏 `agent_session_key`。
 
 server 默认单测覆盖：
 

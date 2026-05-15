@@ -2,7 +2,7 @@
 
 import asyncio
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from cloud_new.pipeline.pre_agent_router import route_pre_agent_text
@@ -18,14 +18,21 @@ from cloud_new.pipeline.voice_pipeline import PipelineAudioChunk, PipelineError,
 
 
 @dataclass(frozen=True)
-class DeviceAudioConfig:
-    """设备本次连接上报的音频能力；Cloud MVP 不持久记录。"""
+class DeviceAudioStreamConfig:
+    """单向音频能力；connect 会分别上报 input/output。"""
 
-    input_audio_format: str = "pcm_s16le"
-    output_audio_format: str = "pcm_s16le"
+    format: str = "pcm_s16le"
     sample_rate: int = 16000
     channels: int = 1
     bits_per_sample: int = 16
+
+
+@dataclass(frozen=True)
+class DeviceAudioConfig:
+    """设备本次连接上报的音频能力；Cloud MVP 不持久记录。"""
+
+    input: DeviceAudioStreamConfig = field(default_factory=DeviceAudioStreamConfig)
+    output: DeviceAudioStreamConfig = field(default_factory=DeviceAudioStreamConfig)
 
 
 class DeviceWebSocketTransport(Protocol):
@@ -94,8 +101,8 @@ class DeviceSession:
                 try:
                     payload = await self._transport.recv_json(timeout_s=self._recv_timeout_s())
                 except asyncio.TimeoutError:
-                    await self._send_error("device_idle_timeout", "device connection idle timeout")
-                    break
+                    await self.close(reason="idle_timeout")
+                    return
                 except (EOFError, ConnectionError):
                     break
 
@@ -104,14 +111,17 @@ class DeviceSession:
         finally:
             await self.close()
 
-    async def close(self) -> None:
+    async def close(self, *, reason: str | None = None) -> None:
         """关闭连接；断连或 Gateway 替换同 device_id session 时调用。"""
         if self._closed:
             return
         self._closed = True
+        ended_session_id = self._active_session_id
         if self.is_active or self._current_turn_id is not None:
             await self._handle_end(trace_id=None)
         await self._stop_voice_worker()
+        if reason is not None:
+            await self._send_disconnect(reason, session_id=ended_session_id)
         await self._transport.close()
 
     def snapshot(self) -> DeviceSessionInfo:
@@ -128,6 +138,9 @@ class DeviceSession:
             return True
         if message_type == "audio":
             await self._handle_audio_message(payload)
+            return True
+        if message_type == "cancel":
+            await self._handle_cancel(payload)
             return True
         if message_type == "end":
             await self._handle_end(trace_id=_trace_id(payload))
@@ -149,7 +162,8 @@ class DeviceSession:
             "device_id": self.device_id,
             "accepted": True,
             "trace_id": _trace_id(payload),
-            "audio_config": self._audio_config_json(),
+            "input_audio_config": self._stream_config_json(self.audio_config.input),
+            "output_audio_config": self._stream_config_json(self.audio_config.output),
         }
 
     async def _handle_hello(self, payload: dict[str, object]) -> None:
@@ -218,6 +232,32 @@ class DeviceSession:
         self._current_turn_id = None
         await self._send_event("session_ended", session_id=ended_session_id, trace_id=trace_id)
 
+    async def _handle_cancel(self, payload: dict[str, object]) -> None:
+        """取消当前 voice job/播放等待，但保留 active session 给下一轮继续使用。"""
+        trace_id = _trace_id(payload)
+        if not self.is_active or not self._active_session_id:
+            await self._send_error("session_not_started", "session is not started", trace_id=trace_id)
+            return
+
+        try:
+            session_id = _required_str(payload, "session_id")
+        except ValueError as exc:
+            await self._send_error("invalid_cancel", str(exc), trace_id=trace_id)
+            return
+        if session_id != self._active_session_id:
+            await self._send_error("session_id_mismatch", "cancel session_id does not match active session", trace_id=trace_id)
+            return
+
+        requested_turn_id = _optional_str(payload, "turn_id")
+        if self._current_turn_id is not None and requested_turn_id is not None and requested_turn_id != self._current_turn_id:
+            await self._send_error("turn_id_mismatch", "cancel turn_id does not match current turn", turn_id=requested_turn_id, trace_id=trace_id)
+            return
+
+        event_turn_id = self._current_turn_id or requested_turn_id
+        if self._is_voice_busy():
+            await self._cancel_voice_job()
+        await self._send_turn_cancelled(session_id=session_id, turn_id=event_turn_id, reason=_cancel_reason(payload), trace_id=trace_id)
+
     def _start_voice_worker(self) -> None:
         if self._voice_worker_task is None or self._voice_worker_task.done():
             self._voice_worker_task = asyncio.create_task(self._voice_worker())
@@ -234,6 +274,16 @@ class DeviceSession:
         self._discard_pending_voice_jobs()
         if self._voice_worker_task is not None and not self._voice_worker_task.done():
             self._voice_worker_task.cancel()
+
+    async def _cancel_voice_job(self) -> None:
+        """业务 cancel 只停当前 voice job；随后重启常驻 worker 继续服务本 session。"""
+        self._cancel_voice_worker()
+        if self._voice_worker_task is not None:
+            with suppress(asyncio.CancelledError):
+                await self._voice_worker_task
+        self._voice_busy = False
+        self._current_turn_id = None
+        self._start_voice_worker()
 
     def _discard_pending_voice_jobs(self) -> None:
         while not self._voice_jobs.empty():
@@ -407,6 +457,29 @@ class DeviceSession:
             }
         )
 
+    async def _send_turn_cancelled(self, *, session_id: str, turn_id: str | None, reason: str, trace_id: str | None) -> None:
+        await self._send_json(
+            {
+                "type": "event",
+                "event": "turn_cancelled",
+                "device_id": self.device_id,
+                "session_id": session_id,
+                "turn_id": turn_id,
+                "trace_id": trace_id,
+                "reason": reason,
+            }
+        )
+
+    async def _send_disconnect(self, reason: str, *, session_id: str | None) -> None:
+        await self._send_json(
+            {
+                "type": "disconnect",
+                "reason": reason,
+                "device_id": self.device_id,
+                "session_id": session_id,
+            }
+        )
+
     async def _send_json(self, payload: dict[str, object]) -> None:
         await self._transport.send_json(_drop_none(payload))
 
@@ -430,22 +503,22 @@ class DeviceSession:
         )
 
     def _check_audio_config(self, audio_format: str, sample_rate: int, channels: int, bits_per_sample: int) -> None:
-        if audio_format != self.audio_config.input_audio_format:
-            raise ValueError("audio_format does not match device audio config")
-        if sample_rate != self.audio_config.sample_rate:
-            raise ValueError("sample_rate does not match device audio config")
-        if channels != self.audio_config.channels:
-            raise ValueError("channels does not match device audio config")
-        if bits_per_sample != self.audio_config.bits_per_sample:
-            raise ValueError("bits_per_sample does not match device audio config")
+        input_config = self.audio_config.input
+        if audio_format != input_config.format:
+            raise ValueError("audio_format does not match input audio config")
+        if sample_rate != input_config.sample_rate:
+            raise ValueError("sample_rate does not match input audio config")
+        if channels != input_config.channels:
+            raise ValueError("channels does not match input audio config")
+        if bits_per_sample != input_config.bits_per_sample:
+            raise ValueError("bits_per_sample does not match input audio config")
 
-    def _audio_config_json(self) -> dict[str, object]:
+    def _stream_config_json(self, config: DeviceAudioStreamConfig) -> dict[str, object]:
         return {
-            "input_audio_format": self.audio_config.input_audio_format,
-            "output_audio_format": self.audio_config.output_audio_format,
-            "sample_rate": self.audio_config.sample_rate,
-            "channels": self.audio_config.channels,
-            "bits_per_sample": self.audio_config.bits_per_sample,
+            "format": config.format,
+            "sample_rate": config.sample_rate,
+            "channels": config.channels,
+            "bits_per_sample": config.bits_per_sample,
         }
 
 
@@ -459,6 +532,22 @@ def _required_str(payload: dict[str, object], name: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(f"{name} must be a non-empty string")
     return value
+
+
+def _optional_str(payload: dict[str, object], name: str) -> str | None:
+    value = payload.get(name)
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{name} must be a non-empty string")
+    return value
+
+
+def _cancel_reason(payload: dict[str, object]) -> str:
+    try:
+        return _optional_str(payload, "reason") or "client_cancel"
+    except ValueError:
+        return "client_cancel"
 
 
 def _required_int(payload: dict[str, object], name: str) -> int:

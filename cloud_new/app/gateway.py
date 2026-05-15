@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from cloud_new.app.device_session import DeviceAudioConfig, DeviceSession
+from cloud_new.app.device_session import DeviceAudioConfig, DeviceAudioStreamConfig, DeviceSession
 
 
 _INPUT_AUDIO_FORMATS = {"pcm_s16le", "wav"}
@@ -77,7 +77,7 @@ class Gateway:
             # 阶段 3：新 session 可用后，再关闭并替换同 device_id 旧连接。
             old_session = self.sessions.get(connect.device_id)
             if old_session is not None:
-                await old_session.close()
+                await old_session.close(reason="session_replaced")
             self.sessions[connect.device_id] = session
 
             # 阶段 4：DeviceSession 接管连接，Gateway 等待其自然结束。
@@ -109,25 +109,30 @@ def _parse_connect(payload: object) -> _ConnectInfo:
         raise ValueError("first message must be connect")
 
     device_id = _required_device_id(payload)
-    audio_config_payload = payload.get("audio_config")
-    if not isinstance(audio_config_payload, dict):
-        raise ValueError("audio_config must be a JSON object")
-
-    audio_config = _parse_audio_config(audio_config_payload)
+    input_audio_config = _parse_stream_config(
+        payload.get("input_audio_config"),
+        allowed_formats=_INPUT_AUDIO_FORMATS,
+        payload_name="input_audio_config",
+    )
+    output_audio_config = _parse_stream_config(
+        payload.get("output_audio_config"),
+        allowed_formats=_OUTPUT_AUDIO_FORMATS,
+        payload_name="output_audio_config",
+    )
+    audio_config = DeviceAudioConfig(input=input_audio_config, output=output_audio_config)
     return _ConnectInfo(payload=payload, device_id=device_id, audio_config=audio_config)
 
 
-def _parse_audio_config(payload: dict[object, object]) -> DeviceAudioConfig:
-    input_audio_format = _required_str(payload, "input_audio_format")
-    output_audio_format = _required_str(payload, "output_audio_format")
-    if input_audio_format not in _INPUT_AUDIO_FORMATS:
-        raise ValueError("input_audio_format is not supported")
-    if output_audio_format not in _OUTPUT_AUDIO_FORMATS:
-        raise ValueError("output_audio_format is not supported")
+def _parse_stream_config(payload: object, *, allowed_formats: set[str], payload_name: str) -> DeviceAudioStreamConfig:
+    if not isinstance(payload, dict):
+        raise ValueError(f"{payload_name} must be a JSON object")
 
-    return DeviceAudioConfig(
-        input_audio_format=input_audio_format,
-        output_audio_format=output_audio_format,
+    audio_format = _required_str(payload, "format")
+    if audio_format not in allowed_formats:
+        raise ValueError(f"{payload_name}.format is not supported")
+
+    return DeviceAudioStreamConfig(
+        format=audio_format,
         sample_rate=_required_int_in(payload, "sample_rate", _SAMPLE_RATES),
         channels=_required_int_in(payload, "channels", _CHANNELS),
         bits_per_sample=_required_int_in(payload, "bits_per_sample", _BITS_PER_SAMPLE),

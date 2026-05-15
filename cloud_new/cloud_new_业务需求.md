@@ -14,7 +14,7 @@ ESP32 Device
 
 `cloud_new` 需要完成一条最小但完整的语音交互链路：
 
-1. 接收设备连接和音频配置。
+1. 接收设备连接和拆分的上下行音频配置。
 2. 处理设备唤醒、首轮问候和普通语音轮次。
 3. 将用户音频转成文本，再生成回复，再转成设备可播报音频。
 4. 返回最小协议事件、控制结果、错误信息和 PCM 音频块。
@@ -24,11 +24,12 @@ ESP32 Device
 
 ### 2.1 设备连接
 
-设备先发 `connect`，Cloud 校验 `device_id` 和 `audio_config`，然后建立本次连接的 `DeviceSession`。
+设备先发 `connect`，Cloud 校验 `device_id`、`input_audio_config` 和 `output_audio_config`，然后建立本次连接的 `DeviceSession`。
 
 场景结果：
 
 - 连接成功时返回 `connect_ack`。
+- `connect_ack` 回显本次生效的上下行音频配置。
 - 不创建长期设备注册。
 - 不启动 AI session。
 
@@ -79,7 +80,18 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 - `audio_empty_transcript`
 - `agent_empty_reply`
 
-### 2.6 结束与断连
+### 2.6 cancel 打断
+
+设备需要抢话、停止 AI 等待或停止当前播放时，发送 `cancel`，Cloud 取消当前 turn/播放等待，但保留 active session。
+
+场景结果：
+
+- 返回 `turn_cancelled`。
+- 当前有 running turn 时停止后续下行并清理 `current_turn_id`。
+- 当前没有 running turn 时返回 no-op 成功事件。
+- active session 保留，设备可继续上传下一轮 audio。
+
+### 2.7 结束与断连
 
 设备发送 `end`、WebSocket 断开或 idle timeout 触发时，Cloud 清理当前 session。
 
@@ -87,9 +99,10 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 
 - 关闭当前 active session。
 - 丢弃迟到 chunk。
+- idle timeout 或连接替换时下发 `disconnect(reason=...)`。
 - 不泄漏内部 session key。
 
-### 2.7 同一设备连接替换
+### 2.8 同一设备连接替换
 
 当同一 `device_id` 发起新连接时，Cloud 允许新连接接管当前设备映射。
 
@@ -98,9 +111,10 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 - 先创建新 `DeviceSession`。
 - 新连接创建成功后再关闭旧连接。
 - 旧连接延迟结束时，不误删新连接。
+- 旧连接收到 `disconnect(reason="session_replaced")`。
 - Cloud 只保留当前进程内最新有效连接。
 
-#### 2.6.1 空闲后断开链接
+#### 2.8.1 空闲后断开链接
 
 当设备长时间没有新消息、且当前没有忙碌的语音任务时，Cloud 可以按 idle timeout 主动关闭连接。
 
@@ -108,9 +122,10 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 
 - 关闭当前 WebSocket。
 - 清理当前 active session。
+- 下发 `disconnect(reason="idle_timeout")`。
 - 不继续保留该连接的上下文。
 
-#### 2.6.2 设备主动断开连接
+#### 2.8.2 设备主动断开连接
 
 当设备主动发送 `end` 时，Cloud 立刻结束当前 session。
 
@@ -120,7 +135,7 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 - 发送或记录 `session_ended`。
 - 清理 `active_session_id / agent_session_key / current_turn_id`。
 
-### 2.7 真实 smoke
+### 2.9 真实 smoke
 
 在开发和发版前，`cloud_new` 需要用真实 provider 做少量 smoke，确认：
 

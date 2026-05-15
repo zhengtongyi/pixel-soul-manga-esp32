@@ -16,9 +16,9 @@ ESP32 Device
 app 层负责：
 
 1. 接收设备连接并完成第一条 `connect` 握手。
-2. 校验本次连接的 `device_id` 和 `audio_config`。
+2. 校验本次连接的 `device_id`、`input_audio_config` 和 `output_audio_config`。
 3. 为每个设备连接创建独立 `DeviceSession` 和 `VoicePipeline`。
-4. 由 `DeviceSession` 拥有连接后续收发，处理 `connect_ack / hello / audio / end`。
+4. 由 `DeviceSession` 拥有连接后续收发，处理 `connect_ack / hello / audio / cancel / end`。
 5. 将 `VoicePipeline` 输出封装成设备协议 JSON/binary 下发。
 6. 保证下行协议不暴露 `agent_session_key`。
 7. 在真实 server 启动前检查本地外部依赖服务是否可用，例如 Hermes gateway 和 GPT-SoVITS API。
@@ -47,7 +47,7 @@ server 负责：
 
 server 不负责：
 
-1. 不处理 `connect / hello / audio / end` 业务语义。
+1. 不处理 `connect / hello / audio / cancel / end` 业务语义。
 2. 不直接调用 ASR / Agent / TTS provider。
 3. 不保存 session，不生成 session id。
 4. 不做 TLS、认证、限流、健康检查和后台守护。
@@ -86,14 +86,14 @@ Gateway 负责：
 
 1. 接收新的 WebSocket 连接。
 2. 读取第一条 `connect` JSON。
-3. 校验 `device_id` 和 `audio_config`。
+3. 校验 `device_id`、`input_audio_config` 和 `output_audio_config`。
 4. 通过 app factory 创建 `DeviceSession` 并绑定当前 WebSocket transport。
 5. 将 `connect` 交给 `DeviceSession.run(connect)`。
 6. `run()` 返回后，从运行期 dict 移除该 `device_id`。
 
 Gateway 不负责：
 
-1. 不处理 `hello / audio / end`。
+1. 不处理 `hello / audio / cancel / end`。
 2. 不直接调用 ASR / Agent / TTS provider。
 3. 不执行 `pre_agent_router`。
 4. 不生成 `session_id / turn_id / agent_session_key`。
@@ -108,10 +108,15 @@ Gateway 不负责：
 {
   "type": "connect",
   "device_id": "device_aabbccddeeff",
-  "audio_config": {
-    "input_audio_format": "pcm_s16le",
-    "output_audio_format": "pcm_s16le",
+  "input_audio_config": {
+    "format": "pcm_s16le",
     "sample_rate": 24000,
+    "channels": 1,
+    "bits_per_sample": 16
+  },
+  "output_audio_config": {
+    "format": "pcm_s16le",
+    "sample_rate": 16000,
     "channels": 1,
     "bits_per_sample": 16
   }
@@ -123,7 +128,7 @@ Gateway 不负责：
 ```text
 websocket connected
   -> Gateway read connect
-  -> validate device_id/audio_config
+  -> validate device_id/input_audio_config/output_audio_config
   -> create DeviceSession(device_id, audio_config, websocket transport)
   -> await DeviceSession.run(connect)
   -> cleanup sessions[device_id]
@@ -134,12 +139,12 @@ websocket connected
 Gateway 创建 `DeviceSession` 前校验：
 
 1. `device_id` 必须符合 `device_aabbccddeeff` 格式：`device_` 前缀 + 12 位小写十六进制 MAC。
-2. `input_audio_format` 只支持 `wav` 或 `pcm_s16le`。
-3. `output_audio_format` 只支持 `pcm_s16le`。
-4. `sample_rate` 只支持 `16000 / 24000 / 48000`。
-5. `channels` 只支持 `1`。
-6. `bits_per_sample` 只支持 `16`。
-7. 当前推荐输出固定为 `16000Hz / mono / 16-bit`，设备上行优先使用 `pcm_s16le / 24000Hz / mono / 16-bit`。
+2. `input_audio_config.format` 只支持 `wav` 或 `pcm_s16le`。
+3. `output_audio_config.format` 只支持 `pcm_s16le`。
+4. input/output `sample_rate` 均只支持 `16000 / 24000 / 48000`。
+5. input/output `channels` 均只支持 `1`。
+6. input/output `bits_per_sample` 均只支持 `16`。
+7. 当前推荐设备上行使用 `pcm_s16le / 24000Hz / mono / 16-bit`，下行按 `output_audio_config` 返回。
 
 不支持配置时，Gateway 直接下发协议 error 并关闭连接，不创建 `DeviceSession`。
 
@@ -162,7 +167,7 @@ DeviceSession 负责：
 1. 持有 `device_id / active_session_id / agent_session_key / current_turn_id`。
 2. 创建时绑定 `DeviceAudioConfig`，MVP 不提供 `set_audio_config()`。
 3. 发送 `connect_ack`。
-4. 接收并处理 `hello / audio / end`。
+4. 接收并处理 `hello / audio / cancel / end`。
 5. 调用 `VoicePipeline.transcribe_audio()`、`run_text_turn()`、`run_wake_turn()`。
 6. 生成数据后直接通过 WebSocket transport 异步发送 JSON 和 binary。
 7. 保证任何下行内容不包含 `agent_session_key`。
@@ -184,14 +189,14 @@ Gateway 已完成：
 
 1. 读取 WebSocket 第一条 JSON。
 2. 校验 `type == "connect"`。
-3. 校验 `device_id` 和 `audio_config`。
+3. 校验 `device_id`、`input_audio_config` 和 `output_audio_config`。
 4. 创建当前进程内的 `DeviceSession`。
 5. 将 `connect_payload` 交给 `DeviceSession.run(connect_payload)`。
 
 DeviceSession 必须完成：
 
 1. 确认 `connect_payload.device_id` 与当前 `device_id` 一致。
-2. 发送 `connect_ack`，回显本次生效的 `audio_config`。
+2. 发送 `connect_ack`，回显本次生效的 `input_audio_config / output_audio_config`。
 3. 不生成 `active_session_id / agent_session_key / turn_id`。
 4. 不持久化设备信息。
 5. 不读取或修改长期配置。
@@ -201,10 +206,15 @@ DeviceSession 必须完成：
   "type": "connect_ack",
   "device_id": "device_aabbccddeeff",
   "accepted": true,
-  "audio_config": {
-    "input_audio_format": "pcm_s16le",
-    "output_audio_format": "pcm_s16le",
+  "input_audio_config": {
+    "format": "pcm_s16le",
     "sample_rate": 24000,
+    "channels": 1,
+    "bits_per_sample": 16
+  },
+  "output_audio_config": {
+    "format": "pcm_s16le",
+    "sample_rate": 16000,
     "channels": 1,
     "bits_per_sample": 16
   }
@@ -245,52 +255,65 @@ DeviceSession 必须完成：
 1. 未 `hello` 时返回 `session_not_started`。
 2. voice worker 正忙或已有 pending job 时返回 `voice_pipeline_busy`。
 3. `actual_bytes` 与 binary 长度不一致时返回 `invalid_audio_metadata`。
-4. `audio_format / sample_rate / channels / bits_per_sample` 必须匹配 `DeviceAudioConfig`，否则返回 `invalid_audio_metadata`。
+4. `audio_format / sample_rate / channels / bits_per_sample` 必须匹配 `DeviceAudioConfig.input`，否则返回 `invalid_audio_metadata`。
 5. audio metadata 后等待 binary 超时或断开时返回 `audio_binary_missing`，不进入 ASR。
 6. ASR 空文本、provider busy、Agent/TTS 错误转成 error JSON。
 7. `tts_provider_busy` 直接结束本轮 turn，由外部决定是否重试。
 8. `recv_loop` 不等待 audio turn 完成，收到 audio 后只投递给 `voice_worker`。
 9. `voice_worker` 正在执行 wake/audio 时，暂停连接 idle timeout，避免长 ASR/Agent/TTS 被误判为空闲。
 
-### 4.4 打断 / cancel
+### 4.4 cancel
 
-打断的目标是尽快停止当前 turn 的后续下行，清理 session 状态，把连接控制权还给设备或关闭连接。它不是强杀底层模型推理。
+`cancel` 用于取消当前 AI 等待、TTS 下行或设备侧播放状态，但保留 active session。它和 `end` 不同：`end` 会结束 session 并关闭连接，`cancel` 只是结束当前 turn/播放等待，方便设备随后继续上传新 audio。
 
-触发来源：
+```json
+{
+  "type": "cancel",
+  "session_id": "sess_xxx",
+  "turn_id": "turn_xxx",
+  "reason": "barge_in"
+}
+```
 
-1. 设备发送 `end`。
-2. WebSocket 断开。
-3. 等待下一条设备消息空闲超时；voice worker 忙时不计入空闲。
-4. 后续可选新增 `cancel` 消息，用于只取消当前 turn、不结束 active session。
+规则：
 
-MVP 语义：
+1. `session_id` 必填，必须匹配当前 active session。
+2. `turn_id` 可选；当前有 running turn 且传入 `turn_id` 不匹配时返回 `turn_id_mismatch`。
+3. 当前有 wake/audio job 时，设置 `VoicePipeline.set_cancel_requested(True)`，丢弃 pending job，取消并重启常驻 `voice_worker`。
+4. 当前没有 running job 时，按设备侧播放/等待取消处理，返回 no-op 成功事件。
+5. 成功后下发 `turn_cancelled`，active session 保留。
 
-1. `end / disconnect / idle timeout` 结束 active session。
-2. 如当前 turn 正在执行，调用 `VoicePipeline.set_cancel_requested(True)` 并取消 `voice_worker` task；取消路径由 DeviceSession 收口，不向设备暴露内部 `CancelledError`。
-3. 排队中的 ASR/TTS provider job 如果支持取消，应跳过或取消。
-4. 已进入本地模型推理的 ASR/TTS 不强杀，避免破坏 provider 内部状态。
-5. turn 已被取消后，DeviceSession 不得继续发送该 turn 的 `audio_chunk`。
-6. 如果 WebSocket 仍可用，下发 `session_ended`；断连时只做本地清理。
+```json
+{
+  "type": "event",
+  "event": "turn_cancelled",
+  "session_id": "sess_xxx",
+  "turn_id": "turn_xxx",
+  "reason": "barge_in"
+}
+```
 
 ### 4.5 end / disconnect / idle timeout
 
-`end` 清理当前 active session。WebSocket 断开或等待下一条设备消息超时时，`run()` 做 best-effort cleanup。
+`end` 清理当前 active session 并关闭连接。WebSocket 断开或等待下一条设备消息超时时，`run()` 做 best-effort cleanup。它不是强杀底层模型推理。
 
 规则：
 
 1. 清空 `active_session_id / agent_session_key / current_turn_id`。
-2. 如当前 turn 正在执行，只做 best-effort cancel 标记。
+2. 如当前 turn 正在执行，设置 `VoicePipeline.set_cancel_requested(True)` 并取消 `voice_worker` task。
 3. 发送 `session_ended` event。
-4. 关闭 transport。
+4. idle timeout 或连接替换时，下发 `disconnect` reason。
+5. 关闭 transport。
 
 ```text
 等待下一条设备消息超时
   -> best-effort end active session
+  -> send disconnect(reason="idle_timeout")
   -> close websocket
   -> run() 返回
 ```
 
-pipeline 正在执行时不承诺强实时取消 provider 请求；后续如需要播放中打断，再单独设计。
+pipeline 正在执行时不承诺强实时取消 provider 请求；已取消 turn 的迟到 chunk 必须丢弃。
 
 ### 4.6 下行消息
 
@@ -299,6 +322,7 @@ MVP event：
 - `session_started`
 - `session_ended`
 - `device_control`
+- `turn_cancelled`
 
 音频下行固定为 JSON metadata 后紧跟 PCM binary：
 
@@ -327,6 +351,17 @@ error JSON 保持最小字段：
 
 不新增 `recoverable`。`trace_id` 只在上行带入时回显。
 
+云端主动关闭连接前下发 `disconnect`，用于设备区分 idle timeout、连接替换和未来 fatal close：
+
+```json
+{
+  "type": "disconnect",
+  "reason": "idle_timeout",
+  "device_id": "device_aabbccddeeff",
+  "session_id": "sess_xxx"
+}
+```
+
 ## 5. factory 业务需求
 
 app factory 负责对象组装：
@@ -352,4 +387,4 @@ ASR/Agent/TTS clients
 2. CSV 或数据库保存已知 `device_id`，仅在真实需要设备记忆时再加。
 3. 同一 `device_id` 多连接冲突策略细化。
 4. 连接级限流和 IP 黑名单。
-5. `cancel` 消息，用于只取消当前 turn、不结束 active session。
+5. 更细粒度的播放完成确认和播放侧 ACK。

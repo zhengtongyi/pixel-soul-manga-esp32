@@ -95,8 +95,8 @@ tests
 
 ```text
 connect
-  -> Gateway 校验并创建 DeviceSession
-  -> DeviceSession 处理 hello / audio / end
+  -> Gateway 校验 device_id/input_audio_config/output_audio_config 并创建 DeviceSession
+  -> DeviceSession 处理 hello / audio / cancel / end
   -> VoicePipeline 处理 ASR / Agent / TTS
   -> DeviceSession 封装下行 JSON / binary
   -> server 只负责真实 WebSocket frame 适配
@@ -109,6 +109,8 @@ connect
 3. `app` 不直接调用 provider raw API。
 4. `server` 不处理业务语义。
 5. `tests` 默认不用真实 provider 代替结论。
+6. `cancel` 只取消当前 turn/播放等待，`end` 才结束 active session。
+7. 云端主动关闭连接使用 `disconnect(reason=...)` 下发原因。
 
 ## 3. 设计原则
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from cloud_new.app.device_session import DeviceAudioConfig, DeviceSession, DeviceWebSocketTransport
@@ -31,7 +32,7 @@ def create_device_session_factory(
             asr_client=asr_client,
             agent_client=agent_client,
             tts_client=tts_client,
-            config=pipeline_config,
+            config=_pipeline_config_for_audio(pipeline_config, audio_config),
         )
         return DeviceSession(
             device_id=device_id,
@@ -42,6 +43,19 @@ def create_device_session_factory(
         )
 
     return factory
+
+
+def _pipeline_config_for_audio(
+    pipeline_config: VoicePipelineConfig | None,
+    audio_config: DeviceAudioConfig,
+) -> VoicePipelineConfig:
+    base_config = pipeline_config or VoicePipelineConfig()
+    return replace(
+        base_config,
+        target_audio_format=audio_config.output.format,
+        target_sample_rate=audio_config.output.sample_rate,
+        target_channels=audio_config.output.channels,
+    )
 
 
 def create_gateway(
