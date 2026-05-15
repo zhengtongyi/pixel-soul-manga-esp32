@@ -92,7 +92,7 @@ class DeviceSession:
             # 阶段 1：持续读取同一设备消息；语音耗时任务交给常驻 voice_worker。
             while not self._closed:
                 try:
-                    payload = await self._transport.recv_json(timeout_s=self._idle_timeout_s)
+                    payload = await self._transport.recv_json(timeout_s=self._recv_timeout_s())
                 except asyncio.TimeoutError:
                     await self._send_error("device_idle_timeout", "device connection idle timeout")
                     break
@@ -160,12 +160,23 @@ class DeviceSession:
         await self._start_active_session(cold_start_warmup=bool(payload.get("cold_start_warmup", True)), trace_id=_trace_id(payload))
 
     async def _handle_audio_message(self, metadata: dict[str, object]) -> None:
-        try:
-            audio_bytes = await self._transport.recv_binary()
-        except (EOFError, ConnectionError):
-            await self._send_error("audio_binary_missing", "audio binary frame is required", trace_id=_trace_id(metadata))
+        audio_bytes = await self._recv_audio_binary(metadata)
+        if audio_bytes is None:
             return
         await self._handle_audio(metadata, audio_bytes)
+
+    async def _recv_audio_binary(self, metadata: dict[str, object]) -> bytes | None:
+        """audio JSON 后必须紧跟 binary；等待超时按协议缺帧处理。"""
+        try:
+            if self._idle_timeout_s is None:
+                return await self._transport.recv_binary()
+            return await asyncio.wait_for(self._transport.recv_binary(), timeout=self._idle_timeout_s)
+        except asyncio.TimeoutError:
+            await self._send_error("audio_binary_missing", "audio binary frame timed out", trace_id=_trace_id(metadata))
+            return None
+        except (EOFError, ConnectionError):
+            await self._send_error("audio_binary_missing", "audio binary frame is required", trace_id=_trace_id(metadata))
+            return None
 
     async def _handle_audio(self, metadata: dict[str, object], audio_bytes: bytes) -> None:
         """处理一轮用户录音；ASR/Agent/TTS 失败只结束本 turn，不结束连接。"""
@@ -232,6 +243,12 @@ class DeviceSession:
 
     def _is_voice_busy(self) -> bool:
         return self._voice_busy or not self._voice_jobs.empty()
+
+    def _recv_timeout_s(self) -> float | None:
+        """语音任务执行中暂停连接 idle timeout，避免长 ASR/Agent/TTS 被误杀。"""
+        if self._is_voice_busy():
+            return None
+        return self._idle_timeout_s
 
     async def _voice_worker(self) -> None:
         while True:

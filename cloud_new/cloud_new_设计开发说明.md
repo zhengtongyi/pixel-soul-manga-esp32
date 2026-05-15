@@ -1,0 +1,142 @@
+# cloud_new 设计开发说明
+
+本文描述 `cloud_new` 的实际分层、数据流和文档索引。这里记录的是当前实现契约，不写理想化蓝图。
+
+## 1. 当前分层
+
+```text
+clients
+  -> pipeline
+  -> app
+  -> server
+tests
+```
+
+### 1.1 clients
+
+职责：
+
+1. 对接真实 provider。
+2. 只处理本模块输入输出。
+3. 不感知设备协议和 WebSocket。
+
+主要文档：
+
+| 文档 | 作用 |
+|---|---|
+| [clients/CLIENT_OVERVIEW.md](./clients/CLIENT_OVERVIEW.md) | clients 总览 |
+| [clients/asr_client/client_qwen3_local_说明.md](./clients/asr_client/client_qwen3_local_说明.md) | ASR client 说明 |
+| [clients/agent_client/agent_client_说明.md](./clients/agent_client/agent_client_说明.md) | Agent client 说明 |
+| [clients/tts_client/client_gpt_sovits_api_说明.md](./clients/tts_client/client_gpt_sovits_api_说明.md) | TTS client 说明 |
+
+### 1.2 pipeline
+
+职责：
+
+1. 负责 ASR -> pre_agent_router -> Agent stream -> TTS 的业务编排。
+2. 不持有设备连接。
+3. 不生成 WebSocket 协议。
+4. 只输出 pipeline 结果和 chunk。
+
+主要文档：
+
+| 文档 | 作用 |
+|---|---|
+| [pipeline/voice_pipeline_业务需求.md](./pipeline/voice_pipeline_业务需求.md) | VoicePipeline 业务需求 |
+| [pipeline/voice_pipeline_设计开发说明.md](./pipeline/voice_pipeline_设计开发说明.md) | VoicePipeline 设计开发说明 |
+
+### 1.3 app
+
+职责：
+
+1. 接收设备连接。
+2. 维护 `Gateway / DeviceSession / factory`。
+3. 负责设备协议 JSON/binary 封装。
+4. 维护当前进程内连接生命周期。
+
+主要文档：
+
+| 文档 | 作用 |
+|---|---|
+| [app/app_业务需求.md](./app/app_业务需求.md) | app 层业务需求 |
+| [app/app_设计开发说明.md](./app/app_设计开发说明.md) | app 层设计开发说明 |
+
+### 1.4 server
+
+职责：
+
+1. 提供真实 WebSocket 监听入口。
+2. 把具体 WebSocket 框架适配成 app 层可用 transport。
+3. 不处理业务消息语义。
+
+相关文档：
+
+| 文档 | 作用 |
+|---|---|
+| [app/app_设计开发说明.md](./app/app_设计开发说明.md) | server 入口和 transport 适配 |
+
+### 1.5 tests
+
+职责：
+
+1. 用 unit / contract / integration 覆盖模块边界。
+2. 真实 provider 可用性用 smoke 验证。
+3. 默认测试不依赖真实外部服务。
+
+主要文档：
+
+| 文档 | 作用 |
+|---|---|
+| [测试策略.md](./测试策略.md) | 测试分层和 smoke 规则 |
+
+## 2. 真实数据流
+
+当前主链路按以下顺序组织：
+
+```text
+connect
+  -> Gateway 校验并创建 DeviceSession
+  -> DeviceSession 处理 hello / audio / end
+  -> VoicePipeline 处理 ASR / Agent / TTS
+  -> DeviceSession 封装下行 JSON / binary
+  -> server 只负责真实 WebSocket frame 适配
+```
+
+关键约束：
+
+1. `agent_session_key` 不下发设备。
+2. `pipeline` 不知道 WebSocket。
+3. `app` 不直接调用 provider raw API。
+4. `server` 不处理业务语义。
+5. `tests` 默认不用真实 provider 代替结论。
+
+## 3. 设计原则
+
+1. 线性主线优先，少抽象。
+2. 模块只做自身职责。
+3. 上层只依赖下层最小 SDU。
+4. 真实 provider 能力必须靠 smoke 结论确认。
+5. 文档记录实际实现，不预留空架构。
+
+## 4. 开发顺序
+
+推荐顺序是：
+
+1. 先改 `clients`，保证 provider 输入输出稳定。
+2. 再改 `pipeline`，把业务编排跑通。
+3. 再改 `app`，封装协议和连接生命周期。
+4. 最后补 `server` 和真实 smoke。
+
+这个顺序和当前代码结构一致，不按抽象先行。
+
+## 5. 文档导航
+
+| 主题 | 文档 |
+|---|---|
+| 顶层业务需求 | [cloud_new_业务需求.md](./cloud_new_业务需求.md) |
+| 顶层设计开发说明 | 本文 |
+| app 业务需求 | [app/app_业务需求.md](./app/app_业务需求.md) |
+| app 设计开发说明 | [app/app_设计开发说明.md](./app/app_设计开发说明.md) |
+| pipeline 业务需求 | [pipeline/voice_pipeline_业务需求.md](./pipeline/voice_pipeline_业务需求.md) |
+| pipeline 设计开发说明 | [pipeline/voice_pipeline_设计开发说明.md](./pipeline/voice_pipeline_设计开发说明.md) |
+| 测试策略 | [测试策略.md](./测试策略.md) |

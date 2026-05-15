@@ -9,6 +9,8 @@ from typing import Any
 from .errors import ASR_INPUT_EMPTY, ASR_UNSUPPORTED_AUDIO_FORMAT, AsrInputError
 from .types import AsrRequest
 
+_SUPPORTED_PCM_SAMPLE_RATES = {16000, 24000, 48000}
+
 
 @dataclass(frozen=True)
 class AudioArray:
@@ -120,7 +122,7 @@ def _validate_pcm16le_metadata(request_data: AsrRequest, *, provider: str) -> No
             f"unsupported PCM audio_format: {metadata.audio_format}",
             provider=provider,
         )
-    if metadata.sample_rate != 16000:
+    if metadata.sample_rate not in _SUPPORTED_PCM_SAMPLE_RATES:
         raise AsrInputError(
             ASR_UNSUPPORTED_AUDIO_FORMAT,
             f"unsupported PCM sample_rate: {metadata.sample_rate}",

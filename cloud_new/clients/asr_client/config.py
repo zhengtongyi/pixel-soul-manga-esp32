@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ def load_asr_client_config(path: str | Path | None = None) -> AsrClientConfig:
     return AsrClientConfig(
         provider=provider,
         model=_optional_str(provider_payload.get("model")),
-        model_path=_optional_str(provider_payload.get("model_path")),
+        model_path=_normalize_local_path(_optional_str(provider_payload.get("model_path"))),
         language=_optional_str(provider_payload.get("language")),
         device_map=_optional_str(provider_payload.get("device_map")),
         dtype=_optional_str(provider_payload.get("dtype")),
@@ -74,6 +75,17 @@ def _optional_str(value: Any) -> str | None:
     if value is None:
         return None
     return str(value)
+
+
+def _normalize_local_path(value: str | None) -> str | None:
+    if value is None or os.name != "posix":
+        return value
+    match = re.match(r"^([A-Za-z]):[\\/](.*)$", value)
+    if match is None:
+        return value
+    drive = match.group(1).lower()
+    rest = match.group(2).replace("\\", "/")
+    return f"/mnt/{drive}/{rest}"
 
 
 def _optional_int(value: Any) -> int | None:

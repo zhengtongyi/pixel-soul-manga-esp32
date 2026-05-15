@@ -24,7 +24,6 @@ _STOP_TEXTS = {
     "取消",
     "算了",
     "停下",
-    "暂停",
     "停止",
     "cancel",
     "stop",
@@ -35,6 +34,7 @@ _DEVICE_ACTION_TEXTS = {
     "下一首": "next",
     "大声点": "volume_up",
     "小声点": "volume_down",
+    "暂停": "pause",
 }
 
 _FEEDBACK_HINTS = {
@@ -43,12 +43,15 @@ _FEEDBACK_HINTS = {
     "我不喜欢你一直追问": "用户不喜欢连续追问，请减少追问。",
 }
 
+_ROUTE_EDGE_PUNCTUATION = "。！？!?；;，,、."
+
 
 def route_pre_agent_text(user_text: str) -> PreAgentRouteResult:
     """在调用 Agent 前识别空文本、控制指令和普通用户输入。"""
     normalized = user_text.strip()
+    route_text = _strip_route_edge_punctuation(normalized)
     # 空文本不进入 Agent，避免无意义调用和空轮次状态。
-    if not normalized:
+    if not route_text:
         return PreAgentRouteResult(
             should_call_agent=False,
             intent_type="empty",
@@ -56,7 +59,7 @@ def route_pre_agent_text(user_text: str) -> PreAgentRouteResult:
             reason="empty_text",
         )
 
-    normalized_key = normalized.casefold()
+    normalized_key = route_text.casefold()
     # 英文控制词忽略大小写，中文仍保持原文精确匹配。
     if normalized_key in _STOP_TEXTS:
         return PreAgentRouteResult(
@@ -67,12 +70,12 @@ def route_pre_agent_text(user_text: str) -> PreAgentRouteResult:
         )
 
     # 设备动作只返回 action hint，由上层决定是否映射到真实设备控制。
-    if normalized in _DEVICE_ACTION_TEXTS:
+    if route_text in _DEVICE_ACTION_TEXTS:
         return PreAgentRouteResult(
             should_call_agent=False,
             intent_type="device_action",
             user_text=normalized,
-            device_action_hint=_DEVICE_ACTION_TEXTS[normalized],
+            device_action_hint=_DEVICE_ACTION_TEXTS[route_text],
             reason="device_action_text",
         )
 
@@ -81,5 +84,10 @@ def route_pre_agent_text(user_text: str) -> PreAgentRouteResult:
         should_call_agent=True,
         intent_type="normal",
         user_text=normalized,
-        agent_hint=_FEEDBACK_HINTS.get(normalized),
+        agent_hint=_FEEDBACK_HINTS.get(route_text),
     )
+
+
+def _strip_route_edge_punctuation(text: str) -> str:
+    """只剥离整句首尾标点，避免 contains 误判控制词。"""
+    return text.strip().strip(_ROUTE_EDGE_PUNCTUATION).strip()
