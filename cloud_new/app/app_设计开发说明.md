@@ -94,7 +94,7 @@ finally:
 3. 如果 Agent config 包含 `hermes.profile`，把该值作为 `HERMES_PROFILE` 传给 Hermes CLI 脚本，例如 `deepseek-v4-flash`。
 4. 如果 TTS provider 是 `gpt_sovits_api`，检查配置 URL，当前默认是 `127.0.0.1:9880`。
 5. 端口已监听时直接返回，不记录为本次 app 自动启动的服务。
-6. 端口未监听且 `PIXEL_SOUL_APP_AUTO_START_DEPS=1` 时，调用对应启动脚本并复查端口。
+6. 端口未监听且 `PIXEL_SOUL_APP_AUTO_START_DEPS=1` 时，调用对应启动脚本，并在短时间内重试端口检查。
 7. 端口仍不可用时抛 `RuntimeDependencyError`，server 不启动。
 8. `RuntimeDependencyManager.close()` 只按反向顺序停止本次自动拉起的服务。
 
@@ -326,6 +326,10 @@ async def run(connect_payload):
                 continue
 
             if msg["type"] == "audio":
+                if not valid_audio_metadata(msg):
+                    await send_error(...)
+                    await drain_rejected_audio_binary()
+                    continue
                 audio = await recv_binary_with_timeout(idle_timeout_s)
                 if audio is None:
                     await send_error("audio_binary_missing", ...)
@@ -338,13 +342,16 @@ async def run(connect_payload):
                 continue
 
             if msg["type"] == "end":
+                if not valid_end_session_id(msg):
+                    await send_error(...)
+                    continue
                 await handle_end(msg)
                 return
 
             await send_error("unsupported_message_type", ...)
-    finally:
-        await best_effort_end()
-        await transport.close()
+        finally:
+            await best_effort_end()
+            await best_effort_close_transport()
 ```
 
 `handle_connect()` 只做本次连接确认：
@@ -354,13 +361,21 @@ async def run(connect_payload):
 3. 不创建 `active_session_id / agent_session_key / turn_id`。
 4. 不触发冷启动问候。
 
+`handle_hello()` 采用设备侧 `session_id`：
+
+1. `hello.session_id` 必填，必须是非空字符串。
+2. 首次 hello 设置 `active_session_id = hello.session_id`。
+3. `agent_session_key` 仍由 Cloud 内部根据 `device_id + session_id` 派生。
+4. 重复 hello 的 `session_id` 必须与 active session 相同，否则返回 `session_id_mismatch`。
+
 ### 4.6 turn 处理
 
 ```text
 audio metadata + binary
+  -> validate session_id/turn_id
   -> wait binary with idle_timeout_s
-  -> validate metadata
-  -> new turn_id
+  -> validate audio metadata
+  -> current_turn_id = metadata.turn_id
   -> enqueue voice job
 
 voice_worker
@@ -384,6 +399,7 @@ await pipeline.run_text_turn(..., send_chunk=send_chunk)
 3. `send_chunk` 不下沉 WebSocket 或 JSON 协议到 VoicePipeline；协议仍由 DeviceSession 封装。
 4. DeviceSession 执行 `end/close` 时设置 `set_cancel_requested(True)`、取消 `voice_worker` task 并清状态，VoicePipeline 在可取消边界尽快停止。
 5. audio turn 执行期间 `recv_loop` 仍继续读取同设备消息，因此 `end` 可以及时取消当前 voice job。
+6. audio metadata 在读取 binary 前被拒绝时，DeviceSession best-effort drain 紧随的一帧 binary，避免下一轮 `recv_json()` 读到残留音频帧。
 
 ### 4.7 错误边界
 
@@ -391,6 +407,8 @@ DeviceSession 负责：
 
 - `session_not_started`
 - `voice_pipeline_busy`
+- `invalid_hello`
+- `invalid_end`
 - `invalid_audio_metadata`
 - `invalid_cancel / session_id_mismatch / turn_id_mismatch`
 - `device_control`
@@ -403,6 +421,8 @@ DeviceSession 不负责：
 - 第一条 connect JSON 解析。
 - connect audio config 支持性校验。
 - provider 原始错误细节透传。
+
+设备侧 error `message` 只使用稳定短消息。`internal_error`、provider 原始异常、模型栈信息、URL、token 等详细信息只进入 Cloud 日志。
 
 ### 4.8 cancel、打断与关闭
 
@@ -434,9 +454,9 @@ end / disconnect / idle timeout
   -> set_cancel_requested(True) if turn running
   -> cancel voice_worker task
   -> clear active_session_id / agent_session_key / current_turn_id
-  -> send session_ended if websocket still usable
-  -> send disconnect(reason=...) if cloud actively closes
-  -> close transport
+  -> best-effort send session_ended if websocket still usable
+  -> best-effort send disconnect(reason=...) if cloud actively closes
+  -> best-effort close transport
 ```
 
 约束：
@@ -446,12 +466,33 @@ end / disconnect / idle timeout
 3. ASR/TTS 排队 job 如果 provider 支持取消，应跳过或取消。
 4. ASR/TTS 已进入本地模型推理时不强杀。
 5. Gateway 不参与 cancel，不缓存下行，也不重新路由业务消息。
+6. 设备上行 `end.session_id` 必须匹配当前 active session；否则不执行 cleanup。
+7. cleanup 发送失败不影响内部状态和 worker 清理完成。
+
+### 4.9 后续协议降噪优化
+
+当前 MVP 下行音频保持 `audio_chunk JSON + PCM binary`：每个 PCM binary 前都有一条自描述 JSON，便于设备侧无状态校验 `session_id / turn_id / kind / audio_format / bytes_len`。
+
+如果后续 TTS 输出被切成大量小 chunk，JSON 频次成为设备侧解析和内存压力，可升级为显式音频流状态协议：
+
+```text
+audio_stream_start
+  -> binary PCM frame * N
+  -> audio_stream_end
+```
+
+设计约束：
+
+1. `DeviceSession` 在每次开始下发 wake/reply 音频前发送 `audio_stream_start`，携带 `session_id / turn_id / stream_id / kind / text / audio_format / sample_rate / channels / bits_per_sample`。
+2. `audio_stream_start` 后的连续 PCM binary frame 默认归属该 `stream_id`，不再要求每个 binary 前附带 `audio_chunk` JSON。
+3. `audio_stream_end` 携带 `session_id / turn_id / stream_id / total_bytes / duration_ms`。
+4. 设备侧必须维护 active audio stream；收到无 active stream 的 binary、stream_id 不匹配、session/turn 已失效时，必须丢弃并报协议错误或结束播放。
+5. `cancel / end / disconnect / new turn` 必须立即使当前 audio stream 失效，防止旧回复继续播放。
+6. 该优化属于下一步协议降噪和流式播放优化，不作为当前 MVP 阻塞项。
 
 ## 6. factory 设计
 
-`factory.py` 是 app 组装层，只负责把 provider clients、`VoicePipeline`、`DeviceSession`、`Gateway` 串起来，不处理协议消息。
-
-### 5.1 create_device_session_factory
+### 6.1 create_device_session_factory
 
 ```python
 def create_device_session_factory(
@@ -471,7 +512,7 @@ def create_device_session_factory(
 3. 用当前 `device_id / transport / audio_config / idle_timeout_s` 创建 `DeviceSession`。
 4. 根据 `audio_config.output` 派生该 session 的 `VoicePipelineConfig.target_*`，确保下行 chunk 采样率和设备声明一致。
 
-### 5.2 create_gateway
+### 6.2 create_gateway
 
 ```python
 def create_gateway(
@@ -487,7 +528,7 @@ def create_gateway(
 
 使用现有 provider clients 组装 `Gateway`。
 
-### 5.3 create_gateway_from_config_files
+### 6.3 create_gateway_from_config_files
 
 ```python
 def create_gateway_from_config_files(
@@ -503,7 +544,7 @@ def create_gateway_from_config_files(
 
 从现有 client 配置文件创建 provider clients，再调用 `create_gateway()`。该函数不启动 server，不新增配置系统。
 
-### 5.4 factory 约束
+### 6.4 factory 约束
 
 1. provider client 可在多个设备 session 间复用。
 2. 每个 `DeviceSession` 创建独立 `VoicePipeline`，避免 cancel 状态串扰。
@@ -550,31 +591,36 @@ Gateway 默认单测覆盖：
 DeviceSession 默认单测覆盖：
 
 1. `run(connect)` 发送 `connect_ack`。
-2. `hello` 创建 active session，重复 hello 幂等。
-3. `audio` 产出 `audio_chunk` JSON 和 binary。
-4. control-only 不调用 TTS。
-5. 未 hello 的 audio 返回 `session_not_started`。
-6. metadata 非法返回 `invalid_audio_metadata`。
-7. audio metadata 必须匹配 `DeviceAudioConfig.input`。
-8. provider error 转成 error JSON。
-9. `end` 和 disconnect 做 cleanup。
-10. idle timeout 做 cleanup。
-11. `connect` 不创建 active session，也不触发 wake turn。
-12. turn cancel 后不继续下发该 turn 的 audio chunk。
-13. voice worker 正忙时，新 audio 返回 `voice_pipeline_busy`。
-14. `recv_loop` 在 voice job 执行期间仍能处理 `cancel / end`。
-15. `cancel` 取消当前 voice job 后保留 active session。
-16. idle timeout 下发 `disconnect(reason="idle_timeout")`。
+2. `hello.session_id` 创建 active session，重复相同 `session_id` 的 hello 幂等。
+3. 缺失 `hello.session_id` 返回 `invalid_hello`。
+4. `audio.turn_id` 产出 `audio_chunk` JSON 和 binary。
+5. control-only 不调用 TTS。
+6. 未 hello 的 audio 返回 `session_not_started`。
+7. 缺失 `audio.turn_id` 返回 `invalid_audio_metadata`。
+8. metadata 非法返回 `invalid_audio_metadata`。
+9. audio metadata 必须匹配 `DeviceAudioConfig.input`。
+10. provider error 转成 error JSON。
+11. `end.session_id` 必填且必须匹配；合法 `end` 和 disconnect 做 cleanup。
+12. idle timeout 做 cleanup。
+13. `connect` 不创建 active session，也不触发 wake turn。
+14. turn cancel 后不继续下发该 turn 的 audio chunk。
+15. voice worker 正忙时，新 audio 返回 `voice_pipeline_busy`。
+16. `recv_loop` 在 voice job 执行期间仍能处理 `cancel / end`。
+17. `cancel` 取消当前 voice job 后保留 active session。
+18. idle timeout 下发 `disconnect(reason="idle_timeout")`。
+19. 非法 audio metadata 后跟 binary 时会 drain binary，不污染下一轮 audio。
+20. `internal_error` 和 provider error 不向设备透传原始异常文本。
 
 app 本地集成测试覆盖：
 
 1. `Gateway -> DeviceSession -> VoicePipeline -> fake ASR/Agent/TTS` 主链路。
-2. `connect -> hello -> audio metadata + binary -> audio_chunk JSON + PCM binary`。
+2. `connect -> hello(session_id) -> audio(turn_id) + binary -> audio_chunk JSON + PCM binary`。
 3. ASR 文本进入 Agent，Agent delta 切句后进入 TTS。
 4. control-only 文本短路为 `device_control`，不调用 Agent/TTS。
 5. voice worker 忙时第二条 audio 返回 `voice_pipeline_busy`。
 6. output config 为 24k 时，下行 `audio_chunk.sample_rate` 为 24000。
-7. `end` 关闭 session，且下行不泄漏 `agent_session_key`。
+7. 下行 `event / audio_chunk / error` 回显设备侧 `session_id / turn_id`。
+8. `end` 关闭 session，且下行不泄漏 `agent_session_key`。
 
 server 默认单测覆盖：
 

@@ -19,6 +19,7 @@ ESP32 Device
 3. 将用户音频转成文本，再生成回复，再转成设备可播报音频。
 4. 返回最小协议事件、控制结果、错误信息和 PCM 音频块。
 5. 支持真实 provider smoke，验证 ASR / Agent / TTS / 归一化链路可用。
+6. 采用设备侧生成的 `session_id / turn_id` 作为协议 ID，并在下行回显。
 
 ## 2. 典型业务场景
 
@@ -41,6 +42,7 @@ ESP32 Device
 
 - 首次 `hello` 可触发 `wake_greeting`。
 - 重复 `hello` 保持幂等。
+- `session_id` 由设备生成，Cloud 采用并回显。
 - `agent_session_key` 只在 Cloud 内部使用。
 
 ### 2.3 语音对话
@@ -56,6 +58,8 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 - 普通文本进入 Agent。
 - Agent 流式回复按句切分后立即合成。
 - Cloud 返回 JSON 元数据 + PCM binary。
+- `turn_id` 由设备生成，Cloud 采用并回显。
+- metadata 被拒绝但设备已紧随发送 binary 时，Cloud 丢弃该 binary，避免下一轮协议流错位。
 
 ### 2.4 控制词短路
 
@@ -79,6 +83,7 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 - `audio_binary_missing`
 - `audio_empty_transcript`
 - `agent_empty_reply`
+- 设备可见错误只包含稳定短消息，不透传 provider 原始异常细节。
 
 ### 2.6 cancel 打断
 
@@ -93,13 +98,15 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 
 ### 2.7 结束与断连
 
-设备发送 `end`、WebSocket 断开或 idle timeout 触发时，Cloud 清理当前 session。
+设备发送合法 `end(session_id)`、WebSocket 断开或 idle timeout 触发时，Cloud 清理当前 session。
 
 场景结果：
 
 - 关闭当前 active session。
+- `end.session_id` 必须匹配当前 active session，否则不关闭。
 - 丢弃迟到 chunk。
 - idle timeout 或连接替换时下发 `disconnect(reason=...)`。
+- 断线 cleanup 的下行发送是 best-effort，发送失败不影响内部清理完成。
 - 不泄漏内部 session key。
 
 ### 2.8 同一设备连接替换
@@ -127,7 +134,7 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 
 #### 2.8.2 设备主动断开连接
 
-当设备主动发送 `end` 时，Cloud 立刻结束当前 session。
+当设备主动发送带当前 `session_id` 的 `end` 时，Cloud 立刻结束当前 session。
 
 场景结果：
 

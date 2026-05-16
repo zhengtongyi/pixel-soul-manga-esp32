@@ -96,7 +96,7 @@ tests
 ```text
 connect
   -> Gateway 校验 device_id/input_audio_config/output_audio_config 并创建 DeviceSession
-  -> DeviceSession 处理 hello / audio / cancel / end
+  -> DeviceSession 采用设备侧 session_id / turn_id，处理 hello / audio / cancel / end
   -> VoicePipeline 处理 ASR / Agent / TTS
   -> DeviceSession 封装下行 JSON / binary
   -> server 只负责真实 WebSocket frame 适配
@@ -111,6 +111,11 @@ connect
 5. `tests` 默认不用真实 provider 代替结论。
 6. `cancel` 只取消当前 turn/播放等待，`end` 才结束 active session。
 7. 云端主动关闭连接使用 `disconnect(reason=...)` 下发原因。
+8. `session_id / turn_id` 由设备生成，Cloud 只校验、采用和回显。
+9. `end.session_id` 必须匹配当前 active session，避免迟到 end 误关当前连接。
+10. 断线 cleanup 的下行发送使用 best-effort；内部状态和 worker 清理必须完成。
+11. 设备可见错误不透传 provider 原始异常细节。
+12. 非法 audio metadata 后会 best-effort 丢弃紧随 binary，避免协议流错位。
 
 ## 3. 设计原则
 

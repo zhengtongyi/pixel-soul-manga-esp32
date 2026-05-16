@@ -1,6 +1,8 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import logging
+from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -11,10 +13,21 @@ from cloud_new.pipeline.types import (
     AudioUploadInfo,
     DeviceSessionInfo,
     derive_agent_session_key,
-    new_session_id,
-    new_turn_id,
 )
 from cloud_new.pipeline.voice_pipeline import PipelineAudioChunk, PipelineError, VoicePipeline
+
+
+_LOG = logging.getLogger(__name__)
+_REJECTED_AUDIO_DRAIN_TIMEOUT_S = 0.05
+_PUBLIC_ERROR_MESSAGES = {
+    "internal_error": "internal error",
+    "asr_failed": "ASR failed",
+    "asr_provider_busy": "ASR provider busy",
+    "agent_failed": "Agent failed",
+    "tts_failed": "TTS failed",
+    "tts_provider_busy": "TTS provider busy",
+    "audio_normalize_failed": "audio normalize failed",
+}
 
 
 @dataclass(frozen=True)
@@ -118,11 +131,11 @@ class DeviceSession:
         self._closed = True
         ended_session_id = self._active_session_id
         if self.is_active or self._current_turn_id is not None:
-            await self._handle_end(trace_id=None)
+            await self._end_active_session(trace_id=None, best_effort=True)
         await self._stop_voice_worker()
         if reason is not None:
-            await self._send_disconnect(reason, session_id=ended_session_id)
-        await self._transport.close()
+            await self._best_effort(self._send_disconnect(reason, session_id=ended_session_id))
+        await self._best_effort(self._transport.close())
 
     def snapshot(self) -> DeviceSessionInfo:
         return DeviceSessionInfo(
@@ -143,8 +156,7 @@ class DeviceSession:
             await self._handle_cancel(payload)
             return True
         if message_type == "end":
-            await self._handle_end(trace_id=_trace_id(payload))
-            return False
+            return await self._handle_end(payload)
         await self._send_error("unsupported_message_type", f"unsupported message type: {message_type}", trace_id=_trace_id(payload))
         return True
 
@@ -168,16 +180,48 @@ class DeviceSession:
 
     async def _handle_hello(self, payload: dict[str, object]) -> None:
         """hello 是幂等唤醒；已有 active session 时只确认，不重复触发问候。"""
-        if self.is_active:
-            await self._send_json({"type": "hello_ack", "device_id": self.device_id, "started": False, "trace_id": _trace_id(payload)})
+        trace_id = _trace_id(payload)
+        try:
+            session_id = _required_str(payload, "session_id")
+        except ValueError as exc:
+            await self._send_error("invalid_hello", str(exc), trace_id=trace_id)
             return
-        await self._start_active_session(cold_start_warmup=bool(payload.get("cold_start_warmup", True)), trace_id=_trace_id(payload))
+
+        if self.is_active:
+            if session_id != self._active_session_id:
+                await self._send_error("session_id_mismatch", "hello session_id does not match active session", session_id=session_id, trace_id=trace_id)
+                return
+            await self._send_json({"type": "hello_ack", "device_id": self.device_id, "started": False, "session_id": session_id, "trace_id": trace_id})
+            return
+        await self._start_active_session(session_id=session_id, cold_start_warmup=bool(payload.get("cold_start_warmup", True)), trace_id=trace_id)
 
     async def _handle_audio_message(self, metadata: dict[str, object]) -> None:
+        if not self.is_active or not self._active_session_id or not self._agent_session_key:
+            await self._send_error("session_not_started", "session is not started", session_id=_optional_valid_str(metadata, "session_id"), turn_id=_optional_valid_str(metadata, "turn_id"), trace_id=_trace_id(metadata))
+            await self._drain_rejected_audio_binary()
+            return
+        try:
+            turn_id = _required_str(metadata, "turn_id")
+        except ValueError as exc:
+            await self._send_error("invalid_audio_metadata", str(exc), session_id=_optional_valid_str(metadata, "session_id"), trace_id=_trace_id(metadata))
+            await self._drain_rejected_audio_binary()
+            return
+
+        try:
+            session_id = _optional_str(metadata, "session_id")
+        except ValueError as exc:
+            await self._send_error("invalid_audio_metadata", str(exc), turn_id=turn_id, trace_id=_trace_id(metadata))
+            await self._drain_rejected_audio_binary()
+            return
+        if session_id is not None and session_id != self._active_session_id:
+            await self._send_error("session_id_mismatch", "audio session_id does not match active session", session_id=session_id, turn_id=turn_id, trace_id=_trace_id(metadata))
+            await self._drain_rejected_audio_binary()
+            return
+
         audio_bytes = await self._recv_audio_binary(metadata)
         if audio_bytes is None:
             return
-        await self._handle_audio(metadata, audio_bytes)
+        await self._handle_audio(metadata, audio_bytes, turn_id)
 
     async def _recv_audio_binary(self, metadata: dict[str, object]) -> bytes | None:
         """audio JSON 后必须紧跟 binary；等待超时按协议缺帧处理。"""
@@ -186,17 +230,14 @@ class DeviceSession:
                 return await self._transport.recv_binary()
             return await asyncio.wait_for(self._transport.recv_binary(), timeout=self._idle_timeout_s)
         except asyncio.TimeoutError:
-            await self._send_error("audio_binary_missing", "audio binary frame timed out", trace_id=_trace_id(metadata))
+            await self._send_error("audio_binary_missing", "audio binary frame timed out", session_id=_optional_valid_str(metadata, "session_id"), turn_id=_optional_valid_str(metadata, "turn_id"), trace_id=_trace_id(metadata))
             return None
         except (EOFError, ConnectionError):
-            await self._send_error("audio_binary_missing", "audio binary frame is required", trace_id=_trace_id(metadata))
+            await self._send_error("audio_binary_missing", "audio binary frame is required", session_id=_optional_valid_str(metadata, "session_id"), turn_id=_optional_valid_str(metadata, "turn_id"), trace_id=_trace_id(metadata))
             return None
 
-    async def _handle_audio(self, metadata: dict[str, object], audio_bytes: bytes) -> None:
+    async def _handle_audio(self, metadata: dict[str, object], audio_bytes: bytes, turn_id: str) -> None:
         """处理一轮用户录音；ASR/Agent/TTS 失败只结束本 turn，不结束连接。"""
-        if not self.is_active or not self._active_session_id or not self._agent_session_key:
-            await self._send_error("session_not_started", "session is not started", trace_id=_trace_id(metadata))
-            return
         if self._is_voice_busy():
             await self._send_error("voice_pipeline_busy", "voice pipeline is busy", turn_id=self._current_turn_id, trace_id=_trace_id(metadata))
             return
@@ -204,16 +245,15 @@ class DeviceSession:
         try:
             upload = self._audio_upload_info(metadata, audio_bytes)
         except ValueError as exc:
-            await self._send_error("invalid_audio_metadata", str(exc), trace_id=_trace_id(metadata))
+            await self._send_error("invalid_audio_metadata", str(exc), turn_id=turn_id, trace_id=_trace_id(metadata))
             return
 
-        self._current_turn_id = new_turn_id()
-        turn_id = self._current_turn_id
+        self._current_turn_id = turn_id
         audio = AudioTurnInput(audio=audio_bytes, upload=upload, trace_id=_trace_id(metadata))
         self._voice_jobs.put_nowait(_VoiceJob(kind="audio", turn_id=turn_id, trace_id=audio.trace_id, audio=audio))
 
-    async def _start_active_session(self, *, cold_start_warmup: bool = True, trace_id: str | None = None) -> None:
-        self._active_session_id = new_session_id()
+    async def _start_active_session(self, *, session_id: str, cold_start_warmup: bool = True, trace_id: str | None = None) -> None:
+        self._active_session_id = session_id
         self._agent_session_key = derive_agent_session_key(self.device_id, self._active_session_id)
         self._current_turn_id = None
 
@@ -223,13 +263,35 @@ class DeviceSession:
         if cold_start_warmup:
             await self._submit_wake_turn(trace_id=trace_id)
 
-    async def _handle_end(self, *, trace_id: str | None = None) -> None:
+    async def _handle_end(self, payload: dict[str, object]) -> bool:
+        """设备主动结束 session；必须带 session_id，防止旧消息误关新 session。"""
+        trace_id = _trace_id(payload)
+        try:
+            session_id = _required_str(payload, "session_id")
+        except ValueError as exc:
+            await self._send_error("invalid_end", str(exc), trace_id=trace_id)
+            return True
+
+        if not self.is_active or not self._active_session_id:
+            await self._send_error("session_not_started", "session is not started", session_id=session_id, trace_id=trace_id)
+            return True
+        if session_id != self._active_session_id:
+            await self._send_error("session_id_mismatch", "end session_id does not match active session", session_id=session_id, trace_id=trace_id)
+            return True
+
+        await self._end_active_session(trace_id=trace_id, best_effort=False)
+        return False
+
+    async def _end_active_session(self, *, trace_id: str | None = None, best_effort: bool) -> None:
         ended_session_id = self._active_session_id
         self._cancel_voice_worker()
 
         self._active_session_id = None
         self._agent_session_key = None
         self._current_turn_id = None
+        if best_effort:
+            await self._best_effort(self._send_event("session_ended", session_id=ended_session_id, trace_id=trace_id))
+            return
         await self._send_event("session_ended", session_id=ended_session_id, trace_id=trace_id)
 
     async def _handle_cancel(self, payload: dict[str, object]) -> None:
@@ -248,7 +310,11 @@ class DeviceSession:
             await self._send_error("session_id_mismatch", "cancel session_id does not match active session", trace_id=trace_id)
             return
 
-        requested_turn_id = _optional_str(payload, "turn_id")
+        try:
+            requested_turn_id = _optional_str(payload, "turn_id")
+        except ValueError as exc:
+            await self._send_error("invalid_cancel", str(exc), session_id=session_id, trace_id=trace_id)
+            return
         if self._current_turn_id is not None and requested_turn_id is not None and requested_turn_id != self._current_turn_id:
             await self._send_error("turn_id_mismatch", "cancel turn_id does not match current turn", turn_id=requested_turn_id, trace_id=trace_id)
             return
@@ -312,7 +378,8 @@ class DeviceSession:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                await self._send_error("internal_error", str(exc), turn_id=job.turn_id, trace_id=job.trace_id)
+                _LOG.info("device session voice worker failed", exc_info=True)
+                await self._send_error("internal_error", "internal error", turn_id=job.turn_id, trace_id=job.trace_id)
             finally:
                 if job.turn_id is not None and self._current_turn_id == job.turn_id:
                     self._current_turn_id = None
@@ -362,6 +429,7 @@ class DeviceSession:
         except PipelineError as exc:
             if exc.code == "turn_cancelled" and (self._closed or not self._is_current_turn(turn_id)):
                 return
+            _LOG.info("voice pipeline turn failed: code=%s message=%s", exc.code, exc.message)
             await self._send_error(exc.code, exc.message, turn_id=turn_id, trace_id=audio.trace_id)
 
     async def _send_wake_turn(self, *, trace_id: str | None) -> None:
@@ -382,6 +450,7 @@ class DeviceSession:
         except PipelineError as exc:
             if exc.code == "turn_cancelled" and (self._closed or not self.is_active):
                 return
+            _LOG.info("wake turn failed: code=%s message=%s", exc.code, exc.message)
             await self._send_error(exc.code, exc.message, trace_id=trace_id)
 
     def _is_current_turn(self, turn_id: str) -> bool:
@@ -449,7 +518,7 @@ class DeviceSession:
             {
                 "type": "error",
                 "code": code,
-                "message": message,
+                "message": _public_error_message(code, message),
                 "device_id": self.device_id,
                 "session_id": self._active_session_id if session_id is None else session_id,
                 "turn_id": turn_id,
@@ -482,6 +551,19 @@ class DeviceSession:
 
     async def _send_json(self, payload: dict[str, object]) -> None:
         await self._transport.send_json(_drop_none(payload))
+
+    async def _best_effort(self, action: Awaitable[None]) -> None:
+        try:
+            await action
+        except Exception as exc:
+            _LOG.debug("best-effort cleanup send failed: %s", exc)
+
+    async def _drain_rejected_audio_binary(self) -> None:
+        """丢弃被拒绝 audio metadata 后紧随的 binary，避免下一轮 JSON 读流错位。"""
+        try:
+            await asyncio.wait_for(self._transport.recv_binary(), timeout=_REJECTED_AUDIO_DRAIN_TIMEOUT_S)
+        except (asyncio.TimeoutError, EOFError, ConnectionError):
+            return
 
     def _audio_upload_info(self, metadata: dict[str, object], audio_bytes: bytes) -> AudioUploadInfo:
         audio_format = _required_str(metadata, "audio_format")
@@ -527,6 +609,11 @@ def _trace_id(payload: dict[str, object]) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _optional_valid_str(payload: dict[str, object], name: str) -> str | None:
+    value = payload.get(name)
+    return value if isinstance(value, str) and value else None
+
+
 def _required_str(payload: dict[str, object], name: str) -> str:
     value = payload.get(name)
     if not isinstance(value, str) or not value:
@@ -548,6 +635,10 @@ def _cancel_reason(payload: dict[str, object]) -> str:
         return _optional_str(payload, "reason") or "client_cancel"
     except ValueError:
         return "client_cancel"
+
+
+def _public_error_message(code: str, message: str) -> str:
+    return _PUBLIC_ERROR_MESSAGES.get(code, message)
 
 
 def _required_int(payload: dict[str, object], name: str) -> int:

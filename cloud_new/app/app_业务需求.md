@@ -67,8 +67,9 @@ python3 -m pip install websockets
 3. 服务未启动时默认 fail fast，避免第一次设备请求才暴露 `ConnectionRefusedError`。
 4. 开发环境允许设置 `PIXEL_SOUL_APP_AUTO_START_DEPS=1`，由 app runtime 调用 `cloud_new/scripts` 下的启动脚本。
 5. Hermes 实例名来自 Agent config 的 `hermes.profile`，例如 `deepseek-v4-flash`；runtime 通过 `HERMES_PROFILE` 传给 Hermes CLI 脚本。
-6. app 退出时只停止本次 runtime 自动拉起的服务；启动前已经存在的 Hermes/GPT-SoVITS 不由 app 强制关闭。
-7. runtime preflight 只属于 app/server 启动边界，不下沉到 clients、pipeline 或 DeviceSession。
+6. 自动启动脚本成功返回后，runtime 需要短时间等待并重试端口检查，避免服务启动慢导致误判失败。
+7. app 退出时只停止本次 runtime 自动拉起的服务；启动前已经存在的 Hermes/GPT-SoVITS 不由 app 强制关闭。
+8. runtime preflight 只属于 app/server 启动边界，不下沉到 clients、pipeline 或 DeviceSession。
 
 可手工检查：
 
@@ -164,7 +165,7 @@ DeviceSession 是单设备连接 owner。Gateway 校验第一条 `connect` 后�
 
 DeviceSession 负责：
 
-1. 持有 `device_id / active_session_id / agent_session_key / current_turn_id`。
+1. 持有 `device_id / active_session_id / agent_session_key / current_turn_id`；其中 `active_session_id / current_turn_id` 来自设备上行。
 2. 创建时绑定 `DeviceAudioConfig`，MVP 不提供 `set_audio_config()`。
 3. 发送 `connect_ack`。
 4. 接收并处理 `hello / audio / cancel / end`。
@@ -229,10 +230,23 @@ DeviceSession 必须完成：
 
 规则：
 
-1. 首次有效 `hello` 创建 active session。
-2. 派生 Cloud 内部 `agent_session_key`，只传给 Agent，不下发设备。
-3. 默认触发冷启动问候，生成 `wake_greeting` 音频。
-4. 已 active 时重复 `hello` 只返回 `hello_ack(started=false)`。
+```json
+{
+  "type": "hello",
+  "session_id": "sess_xxx",
+  "cold_start_warmup": true
+}
+```
+
+规则：
+
+1. `session_id` 必填，必须是非空字符串，由设备生成。
+2. 首次有效 `hello` 创建 active session，Cloud 采用设备侧 `session_id`。
+3. 派生 Cloud 内部 `agent_session_key`，只传给 Agent，不下发设备。
+4. 默认触发冷启动问候，生成 `wake_greeting` 音频。
+5. 已 active 且 `session_id` 相同时重复 `hello` 只返回 `hello_ack(started=false)`。
+6. 已 active 但 `session_id` 不同时返回 `session_id_mismatch`。
+7. 缺失或非法 `session_id` 返回 `invalid_hello`。
 
 ### 4.3 audio
 
@@ -241,6 +255,8 @@ DeviceSession 必须完成：
 ```json
 {
   "type": "audio",
+  "session_id": "sess_xxx",
+  "turn_id": "turn_xxx",
   "audio_format": "pcm_s16le",
   "sample_rate": 24000,
   "channels": 1,
@@ -253,14 +269,17 @@ DeviceSession 必须完成：
 规则：
 
 1. 未 `hello` 时返回 `session_not_started`。
-2. voice worker 正忙或已有 pending job 时返回 `voice_pipeline_busy`。
-3. `actual_bytes` 与 binary 长度不一致时返回 `invalid_audio_metadata`。
-4. `audio_format / sample_rate / channels / bits_per_sample` 必须匹配 `DeviceAudioConfig.input`，否则返回 `invalid_audio_metadata`。
-5. audio metadata 后等待 binary 超时或断开时返回 `audio_binary_missing`，不进入 ASR。
-6. ASR 空文本、provider busy、Agent/TTS 错误转成 error JSON。
-7. `tts_provider_busy` 直接结束本轮 turn，由外部决定是否重试。
-8. `recv_loop` 不等待 audio turn 完成，收到 audio 后只投递给 `voice_worker`。
-9. `voice_worker` 正在执行 wake/audio 时，暂停连接 idle timeout，避免长 ASR/Agent/TTS 被误判为空闲。
+2. `turn_id` 必填，必须是非空字符串，由设备生成。
+3. `session_id` 可选；如果提供，必须匹配当前 active session。
+4. voice worker 正忙或已有 pending job 时返回 `voice_pipeline_busy`。
+5. `actual_bytes` 与 binary 长度不一致时返回 `invalid_audio_metadata`。
+6. `audio_format / sample_rate / channels / bits_per_sample` 必须匹配 `DeviceAudioConfig.input`，否则返回 `invalid_audio_metadata`。
+7. audio metadata 后等待 binary 超时或断开时返回 `audio_binary_missing`，不进入 ASR。
+8. audio metadata 被拒绝但设备可能已紧随发送 binary 时，Cloud best-effort 读取并丢弃该 binary，避免下一轮协议流错位。
+9. ASR 空文本、provider busy、Agent/TTS 错误转成 error JSON。
+10. `tts_provider_busy` 直接结束本轮 turn，由外部决定是否重试。
+11. `recv_loop` 不等待 audio turn 完成，收到 audio 后只投递给 `voice_worker`。
+12. `voice_worker` 正在执行 wake/audio 时，暂停连接 idle timeout，避免长 ASR/Agent/TTS 被误判为空闲。
 
 ### 4.4 cancel
 
@@ -299,11 +318,14 @@ DeviceSession 必须完成：
 
 规则：
 
-1. 清空 `active_session_id / agent_session_key / current_turn_id`。
-2. 如当前 turn 正在执行，设置 `VoicePipeline.set_cancel_requested(True)` 并取消 `voice_worker` task。
-3. 发送 `session_ended` event。
-4. idle timeout 或连接替换时，下发 `disconnect` reason。
-5. 关闭 transport。
+1. 设备上行 `end.session_id` 必填，必须匹配当前 active session。
+2. 缺失或非法 `session_id` 返回 `invalid_end`，不结束 session。
+3. `session_id` 不匹配时返回 `session_id_mismatch`，不结束 session。
+4. 合法 `end` 会清空 `active_session_id / agent_session_key / current_turn_id`。
+5. 如当前 turn 正在执行，设置 `VoicePipeline.set_cancel_requested(True)` 并取消 `voice_worker` task。
+6. 发送 `session_ended` event。
+7. idle timeout 或连接替换时，下发 `disconnect` reason。
+8. cleanup 路径下的 `session_ended / disconnect / close` 发送都是 best-effort；发送失败不影响内部清理完成。
 
 ```text
 等待下一条设备消息超时
@@ -329,6 +351,8 @@ MVP event：
 ```json
 {
   "type": "audio_chunk",
+  "session_id": "sess_xxx",
+  "turn_id": "turn_xxx",
   "kind": "reply",
   "audio_format": "pcm_s16le",
   "sample_rate": 24000,
@@ -350,6 +374,9 @@ error JSON 保持最小字段：
 ```
 
 不新增 `recoverable`。`trace_id` 只在上行带入时回显。
+设备可见 `message` 使用稳定短消息；`internal_error` 和 provider 原始异常细节不得透传给设备，详细信息只进入 Cloud 日志。
+
+所有下行 `event / audio_chunk / error / disconnect` 都回显设备侧 `session_id / turn_id`；无法从当前消息或 active session 得到的字段才省略。
 
 云端主动关闭连接前下发 `disconnect`，用于设备区分 idle timeout、连接替换和未来 fatal close：
 
@@ -388,3 +415,10 @@ ASR/Agent/TTS clients
 3. 同一 `device_id` 多连接冲突策略细化。
 4. 连接级限流和 IP 黑名单。
 5. 更细粒度的播放完成确认和播放侧 ACK。
+6. 下行音频流状态协议优化：当前 MVP 保持 `audio_chunk JSON + PCM binary`，每个 PCM binary 前都有自描述 JSON；如果后续 TTS 输出被切成大量小 chunk，JSON 频次成为设备侧解析和内存压力，可升级为 `audio_stream_start + binary* + audio_stream_end`：
+   1. `VoicePipeline` 每次开始下发 wake/reply 音频前，先发送 `audio_stream_start`，携带 `session_id / turn_id / stream_id / kind / text / audio_format / sample_rate / channels / bits_per_sample`。
+   2. `audio_stream_start` 后续连续 PCM binary frame 默认归属该 `stream_id`，不再要求每个 binary 前都附带 `audio_chunk` JSON。
+   3. 结束时发送 `audio_stream_end`，携带 `session_id / turn_id / stream_id / total_bytes / duration_ms`。
+   4. 设备侧必须维护 active audio stream；收到无 active stream 的 binary、stream_id 不匹配、session/turn 已失效时，必须丢弃并报协议错误或结束播放。
+   5. `cancel / end / disconnect / new turn` 必须立即使当前 audio stream 失效，防止旧回复继续播放。
+   6. 该优化属于下一步协议降噪和流式播放优化，不作为当前 MVP 阻塞项。

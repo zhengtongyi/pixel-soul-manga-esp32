@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import socket
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -15,6 +16,8 @@ from cloud_new.clients.tts_client.factory import TtsClientConfig
 
 AUTO_START_DEPS_ENV = "PIXEL_SOUL_APP_AUTO_START_DEPS"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "0.0.0.0"}
+START_WAIT_TIMEOUT_S = 30.0
+START_WAIT_INTERVAL_S = 1.0
 
 
 class RuntimeDependencyError(RuntimeError):
@@ -91,7 +94,7 @@ def prepare_runtime_dependencies(
         # 阶段 2：只有显式允许时才调用启动脚本，避免 app 偷偷改运行环境。
         if auto_start:
             _run_start_script(dependency)
-            ready = _is_port_open(dependency.host, dependency.port)
+            ready = _wait_for_dependency(dependency)
             statuses.append(_status(dependency, ready=ready))
             if ready:
                 started_dependencies.append(dependency)
@@ -194,6 +197,16 @@ def _run_start_script(dependency: RuntimeDependency) -> None:
         raise RuntimeDependencyError(
             f"{dependency.name} start script failed: {dependency.start_script}\n{result.stderr.strip()}"
         )
+
+
+def _wait_for_dependency(dependency: RuntimeDependency) -> bool:
+    deadline = time.monotonic() + START_WAIT_TIMEOUT_S
+    while True:
+        if _is_port_open(dependency.host, dependency.port):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(START_WAIT_INTERVAL_S)
 
 
 def _run_stop_script(dependency: RuntimeDependency) -> None:
