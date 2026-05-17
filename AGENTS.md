@@ -15,7 +15,7 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 - 屏幕：400×300 横屏，1bit 黑白反射屏。
 - 输入：`KEY` + `BOOT_KEY`。
 - UI：LVGL，1bit 原生设计，不依赖灰阶、渐变、阴影、半透明。
-- AI：自研 Pixel Soul Cloud，固件端通过 `CustomCloudAIClient` 对接。
+- AI：自研 Pixel Soul Cloud，云端唯一实现为 `cloud_new`，固件端后续通过 `AIService` / `WsClient` 对接。
 - MVP：`Home / Game / Info` 三主页面 + 全局 `AI Footer / ChatOverlay`。
 
 ## 固件交互基线
@@ -47,9 +47,9 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 4. Button 回调中禁止直接操作 LVGL、页面对象、音频、网络。
 5. Button 回调只允许投递 AppEvent。
 6. LVGL API 只允许在 LVGL/UI Task 中调用。
-7. AI 后端必须通过 `AIClient` 抽象，固件 mock 阶段使用 `MockAIClient`，云端联调阶段使用 `CustomCloudAIClient`。
+7. AI 后端必须通过 `AIService` 统一管理，固件 mock 阶段可使用本地 mock，云端联调阶段通过 `WsClient` 对接 `cloud_new`。
 8. 音频播放、录音、TTS、提示音必须通过 `AudioService` 统一管理。
-9. 唤醒词检测必须通过 `WakeWordService` 统一管理，不得绕过 AudioService 直接抢占麦克风。
+9. 唤醒词和 VAD 必须通过 `sr` 模块统一管理，不得绕过 AudioService 直接抢占麦克风。
 10. 页面不得直接访问底层驱动。
 11. 不得使用整屏复杂 bitmap 作为 UI 主体。
 12. Footer 长文本滚动不强制实现，允许先截断或分段轮播。
@@ -150,36 +150,26 @@ TCP/IP 的验收标准不是"各层单测通过"，而是"数据包从源到目�
 
 ## 测试与运行
 
-Cloud 相关测试和 runtime 默认在 WSL 环境运行。
+固件、ESP-IDF build、组件测试和非 `cloud_new` 任务不默认切到 WSL；后续不再使用 `wsl-auto-runtime` 作为全局运行规则。
 
-旧 `cloud/` 测试：
-
-```bash
-python3 -m unittest discover -s cloud/tests
-```
-
-`cloud_new` 测试优先按子目录运行 unit/mock 测试，避免默认触发真实模型或外部服务：
+仅 `cloud_new` 模块测试使用 WSL `Ubuntu-24.04-PIXEL` 环境。`cloud_new` 是当前唯一云端实现，测试优先按子目录运行 unit/mock 测试，避免默认触发真实模型或外部服务：
 
 ```bash
-python3 -m unittest discover -s cloud_new/tests/agent_client
-python3 -m unittest discover -s cloud_new/tests/asr_client
-python3 -m unittest discover -s cloud_new/tests/tts_client
-python3 -m unittest discover -s cloud_new/tests/pipeline
+wsl -d Ubuntu-24.04-PIXEL -- bash -lc "cd /mnt/d/Tools/ESP-IDF/projects/pixel-soul-manga-esp32 && python3 -m unittest discover -s cloud_new/tests/agent_client"
+wsl -d Ubuntu-24.04-PIXEL -- bash -lc "cd /mnt/d/Tools/ESP-IDF/projects/pixel-soul-manga-esp32 && python3 -m unittest discover -s cloud_new/tests/asr_client"
+wsl -d Ubuntu-24.04-PIXEL -- bash -lc "cd /mnt/d/Tools/ESP-IDF/projects/pixel-soul-manga-esp32 && python3 -m unittest discover -s cloud_new/tests/tts_client"
+wsl -d Ubuntu-24.04-PIXEL -- bash -lc "cd /mnt/d/Tools/ESP-IDF/projects/pixel-soul-manga-esp32 && python3 -m unittest discover -s cloud_new/tests/pipeline"
+wsl -d Ubuntu-24.04-PIXEL -- bash -lc "cd /mnt/d/Tools/ESP-IDF/projects/pixel-soul-manga-esp32 && python3 -m unittest discover -s cloud_new/tests/app"
 ```
 
 如果某个测试需要真实模型、Hermes、GPT-SoVITS 或第三方 API，必须用环境变量显式开启，不得作为默认单元测试依赖。
 
 真实 provider 行为验证不得用 mock 替代。mock 只用于稳定单元测试、编排逻辑和边界场景；凡是验证 ASR/TTS/Agent/Hermes/模型可用性、流式返回粒度、首包延迟、总耗时、音频质量或真实错误码，必须运行对应真实 provider smoke，并在结论中明确写出实际 provider、模型、endpoint 和失败原因。
 
-WSL测试：
-
-```WSL测试
-wsl -d Ubuntu-24.04-PIXEL
-```
-
 ## 文档维护规则
 
-- 完成记录、验证记录和每日记录只能写入 `docs/PROGRESS.md`。
+- 不再维护集中式完成记录文件；完成记录、验证流水和每日流水不再写入项目文档。
+- 需要长期保留的测试产物放入对应 `cloud_new/tests/record/` 子目录；版本级变更写入 `CHANGELOG.md`。
 - `README.md` 只保留项目概况、快速开始、当前版本入口和文档索引。
 - `CHANGELOG.md` 只记录版本级变更，不记录每日流水、构建流水或实机验证流水。
 - 专项文档不得新增短期计划、任务排期、每日完成流水或临时状态流水。

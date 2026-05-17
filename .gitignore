@@ -67,12 +67,6 @@ tools/
 assets/
 firmware/
 
-# ESP-IDF managed/downloaded dependencies
-managed_components/
-
-# Firmware component/smoke tests stay local unless promoted intentionally
-components/test/
-
 # Cloud runtime output
 # Legacy cloud module was removed from the active codebase. Keep any local
 # leftovers, exported configs, or old smoke records out of git.
