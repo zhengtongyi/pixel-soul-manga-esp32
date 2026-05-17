@@ -1,4 +1,0 @@
-[2026-05-11T02:40:23.436+08:00] [INFO] asr_client test run started run_id=run_20260511_024023
-[2026-05-11T02:40:23.450+08:00] [INFO] case_finished smoke_mock result=passed
-[2026-05-11T02:40:38.159+08:00] [INFO] case_finished smoke_qwen3_local_real result=passed
-[2026-05-11T02:40:38.200+08:00] [INFO] asr_client test run finished result=passed

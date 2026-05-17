@@ -58,18 +58,30 @@ build/
 # Python cache
 __pycache__/
 
-# Cloud runtime output
-cloud/.runtime/
-cloud/configs/agent.env
-cloud/reports/
+# Local editor / agent state
+.claude/
+.vscode/
 
-# Local/manual cloud test artifacts
-cloud/tests/agent_test/
-cloud/tests/asr_in/
-cloud/tests/asr_test/
-cloud/tests/session_test/
-cloud/tests/tts_test/
-cloud/tests/tts_outputs/
-cloud/tests/logs/
-cloud/tests/**/*.zip
-cloud/tests/**/*.wav
+# Local scripts, references, and exported firmware artifacts
+tools/
+assets/
+firmware/
+
+# ESP-IDF managed/downloaded dependencies
+managed_components/
+
+# Firmware component/smoke tests stay local unless promoted intentionally
+components/test/
+
+# Cloud runtime output
+# Legacy cloud module was removed from the active codebase. Keep any local
+# leftovers, exported configs, or old smoke records out of git.
+cloud/
+cloud_new/configs/agent.env
+cloud_new/clients/asr_client/asr_client.config.json
+cloud_new/clients/models/
+cloud_new/clients/tts_client/output/
+cloud_new/tests/record/
+
+# Local/manual cloud_new test artifacts
+cloud_new/tests/**/*.zip

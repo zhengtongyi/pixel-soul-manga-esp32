@@ -1,7 +1,0 @@
-{
-  "provider": "alibaba",
-  "default_model": "qwen3.6-flash",
-  "hermes": {
-    "sync_on_init": true
-  }
-}
