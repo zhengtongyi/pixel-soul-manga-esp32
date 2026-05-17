@@ -21,7 +21,7 @@ app 层负责：
 4. 由 `DeviceSession` 拥有连接后续收发，处理 `connect_ack / hello / audio / cancel / end`。
 5. 将 `VoicePipeline` 输出封装成设备协议 JSON/binary 下发。
 6. 保证下行协议不暴露 `agent_session_key`。
-7. 在真实 server 启动前检查本地外部依赖服务是否可用，例如 Hermes gateway 和 GPT-SoVITS API。
+7. 提供真实 WebSocket server 入口；外部服务启动/关闭由 `cloud_new/scripts` 负责。
 
 app 层不负责：
 
@@ -31,7 +31,7 @@ app 层不负责：
 4. 不让 pipeline/provider 拼设备协议 JSON。
 5. 不做输出 buffer、强实时 provider kill 或跨设备复杂调度。
 6. 不在主链路引入 `user_id / profile_id / guest_user_id`。
-7. 不在 provider client、pipeline 或 DeviceSession 内启动外部服务。
+7. 不在 app、provider client、pipeline 或 DeviceSession 内启动/停止 Hermes、GPT-SoVITS 等外部服务。
 
 ## 2. WebSocket server 业务需求
 
@@ -58,25 +58,22 @@ server 不负责：
 python3 -m pip install websockets
 ```
 
-### 2.1 runtime preflight
+### 2.1 本地启动/关闭脚本
 
-真实 server 启动前必须检查当前配置依赖的本地外部服务：
+真实 server 的本地依赖由 `cloud_new/scripts` 管理，不进入 Python app 层：
 
-1. Agent 使用本地 Hermes/OpenAI-compatible endpoint 时，检查 `127.0.0.1:8645`。
-2. TTS 使用 `gpt_sovits_api` 时，检查 `127.0.0.1:9880`。
-3. 服务未启动时默认 fail fast，避免第一次设备请求才暴露 `ConnectionRefusedError`。
-4. 开发环境允许设置 `PIXEL_SOUL_APP_AUTO_START_DEPS=1`，由 app runtime 调用 `cloud_new/scripts` 下的启动脚本。
-5. Hermes 实例名来自 Agent config 的 `hermes.profile`，例如 `deepseek-v4-flash`；runtime 通过 `HERMES_PROFILE` 传给 Hermes CLI 脚本。
-6. 自动启动脚本成功返回后，runtime 需要短时间等待并重试端口检查，避免服务启动慢导致误判失败。
-7. app 退出时只停止本次 runtime 自动拉起的服务；启动前已经存在的 Hermes/GPT-SoVITS 不由 app 强制关闭。
-8. runtime preflight 只属于 app/server 启动边界，不下沉到 clients、pipeline 或 DeviceSession。
+1. `start_hermes_gateway.sh / stop_hermes_gateway.sh` 负责 Hermes gateway。
+2. `start_gpt_sovits_api.sh / stop_gpt_sovits_api.sh` 负责 GPT-SoVITS API。
+3. `start_cloud_new.sh` 串行启动 Hermes、GPT-SoVITS，再前台等待 cloud_new WebSocket server。
+4. `stop_cloud_new.sh` 串行停止 cloud_new server、GPT-SoVITS、Hermes。
+5. 脚本必须写 PID 文件，并在启动/停止后检查进程和端口状态。
+6. app 层不负责自动拉起或关闭外部服务。
 
-可手工检查：
+本地开发入口：
 
 ```bash
-bash cloud_new/scripts/check_cloud_new_runtime.sh
-HERMES_PROFILE=deepseek-v4-flash bash cloud_new/scripts/start_hermes_gateway.sh
-HERMES_PROFILE=deepseek-v4-flash bash cloud_new/scripts/stop_hermes_gateway.sh
+bash cloud_new/scripts/start_cloud_new.sh
+bash cloud_new/scripts/stop_cloud_new.sh
 ```
 
 ## 3. Gateway 业务需求

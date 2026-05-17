@@ -8,7 +8,6 @@
 cloud_new/app/
   __init__.py
   server.py
-  runtime.py
   factory.py
   gateway.py
   device_session.py
@@ -19,11 +18,11 @@ cloud_new/app/
 职责边界：
 
 1. `server.py` 只做真实 WebSocket server 入口和 frame 适配。
-2. `runtime.py` 只做真实 server 启动前的本地依赖检查和可选脚本启动。
-3. `gateway.py` 只做入口握手，代码应保持短小。
-4. `device_session.py` 拥有单设备连接，处理 `connect_ack / hello / audio / cancel / end`。
-5. `factory.py` 只负责把 provider clients、`VoicePipeline`、`DeviceSession`、`Gateway` 串起来。
-6. `__init__.py` 暴露 app 层对外 API。
+2. `gateway.py` 只做入口握手，代码应保持短小。
+3. `device_session.py` 拥有单设备连接，处理 `connect_ack / hello / audio / cancel / end`。
+4. `factory.py` 只负责把 provider clients、`VoicePipeline`、`DeviceSession`、`Gateway` 串起来。
+5. `__init__.py` 暴露 app 层对外 API。
+6. `cloud_new/scripts` 负责本地 Hermes、GPT-SoVITS、cloud_new server 启动/关闭。
 
 MVP 不新增：
 
@@ -67,63 +66,54 @@ await run_server(gateway, host="0.0.0.0", port=8765)
 规则：
 
 1. `run_server()` 只监听连接并把 connection 交给 `Gateway`。
-2. `main()` 先执行 `ensure_runtime_dependencies()`，再使用 `create_gateway_from_config_files()` 创建 Gateway。
+2. `main()` 使用 `create_gateway_from_config_files()` 创建 Gateway，然后启动 server。
 3. server 不处理 `connect / hello / audio / cancel / end` 业务语义。
 4. server 不直接调用 ASR / Agent / TTS provider。
 5. 当前不做 TLS、认证、限流、健康检查和 provider shutdown。
+6. server 不启动或停止 Hermes / GPT-SoVITS。
 
-## 3. runtime 设计
+## 3. 本地启动/关闭脚本设计
 
-`runtime.py` 是 app 启动边界的 preflight，不参与设备协议，不创建 provider client，不进入 pipeline 主链路。
+Hermes、GPT-SoVITS 和 cloud_new server 的本地进程管理放在 `cloud_new/scripts`，不进入 app Python 代码。这样 app 层只保留设备协议和 WebSocket 入口，进程管理由 bash 脚本显式完成。
 
-### 3.1 prepare_runtime_dependencies
-
-```python
-runtime = prepare_runtime_dependencies()
-try:
-    gateway = create_gateway_from_config_files()
-    asyncio.run(run_server(gateway))
-finally:
-    runtime.close()
-```
-
-流程：
-
-1. 读取现有 Agent/TTS client 配置。
-2. 如果 Agent 指向本地 Hermes/OpenAI-compatible endpoint，检查 `host:port`，当前默认是 `127.0.0.1:8645`。
-3. 如果 Agent config 包含 `hermes.profile`，把该值作为 `HERMES_PROFILE` 传给 Hermes CLI 脚本，例如 `deepseek-v4-flash`。
-4. 如果 TTS provider 是 `gpt_sovits_api`，检查配置 URL，当前默认是 `127.0.0.1:9880`。
-5. 端口已监听时直接返回，不记录为本次 app 自动启动的服务。
-6. 端口未监听且 `PIXEL_SOUL_APP_AUTO_START_DEPS=1` 时，调用对应启动脚本，并在短时间内重试端口检查。
-7. 端口仍不可用时抛 `RuntimeDependencyError`，server 不启动。
-8. `RuntimeDependencyManager.close()` 只按反向顺序停止本次自动拉起的服务。
-
-约束：
-
-1. 默认不自动启动外部服务，避免 app 隐式改变本机运行状态。
-2. 只检查本地地址：`127.0.0.1 / localhost / ::1 / 0.0.0.0`。
-3. 远程 provider endpoint 不由 app runtime 做端口探测。
-4. clients 仍只负责 provider 请求，不负责启动/停止服务。
-5. 如果 gateway 创建失败或 server 运行异常，`main()` 仍必须进入 `runtime.close()`，避免自动拉起的服务残留。
-
-### 3.2 scripts
-
-本地开发可直接使用脚本：
+脚本入口：
 
 ```bash
-bash cloud_new/scripts/check_cloud_new_runtime.sh
-PIXEL_SOUL_APP_AUTO_START_DEPS=1 bash cloud_new/scripts/check_cloud_new_runtime.sh
 HERMES_PROFILE=deepseek-v4-flash bash cloud_new/scripts/start_hermes_gateway.sh
 HERMES_PROFILE=deepseek-v4-flash bash cloud_new/scripts/stop_hermes_gateway.sh
 bash cloud_new/scripts/start_gpt_sovits_api.sh
 bash cloud_new/scripts/stop_gpt_sovits_api.sh
+bash cloud_new/scripts/start_cloud_new.sh
+bash cloud_new/scripts/stop_cloud_new.sh
 ```
+
+启动顺序：
+
+1. `start_cloud_new.sh` 检查当前 WSL 实例，默认要求 `Ubuntu-24.04-PIXEL`。
+2. 串行启动 Hermes gateway，默认 profile 是 `deepseek-v4-flash`，默认端口是 `8645`。
+3. 串行启动 GPT-SoVITS API，默认源码目录是 `$HOME/ai/GPT-SoVITS`，默认端口是 `9880`。
+4. 启动 `python3 -m cloud_new.app.server`，写 PID 文件，并在当前终端前台等待。
+5. 收到 `INT / TERM / EXIT` 时，按 server -> GPT-SoVITS -> Hermes 顺序清理。
+
+停止顺序：
+
+1. `stop_cloud_new.sh` 先停止 cloud_new server。
+2. 再停止 GPT-SoVITS API。
+3. 最后停止 Hermes gateway。
+4. 每个 stop 脚本优先使用 PID 文件，只兜底停止明确匹配的托管进程。
+
+约束：
+
+1. app / server / factory 不负责启动、停止或探测外部服务进程。
+2. provider client 只负责 provider 请求，不拥有 provider 服务生命周期。
+3. 脚本必须检查 PID 和端口状态，启动失败时清理本次脚本残留进程。
+4. 本轮不引入 systemd、supervisor、Docker 或 Windows wrapper。
 
 ## 4. Gateway 设计
 
 Gateway 是框架无关的核心入口，不绑定 `websockets / FastAPI / aiohttp`。
 
-### 3.1 运行期对象
+### 4.1 运行期对象
 
 ```python
 sessions: dict[str, DeviceSession]
@@ -131,7 +121,7 @@ sessions: dict[str, DeviceSession]
 
 `sessions` 只记录当前进程内活跃连接，不做持久化。
 
-### 3.2 GatewayWebSocket
+### 4.2 GatewayWebSocket
 
 `GatewayWebSocket` 只要求最小 JSON/binary 收发能力，真实 WebSocket 框架后续在外层适配：
 
@@ -144,7 +134,7 @@ class GatewayWebSocket(Protocol):
     async def close(self) -> None: ...
 ```
 
-### 3.3 Gateway 主流程
+### 4.3 Gateway 主流程
 
 伪代码：
 
@@ -187,7 +177,7 @@ Gateway 读取第一条 `connect` 后，不再读取该连接上的普通业务�
 4. 新 session 创建失败时，旧 session 继续保留。
 5. `finally` 清理时必须使用 identity guard，避免旧 session 延迟结束误删新 session。
 
-### 3.4 Gateway 校验
+### 4.4 Gateway 校验
 
 `device_id` 固定使用 `device_aabbccddeeff` 格式：`device_` 前缀 + 12 位小写十六进制 MAC。
 
@@ -199,7 +189,7 @@ Gateway 读取第一条 `connect` 后，不再读取该连接上的普通业务�
 - input/output `channels`: `1`
 - input/output `bits_per_sample`: `16`
 
-### 3.5 Gateway 错误
+### 4.5 Gateway 错误
 
 Gateway 只处理入口错误：
 
@@ -225,7 +215,7 @@ Gateway error JSON 使用最小结构：
 
 `DeviceSession` 的设计目标是让业务路径线性、直观，async 只保留在 WebSocket I/O 和现有 provider 边界。
 
-### 4.1 DeviceWebSocketTransport
+### 5.1 DeviceWebSocketTransport
 
 `DeviceSession` 不依赖具体 WebSocket 库。Transport 暴露最小 async I/O：
 
@@ -238,7 +228,7 @@ class DeviceWebSocketTransport(Protocol):
     async def close(self) -> None: ...
 ```
 
-### 4.2 Public API
+### 5.2 Public API
 
 ```python
 session = DeviceSession(
@@ -260,7 +250,7 @@ snapshot = session.snapshot()
 4. `run()` 内部循环接收并处理该设备消息。
 5. 结果通过 transport 立即发送。
 
-### 4.3 DeviceAudioConfig
+### 5.3 DeviceAudioConfig
 
 `DeviceAudioConfig` 是连接创建时绑定的音频能力配置。DeviceSession 后续收到的 audio metadata 必须与它匹配。
 
@@ -280,7 +270,7 @@ class DeviceAudioConfig:
 
 MVP 不提供运行期 `set_audio_config()`。
 
-### 4.4 任务模型
+### 5.4 任务模型
 
 DeviceSession 使用两个协程任务，业务形态接近“接收线程 + 语音工作线程”，实现上仍是 `asyncio.Task`：
 
@@ -303,7 +293,7 @@ DeviceSession.run()
 6. `cancel` 触发 `set_cancel_requested(True)`，取消当前 worker task 后重启常驻 worker，并保留 active session。
 7. `end / disconnect / idle timeout` 触发 `set_cancel_requested(True)`，取消 worker task 并关闭连接；取消路径由 DeviceSession 收口，不向设备暴露内部 `CancelledError`。
 
-### 4.5 主循环
+### 5.5 主循环
 
 `connect` 已由 Gateway 读取和校验，DeviceSession 只负责确认本次连接并发送 `connect_ack`：
 
@@ -368,7 +358,7 @@ async def run(connect_payload):
 3. `agent_session_key` 仍由 Cloud 内部根据 `device_id + session_id` 派生。
 4. 重复 hello 的 `session_id` 必须与 active session 相同，否则返回 `session_id_mismatch`。
 
-### 4.6 turn 处理
+### 5.6 turn 处理
 
 ```text
 audio metadata + binary
@@ -401,7 +391,7 @@ await pipeline.run_text_turn(..., send_chunk=send_chunk)
 5. audio turn 执行期间 `recv_loop` 仍继续读取同设备消息，因此 `end` 可以及时取消当前 voice job。
 6. audio metadata 在读取 binary 前被拒绝时，DeviceSession best-effort drain 紧随的一帧 binary，避免下一轮 `recv_json()` 读到残留音频帧。
 
-### 4.7 错误边界
+### 5.7 错误边界
 
 DeviceSession 负责：
 
@@ -424,7 +414,7 @@ DeviceSession 不负责：
 
 设备侧 error `message` 只使用稳定短消息。`internal_error`、provider 原始异常、模型栈信息、URL、token 等详细信息只进入 Cloud 日志。
 
-### 4.8 cancel、打断与关闭
+### 5.8 cancel、打断与关闭
 
 当前 MVP 的打断是 best-effort，不强杀本地模型推理。`cancel` 只取消当前 turn 或播放等待，不结束 active session；`end / disconnect / idle timeout` 会结束 active session 并关闭连接。
 
@@ -469,7 +459,7 @@ end / disconnect / idle timeout
 6. 设备上行 `end.session_id` 必须匹配当前 active session；否则不执行 cleanup。
 7. cleanup 发送失败不影响内部状态和 worker 清理完成。
 
-### 4.9 后续协议降噪优化
+### 5.9 后续协议降噪优化
 
 当前 MVP 下行音频保持 `audio_chunk JSON + PCM binary`：每个 PCM binary 前都有一条自描述 JSON，便于设备侧无状态校验 `session_id / turn_id / kind / audio_format / bytes_len`。
 

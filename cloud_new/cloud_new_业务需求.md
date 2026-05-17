@@ -142,7 +142,19 @@ audio -> ASR -> pre_agent_router -> Agent stream -> TTS -> PCM chunk
 - 发送或记录 `session_ended`。
 - 清理 `active_session_id / agent_session_key / current_turn_id`。
 
-### 2.9 真实 smoke
+### 2.9 本地启动/关闭
+
+本地开发和真实 smoke 前，开发者通过脚本显式启动/关闭 cloud_new 依赖服务。
+
+场景结果：
+
+- `start_cloud_new.sh` 串行启动 Hermes gateway、GPT-SoVITS API，再启动 cloud_new WebSocket server。
+- cloud_new server 在当前终端前台等待，便于查看日志和用 `Ctrl+C` 停止。
+- `stop_cloud_new.sh` 按 cloud_new server、GPT-SoVITS、Hermes 的顺序停止服务。
+- 每个脚本使用 PID 文件和端口检查确认启动/关闭结果。
+- app 层不自动启动或停止 Hermes / GPT-SoVITS。
+
+### 2.10 真实 smoke
 
 在开发和发版前，`cloud_new` 需要用真实 provider 做少量 smoke，确认：
 

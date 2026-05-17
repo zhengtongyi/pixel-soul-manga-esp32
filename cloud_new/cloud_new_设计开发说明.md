@@ -9,6 +9,7 @@ clients
   -> pipeline
   -> app
   -> server
+scripts
 tests
 ```
 
@@ -75,7 +76,29 @@ tests
 |---|---|
 | [app/app_设计开发说明.md](./app/app_设计开发说明.md) | server 入口和 transport 适配 |
 
-### 1.5 tests
+### 1.5 scripts
+
+职责：
+
+1. 管理本地开发进程启动/关闭。
+2. 串行启动 Hermes gateway、GPT-SoVITS API、cloud_new WebSocket server。
+3. 按 PID 文件和端口状态确认进程启动/关闭结果。
+4. 不进入设备协议、pipeline 编排或 provider client 实现。
+
+主要入口：
+
+```bash
+bash cloud_new/scripts/start_cloud_new.sh
+bash cloud_new/scripts/stop_cloud_new.sh
+```
+
+约束：
+
+1. app / server / factory 不自动启动或停止外部服务。
+2. 单项脚本只停止明确由脚本管理或命令行匹配的进程。
+3. 当前脚本只面向 WSL `Ubuntu-24.04-PIXEL` 内 bash 使用。
+
+### 1.6 tests
 
 职责：
 
@@ -108,14 +131,15 @@ connect
 2. `pipeline` 不知道 WebSocket。
 3. `app` 不直接调用 provider raw API。
 4. `server` 不处理业务语义。
-5. `tests` 默认不用真实 provider 代替结论。
-6. `cancel` 只取消当前 turn/播放等待，`end` 才结束 active session。
-7. 云端主动关闭连接使用 `disconnect(reason=...)` 下发原因。
-8. `session_id / turn_id` 由设备生成，Cloud 只校验、采用和回显。
-9. `end.session_id` 必须匹配当前 active session，避免迟到 end 误关当前连接。
-10. 断线 cleanup 的下行发送使用 best-effort；内部状态和 worker 清理必须完成。
-11. 设备可见错误不透传 provider 原始异常细节。
-12. 非法 audio metadata 后会 best-effort 丢弃紧随 binary，避免协议流错位。
+5. `scripts` 只管理本地进程，不进入 app 业务主线。
+6. `tests` 默认不用真实 provider 代替结论。
+7. `cancel` 只取消当前 turn/播放等待，`end` 才结束 active session。
+8. 云端主动关闭连接使用 `disconnect(reason=...)` 下发原因。
+9. `session_id / turn_id` 由设备生成，Cloud 只校验、采用和回显。
+10. `end.session_id` 必须匹配当前 active session，避免迟到 end 误关当前连接。
+11. 断线 cleanup 的下行发送使用 best-effort；内部状态和 worker 清理必须完成。
+12. 设备可见错误不透传 provider 原始异常细节。
+13. 非法 audio metadata 后会 best-effort 丢弃紧随 binary，避免协议流错位。
 
 ## 3. 设计原则
 

@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from typing import Any
 
 from cloud_new.app.factory import create_gateway_from_config_files
 from cloud_new.app.gateway import Gateway
-from cloud_new.app.runtime import prepare_runtime_dependencies
 
 
 class WebSocketTransport:
@@ -76,12 +76,10 @@ async def run_server(gateway: Gateway, *, host: str = "0.0.0.0", port: int = 876
 
 
 def main() -> None:
-    runtime = prepare_runtime_dependencies()
-    try:
-        gateway = create_gateway_from_config_files()
-        asyncio.run(run_server(gateway))
-    finally:
-        runtime.close()
+    gateway = create_gateway_from_config_files()
+    host = os.environ.get("CLOUD_NEW_HOST", "0.0.0.0")
+    port = int(os.environ.get("CLOUD_NEW_PORT", "8765"))
+    asyncio.run(run_server(gateway, host=host, port=port))
 
 
 if __name__ == "__main__":
