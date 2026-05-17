@@ -24,9 +24,9 @@ typedef enum {
 typedef struct {
     button_id_t id;
     button_action_t action;
-} button_event_t;
+} button_service_event_t;
 
-typedef void (*button_service_event_cb_t)(const button_event_t *event, void *ctx);
+typedef void (*button_service_event_cb_t)(const button_service_event_t *event, void *ctx);
 
 esp_err_t button_service_init(button_service_event_cb_t event_cb, void *ctx);
 const char *button_action_to_str(button_action_t action);

@@ -52,6 +52,7 @@ esp_err_t time_service_start(void);
 esp_err_t time_service_on_network_connected(void);
 void time_service_on_network_disconnected(void);
 
+void time_service_refresh_snapshot(void);
 void time_service_get_snapshot(time_snapshot_t *out);
 bool time_service_is_valid(void);
 

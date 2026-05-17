@@ -15,6 +15,7 @@ idf_component_register(
         "src/app_ui/game/app_game_event.c"
         "src/app_ui/chat/app_chat_overlay_event.c"
         "src/app_ui/fonts/pixel_soul_cn_16.c"
+        "src/app_ui/fonts/pixel_soul_cn_chat_16.c"
         "src/app_ui/fonts/pixel_soul_cn_20.c"
         "src/app_ui/fonts/pixel_soul_cn_24.c"
         "src/app_ui/fonts/pixel_soul_ai_icon_26.c"

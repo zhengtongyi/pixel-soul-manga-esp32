@@ -302,18 +302,27 @@ esp_err_t time_service_start(void)
 
 esp_err_t time_service_on_network_connected(void)
 {
+    esp_err_t ret;
+
     if (!s_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
 
     if (s_sntp_started) {
+        /* Wi-Fi 重连后主动 restart SNTP，请求尽快重新同步时间。 */
+        ret = esp_netif_sntp_start();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "SNTP restart failed: %s", esp_err_to_name(ret));
+            return ret;
+        }
+        ESP_LOGI(TAG, "SNTP restart requested");
         return ESP_OK;
     }
 
     esp_sntp_config_t config = ESP_NETIF_SNTP_DEFAULT_CONFIG(SERVICE_TIME_SNTP_SERVER);
     config.sync_cb = sntp_sync_cb;
 
-    esp_err_t ret = esp_netif_sntp_init(&config);
+    ret = esp_netif_sntp_init(&config);
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "SNTP init failed: %s", esp_err_to_name(ret));
         return ret;
@@ -328,6 +337,23 @@ esp_err_t time_service_on_network_connected(void)
 void time_service_on_network_disconnected(void)
 {
     // do not clear system time, do not read RTC, do not deinit SNTP
+}
+
+void time_service_refresh_snapshot(void)
+{
+    time_sync_source_t source = TIME_SYNC_SOURCE_NONE;
+
+    if (!s_initialized) {
+        return;
+    }
+
+    if (s_lock != NULL) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        source = s_snapshot.sync_source;
+        xSemaphoreGive(s_lock);
+    }
+
+    build_snapshot_from_system_time(source);
 }
 
 void time_service_get_snapshot(time_snapshot_t *out)

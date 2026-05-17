@@ -7,6 +7,7 @@
 #include "esp_log.h"
 
 LV_FONT_DECLARE(pixel_soul_cn_16);
+LV_FONT_DECLARE(pixel_soul_cn_chat_16);
 
 #define FOOTER_BAR_X                 6
 #define FOOTER_BAR_W                 388
@@ -83,6 +84,13 @@ static lv_obj_t *footer_create_plain(lv_obj_t *parent)
 static void footer_apply_font(lv_obj_t *label, lv_color_t color)
 {
     lv_obj_set_style_text_font(label, &pixel_soul_cn_16, 0);
+    lv_obj_set_style_text_color(label, color, 0);
+}
+
+static void footer_apply_ai_text_font(lv_obj_t *label, lv_color_t color)
+{
+    /* AI 回复是动态中文，使用独立常用字库，避免静态 UI 裁剪字库缺字。 */
+    lv_obj_set_style_text_font(label, &pixel_soul_cn_chat_16, 0);
     lv_obj_set_style_text_color(label, color, 0);
 }
 
@@ -210,7 +218,7 @@ static void footer_render_ai_text_unlocked(const char *text)
     lv_obj_set_pos(label, 10, 10);
     lv_obj_set_size(label, FOOTER_BAR_W - 20, 22);
     lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    footer_apply_font(label, lv_color_black());
+    footer_apply_ai_text_font(label, lv_color_black());
 }
 
 static void footer_render_default_locked(void)

@@ -1,21 +1,4 @@
-idf_component_register(
-    SRCS
-        "src/button_service.c"
-        "src/network_service.c"
-        "src/network_types.c"
-        "src/sensor_service.c"
-        "src/sensor_types.c"
-        "src/time_service.c"
-        "src/time_types.c"
-        "src/audio_service.c"
-        "src/network/network_storage.c"
-        "src/network/network_dns.c"
-        "src/network/network_portal.c"
-        "src/network/network_portal_page.c"
-    INCLUDE_DIRS
-        "include"
-        "src/network"
-    REQUIRES
+set(SERVICE_REQUIRES
         bsp
         esp_common
         esp_event
@@ -29,4 +12,32 @@ idf_component_register(
         lwip
         nvs_flash
         freertos
+        tcp_transport
+        espressif__esp-sr
+)
+
+idf_component_register(
+    SRCS
+        "src/button_service.c"
+        "src/network_service.c"
+        "src/network_types.c"
+        "src/sensor_service.c"
+        "src/sensor_types.c"
+        "src/time_service.c"
+        "src/time_types.c"
+        "src/audio_service.c"
+        "src/ai_service.c"
+        "src/sr_service.c"
+        "src/cloud_protocol.c"
+        "src/cloud_transport.c"
+        "src/ws_client.c"
+        "src/network/network_storage.c"
+        "src/network/network_dns.c"
+        "src/network/network_portal.c"
+        "src/network/network_portal_page.c"
+    INCLUDE_DIRS
+        "include"
+        "src/network"
+    REQUIRES
+        ${SERVICE_REQUIRES}
 )

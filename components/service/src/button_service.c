@@ -17,7 +17,7 @@ static void *s_event_ctx;
 
 static void post_button_event(button_id_t id, button_action_t action)
 {
-    button_event_t event = {
+    button_service_event_t event = {
         .id = id,
         .action = action,
     };
@@ -96,11 +96,13 @@ static void boot_double_click_cb(void *button_handle, void *usr_data)
     post_button_event(BUTTON_ID_BOOT, BUTTON_ACTION_DOUBLE_CLICK);
 }
 
-static esp_err_t create_gpio_button(int gpio_num, button_handle_t *out_button)
+static esp_err_t create_gpio_button(int gpio_num,
+                                    uint16_t short_press_time_ms,
+                                    button_handle_t *out_button)
 {
     const button_config_t button_cfg = {
         .long_press_time = SERVICE_BUTTON_LONG_PRESS_MS,
-        .short_press_time = SERVICE_BUTTON_SHORT_PRESS_MS,
+        .short_press_time = short_press_time_ms,
     };
     const button_gpio_config_t gpio_cfg = {
         .gpio_num = gpio_num,
@@ -117,13 +119,18 @@ esp_err_t button_service_init(button_service_event_cb_t event_cb, void *ctx)
     s_event_cb = event_cb;
     s_event_ctx = ctx;
 
-    esp_err_t ret = create_gpio_button(SERVICE_GPIO_KEY, &s_key_button);
+    esp_err_t ret = create_gpio_button(SERVICE_GPIO_KEY,
+                                       SERVICE_BUTTON_SHORT_PRESS_MS,
+                                       &s_key_button);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "create KEY failed: %s", esp_err_to_name(ret));
         return ret;
     }
 
-    ret = create_gpio_button(SERVICE_GPIO_BOOT_KEY, &s_boot_button);
+    /* BOOT 需要等待双击窗口；KEY 仍保留较短窗口以保证游戏响应。 */
+    ret = create_gpio_button(SERVICE_GPIO_BOOT_KEY,
+                             SERVICE_BUTTON_DOUBLE_CLICK_MS,
+                             &s_boot_button);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "create BOOT failed: %s", esp_err_to_name(ret));
         return ret;

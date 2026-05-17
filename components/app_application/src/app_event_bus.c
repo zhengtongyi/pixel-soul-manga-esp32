@@ -102,6 +102,18 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "APP_EVENT_AI_DONE";
     case APP_EVENT_AI_ERROR:
         return "APP_EVENT_AI_ERROR";
+    case APP_EVENT_AI_WAKE_WORD:
+        return "APP_EVENT_AI_WAKE_WORD";
+    case APP_EVENT_AI_SPEECH_START:
+        return "APP_EVENT_AI_SPEECH_START";
+    case APP_EVENT_AI_SPEECH_END:
+        return "APP_EVENT_AI_SPEECH_END";
+    case APP_EVENT_AI_INTERRUPT:
+        return "APP_EVENT_AI_INTERRUPT";
+    case APP_EVENT_AI_SR_TIMEOUT:
+        return "APP_EVENT_AI_SR_TIMEOUT";
+    case APP_EVENT_AI_SR_ERROR:
+        return "APP_EVENT_AI_SR_ERROR";
 
     case APP_EVENT_AUDIO_PLAY_DONE:
         return "APP_EVENT_AUDIO_PLAY_DONE";
