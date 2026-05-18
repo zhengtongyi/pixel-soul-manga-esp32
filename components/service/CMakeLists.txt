@@ -31,6 +31,7 @@ idf_component_register(
         "src/time/pcf85063.c"
         "src/audio/audio_codec.c"
         "src/ai_service.c"
+        "src/ai_service_worker.c"
         "src/sr_service.c"
         "src/cloud_protocol.c"
         "src/cloud_transport.c"
