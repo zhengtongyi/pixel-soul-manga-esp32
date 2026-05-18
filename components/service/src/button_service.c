@@ -75,6 +75,14 @@ static void key_long_press_hold_cb(void *button_handle, void *usr_data)
     post_button_event(BUTTON_ID_KEY, BUTTON_ACTION_LONG_HOLD);
 }
 
+static void key_long_press_up_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    ESP_LOGI(TAG, "KEY long press up cb");
+    post_button_event(BUTTON_ID_KEY, BUTTON_ACTION_LONG_RELEASE);
+}
+
 static void boot_single_click_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
@@ -98,10 +106,11 @@ static void boot_double_click_cb(void *button_handle, void *usr_data)
 
 static esp_err_t create_gpio_button(int gpio_num,
                                     uint16_t short_press_time_ms,
+                                    uint16_t long_press_time_ms,
                                     button_handle_t *out_button)
 {
     const button_config_t button_cfg = {
-        .long_press_time = SERVICE_BUTTON_LONG_PRESS_MS,
+        .long_press_time = long_press_time_ms,
         .short_press_time = short_press_time_ms,
     };
     const button_gpio_config_t gpio_cfg = {
@@ -121,6 +130,7 @@ esp_err_t button_service_init(button_service_event_cb_t event_cb, void *ctx)
 
     esp_err_t ret = create_gpio_button(SERVICE_GPIO_KEY,
                                        SERVICE_BUTTON_SHORT_PRESS_MS,
+                                       SERVICE_KEY_LONG_PRESS_MS,
                                        &s_key_button);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "create KEY failed: %s", esp_err_to_name(ret));
@@ -130,6 +140,7 @@ esp_err_t button_service_init(button_service_event_cb_t event_cb, void *ctx)
     /* BOOT 需要等待双击窗口；KEY 仍保留较短窗口以保证游戏响应。 */
     ret = create_gpio_button(SERVICE_GPIO_BOOT_KEY,
                              SERVICE_BUTTON_DOUBLE_CLICK_MS,
+                             SERVICE_BUTTON_LONG_PRESS_MS,
                              &s_boot_button);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "create BOOT failed: %s", esp_err_to_name(ret));
@@ -139,6 +150,7 @@ esp_err_t button_service_init(button_service_event_cb_t event_cb, void *ctx)
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_SINGLE_CLICK, NULL, key_single_click_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_START, NULL, key_long_press_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_HOLD, NULL, key_long_press_hold_cb, NULL));
+    ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_UP, NULL, key_long_press_up_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_SINGLE_CLICK, NULL, boot_single_click_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_LONG_PRESS_START, NULL, boot_long_press_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_boot_button, BUTTON_DOUBLE_CLICK, NULL, boot_double_click_cb, NULL));
@@ -160,6 +172,8 @@ const char *button_action_to_str(button_action_t action)
         return "LONG_PRESS";
     case BUTTON_ACTION_LONG_HOLD:
         return "LONG_HOLD";
+    case BUTTON_ACTION_LONG_RELEASE:
+        return "LONG_RELEASE";
     case BUTTON_ACTION_VERY_LONG_PRESS:
         return "VERY_LONG_PRESS";
     default:

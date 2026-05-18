@@ -48,6 +48,13 @@ void app_chat_overlay_controller_close(void)
     close_ai_footer("close");
 }
 
+void app_chat_overlay_controller_show_idle(const char *text)
+{
+    s_active = true;
+    app_footer_bar_set_ai_state(FOOTER_MODE_AI_IDLE,
+                                text != NULL && text[0] != '\0' ? text : "AI IDLE");
+}
+
 void app_chat_overlay_controller_show_thinking(const char *text)
 {
     s_active = true;

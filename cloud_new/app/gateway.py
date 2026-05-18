@@ -11,6 +11,8 @@ _OUTPUT_AUDIO_FORMATS = {"pcm_s16le"}
 _SAMPLE_RATES = {16000, 24000, 48000}
 _CHANNELS = {1}
 _BITS_PER_SAMPLE = {16}
+_MIN_GAIN_DB = -24
+_MAX_GAIN_DB = 24
 
 
 class GatewayWebSocket(Protocol):
@@ -136,6 +138,7 @@ def _parse_stream_config(payload: object, *, allowed_formats: set[str], payload_
         sample_rate=_required_int_in(payload, "sample_rate", _SAMPLE_RATES),
         channels=_required_int_in(payload, "channels", _CHANNELS),
         bits_per_sample=_required_int_in(payload, "bits_per_sample", _BITS_PER_SAMPLE),
+        gain_db=_optional_int_range(payload, "gain_db", _MIN_GAIN_DB, _MAX_GAIN_DB, default=0),
     )
 
 
@@ -166,6 +169,13 @@ def _required_int_in(payload: dict[object, object], name: str, allowed_values: s
     if type(value) is not int or value not in allowed_values:
         allowed = "/".join(str(item) for item in sorted(allowed_values))
         raise ValueError(f"{name} must be one of {allowed}")
+    return value
+
+
+def _optional_int_range(payload: dict[object, object], name: str, min_value: int, max_value: int, *, default: int) -> int:
+    value = payload.get(name, default)
+    if type(value) is not int or value < min_value or value > max_value:
+        raise ValueError(f"{name} must be an integer from {min_value} to {max_value}")
     return value
 
 

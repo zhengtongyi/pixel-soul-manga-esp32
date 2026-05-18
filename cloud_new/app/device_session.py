@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -30,6 +31,10 @@ _PUBLIC_ERROR_MESSAGES = {
 }
 
 
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
+
+
 @dataclass(frozen=True)
 class DeviceAudioStreamConfig:
     """单向音频能力；connect 会分别上报 input/output。"""
@@ -38,6 +43,7 @@ class DeviceAudioStreamConfig:
     sample_rate: int = 16000
     channels: int = 1
     bits_per_sample: int = 16
+    gain_db: int = 0
 
 
 @dataclass(frozen=True)
@@ -393,9 +399,16 @@ class DeviceSession:
         self._voice_jobs.put_nowait(_VoiceJob(kind="wake", trace_id=trace_id))
 
     async def _run_audio_turn(self, audio: AudioTurnInput, turn_id: str) -> None:
+        turn_started = time.monotonic()
         # 阶段 1：ASR 后先做本地控制词路由，控制类文本不进入 Agent/TTS。
         try:
             transcript = await self._pipeline.transcribe_audio(audio)
+            _LOG.info(
+                "audio turn transcript turn_id=%s asr_ms=%s transcript=%s",
+                turn_id,
+                _elapsed_ms(turn_started),
+                transcript,
+            )
             route = route_pre_agent_text(transcript)
             if not route.should_call_agent:
                 await self._send_event(
@@ -409,10 +422,16 @@ class DeviceSession:
                         "user_text": route.user_text,
                     },
                 )
+                await self._send_turn_done_if_active(turn_id, audio.trace_id, turn_started)
                 return
 
             async def send_chunk(chunk: PipelineAudioChunk) -> None:
-                await self._send_chunk_if_active(chunk, turn_id=turn_id, trace_id=audio.trace_id)
+                await self._send_chunk_if_active(
+                    chunk,
+                    turn_id=turn_id,
+                    trace_id=audio.trace_id,
+                    turn_elapsed_ms=_elapsed_ms(turn_started),
+                )
 
             # 阶段 2：普通文本交给 VoicePipeline；发送细节通过窄回调留在 DeviceSession。
             await self._pipeline.run_text_turn(
@@ -426,8 +445,13 @@ class DeviceSession:
                 agent_hint=route.agent_hint,
                 send_chunk=send_chunk,
             )
+            await self._send_turn_done_if_active(turn_id, audio.trace_id, turn_started)
         except PipelineError as exc:
             if exc.code == "turn_cancelled" and (self._closed or not self._is_current_turn(turn_id)):
+                return
+            if exc.code == "audio_empty_transcript":
+                _LOG.info("voice pipeline turn ignored: code=%s message=%s", exc.code, exc.message)
+                await self._send_turn_done_if_active(turn_id, audio.trace_id, turn_started)
                 return
             _LOG.info("voice pipeline turn failed: code=%s message=%s", exc.code, exc.message)
             await self._send_error(exc.code, exc.message, turn_id=turn_id, trace_id=audio.trace_id)
@@ -436,6 +460,7 @@ class DeviceSession:
         if not self._active_session_id or not self._agent_session_key:
             await self._send_error("session_not_started", "session is not started", trace_id=trace_id)
             return
+        turn_started = time.monotonic()
         try:
             async def send_chunk(chunk: PipelineAudioChunk) -> None:
                 await self._send_chunk_if_active(chunk, turn_id=None, trace_id=trace_id)
@@ -447,6 +472,17 @@ class DeviceSession:
                 trace_id=trace_id,
                 send_chunk=send_chunk,
             )
+            if not self._closed and self.is_active:
+                _LOG.info(
+                    "send wake_done session=%s elapsed_ms=%s",
+                    self._active_session_id,
+                    _elapsed_ms(turn_started),
+                )
+                await self._send_event(
+                    "wake_done",
+                    trace_id=trace_id,
+                    data={"elapsed_ms": _elapsed_ms(turn_started)},
+                )
         except PipelineError as exc:
             if exc.code == "turn_cancelled" and (self._closed or not self.is_active):
                 return
@@ -456,14 +492,54 @@ class DeviceSession:
     def _is_current_turn(self, turn_id: str) -> bool:
         return not self._closed and self._current_turn_id == turn_id and self.is_active
 
-    async def _send_chunk_if_active(self, chunk: PipelineAudioChunk, *, turn_id: str | None, trace_id: str | None) -> None:
+    async def _send_chunk_if_active(
+        self,
+        chunk: PipelineAudioChunk,
+        *,
+        turn_id: str | None,
+        trace_id: str | None,
+        turn_elapsed_ms: int | None = None,
+    ) -> None:
         if self._closed or not self.is_active:
             return
         if turn_id is not None and self._current_turn_id != turn_id:
             return
-        await self._send_audio_chunk(chunk, turn_id=turn_id, trace_id=trace_id)
+        await self._send_audio_chunk(
+            chunk,
+            turn_id=turn_id,
+            trace_id=trace_id,
+            turn_elapsed_ms=turn_elapsed_ms,
+        )
 
-    async def _send_audio_chunk(self, chunk: PipelineAudioChunk, *, turn_id: str | None, trace_id: str | None) -> None:
+    async def _send_turn_done_if_active(self, turn_id: str, trace_id: str | None, turn_started: float) -> None:
+        if not self._is_current_turn(turn_id):
+            return
+        _LOG.info(
+            "send turn_done session=%s turn=%s elapsed_ms=%s",
+            self._active_session_id,
+            turn_id,
+            _elapsed_ms(turn_started),
+        )
+        await self._send_event("turn_done", turn_id=turn_id, trace_id=trace_id)
+
+    async def _send_audio_chunk(
+        self,
+        chunk: PipelineAudioChunk,
+        *,
+        turn_id: str | None,
+        trace_id: str | None,
+        turn_elapsed_ms: int | None = None,
+    ) -> None:
+        _LOG.info(
+            "send audio_chunk session=%s turn=%s chunk_index=%s elapsed_ms=%s bytes_len=%s duration_ms=%s text=%s",
+            self._active_session_id,
+            turn_id,
+            chunk.chunk_index,
+            turn_elapsed_ms,
+            len(chunk.pcm_bytes),
+            chunk.duration_ms,
+            chunk.text,
+        )
         await self._send_json(
             {
                 "type": "audio_chunk",
@@ -601,6 +677,7 @@ class DeviceSession:
             "sample_rate": config.sample_rate,
             "channels": config.channels,
             "bits_per_sample": config.bits_per_sample,
+            "gain_db": config.gain_db,
         }
 
 

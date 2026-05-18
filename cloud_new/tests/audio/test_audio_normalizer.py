@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import io
+import shutil
 import tempfile
 import unittest
 import wave
@@ -60,6 +61,17 @@ class AudioNormalizerTests(unittest.TestCase):
         self.assertEqual(result.sample_rate, 16000)
         self.assertGreater(len(result.bytes_data), 0)
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg is required for gain_db conversion")
+    def test_gain_db_uses_ffmpeg_volume_before_pcm_output(self) -> None:
+        wav_bytes = make_wav_from_samples(sample_rate=16000, samples=[1000] * 80)
+
+        result = normalize_tts_audio(TtsAudioRef(bytes_data=wav_bytes, format="wav"), gain_db=6)
+
+        samples = pcm_s16le_samples(result.bytes_data)
+        self.assertEqual(result.gain_db, 6)
+        self.assertGreater(max(samples), 1800)
+        self.assertLess(max(samples), 2500)
+
     def test_rejects_empty_audio(self) -> None:
         with self.assertRaises(TtsProviderError) as ctx:
             normalize_tts_audio(TtsAudioRef(bytes_data=b"", format="pcm_s16le"))
@@ -83,6 +95,8 @@ class AudioNormalizerTests(unittest.TestCase):
             {"target_format": "wav"},
             {"target_sample_rate": 0},
             {"target_channels": 2},
+            {"gain_db": 25},
+            {"gain_db": True},
         ]
 
         for kwargs in cases:
@@ -103,6 +117,21 @@ def make_wav_bytes(*, sample_rate: int, channels: int, sample_width: int, frames
         wav.setframerate(sample_rate)
         wav.writeframes(frame * frames)
     return buffer.getvalue()
+
+
+def make_wav_from_samples(*, sample_rate: int, samples: list[int]) -> bytes:
+    pcm = b"".join(int(sample).to_bytes(2, "little", signed=True) for sample in samples)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(sample_rate)
+        wav.writeframes(pcm)
+    return buffer.getvalue()
+
+
+def pcm_s16le_samples(pcm: bytes) -> list[int]:
+    return [int.from_bytes(pcm[i : i + 2], "little", signed=True) for i in range(0, len(pcm), 2)]
 
 
 if __name__ == "__main__":

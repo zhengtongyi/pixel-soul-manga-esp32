@@ -20,10 +20,6 @@ if(TEST_SR_SERVICE_SMOKE_ENABLED)
     add_compile_definitions(TEST_SR_SERVICE_SMOKE_ENABLED=1)
 endif()
 
-if(SR_SERVICE_ESP_SR_ENABLED)
-    add_compile_definitions(SR_SERVICE_ESP_SR_ENABLED=1)
-endif()
-
 if(DEFINED TEST_WS_CLIENT_SMOKE_URI)
     add_compile_definitions(TEST_WS_CLIENT_SMOKE_URI="${TEST_WS_CLIENT_SMOKE_URI}")
 endif()

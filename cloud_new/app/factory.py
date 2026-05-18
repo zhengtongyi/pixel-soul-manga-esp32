@@ -55,6 +55,7 @@ def _pipeline_config_for_audio(
         target_audio_format=audio_config.output.format,
         target_sample_rate=audio_config.output.sample_rate,
         target_channels=audio_config.output.channels,
+        target_gain_db=audio_config.output.gain_db,
     )
 
 

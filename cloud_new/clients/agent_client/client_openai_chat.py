@@ -71,7 +71,12 @@ class OpenAIChatAgentClient:
         finally:
             close = getattr(iterator, "close", None)
             if close is not None:
-                close()
+                try:
+                    close()
+                except ValueError as exc:
+                    # 取消 turn 时 next() 可能仍在后台线程读 SSE；此时 close 会报 generator already executing。
+                    if "generator already executing" not in str(exc):
+                        raise
 
     async def close(self, *, drain: bool = True, timeout_s: float = 10.0) -> None:
         return None

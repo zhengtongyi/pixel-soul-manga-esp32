@@ -26,12 +26,16 @@ extern "C" {
 #define CLOUD_PROTOCOL_DEFAULT_SAMPLE_RATE  16000U
 #define CLOUD_PROTOCOL_DEFAULT_CHANNELS     1U
 #define CLOUD_PROTOCOL_DEFAULT_BITS         16U
+#define CLOUD_PROTOCOL_DEFAULT_GAIN_DB      0
+#define CLOUD_PROTOCOL_MIN_GAIN_DB          (-24)
+#define CLOUD_PROTOCOL_MAX_GAIN_DB          24
 
 typedef struct {
     char format[CLOUD_PROTOCOL_AUDIO_FORMAT_MAX_LEN];
     uint32_t sample_rate;
     uint8_t channels;
     uint8_t bits_per_sample;
+    int8_t gain_db;
 } cloud_audio_stream_config_t;
 
 typedef enum {

@@ -4,6 +4,9 @@
 #include <string.h>
 
 #include "cloud_transport.h"
+#include "esp_log.h"
+
+static const char *TAG = "ws_client";
 
 struct ws_client {
     char uri[WS_CLIENT_URI_MAX_LEN];
@@ -33,7 +36,8 @@ static bool audio_config_equal(const cloud_audio_stream_config_t *lhs,
            strcmp(lhs->format, rhs->format) == 0 &&
            lhs->sample_rate == rhs->sample_rate &&
            lhs->channels == rhs->channels &&
-           lhs->bits_per_sample == rhs->bits_per_sample;
+           lhs->bits_per_sample == rhs->bits_per_sample &&
+           lhs->gain_db == rhs->gain_db;
 }
 
 static esp_err_t copy_required_string(char *dst, size_t dst_size, const char *src)
@@ -213,7 +217,15 @@ static esp_err_t recv_audio_binary(ws_client_t *client,
     cloud_transport_frame_t frame;
     esp_err_t ret;
 
+    /* Cloud 每个 audio_chunk 后跟一帧完整 PCM；超过本地缓冲会直接破坏协议同步。 */
     if (msg->bytes_len > client->pcm_buffer_size) {
+        ESP_LOGE(TAG,
+                 "audio_chunk too large bytes_len=%u pcm_buffer_size=%u session=%s turn=%s text=%s",
+                 (unsigned)msg->bytes_len,
+                 (unsigned)client->pcm_buffer_size,
+                 msg->session_id,
+                 msg->turn_id,
+                 msg->text);
         return fill_protocol_error(client, out, ESP_ERR_INVALID_SIZE);
     }
 
@@ -223,6 +235,14 @@ static esp_err_t recv_audio_binary(ws_client_t *client,
                                client->pcm_buffer_size,
                                client->io_timeout_ms);
     if (ret != ESP_OK) {
+        if (ret == ESP_ERR_INVALID_SIZE) {
+            ESP_LOGE(TAG,
+                     "audio binary frame too large expected_bytes=%u pcm_buffer_size=%u session=%s turn=%s",
+                     (unsigned)msg->bytes_len,
+                     (unsigned)client->pcm_buffer_size,
+                     msg->session_id,
+                     msg->turn_id);
+        }
         if (ret == ESP_ERR_TIMEOUT) {
             return fill_protocol_error(client, out, ESP_ERR_TIMEOUT);
         }
@@ -240,6 +260,14 @@ static esp_err_t recv_audio_binary(ws_client_t *client,
     copy_protocol_message(out, msg, WS_CLIENT_RESULT_AUDIO_CHUNK);
     out->pcm = client->pcm_buffer;
     out->pcm_len = frame.bytes_read;
+    ESP_LOGI(TAG,
+             "recv audio_chunk chunk=%ld bytes_len=%u binary_bytes=%u session=%s turn=%s text=%s",
+             (long)msg->chunk_index,
+             (unsigned)msg->bytes_len,
+             (unsigned)frame.bytes_read,
+             msg->session_id,
+             msg->turn_id,
+             msg->text);
     client->last_error = ESP_OK;
     return ESP_OK;
 }

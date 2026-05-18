@@ -62,6 +62,7 @@ class SequenceLocalTestModel:
         self.active_count = 0
         self.max_active_count = 0
         self.calls = 0
+        self.sample_rates: list[int] = []
         self._lock = threading.Lock()
 
     def transcribe(self, *, audio: Any, language: str | None) -> list[dict[str, str]]:
@@ -70,6 +71,7 @@ class SequenceLocalTestModel:
             self.max_active_count = max(self.max_active_count, self.active_count)
             self.calls += 1
             call_no = self.calls
+            self.sample_rates.append(audio[1])
         try:
             if self.sleep_s:
                 time.sleep(self.sleep_s)
@@ -143,6 +145,12 @@ class AsrClientCoreTests(unittest.IsolatedAsyncioTestCase):
 
             path_result = await client.transcribe(AsrRequest(metadata=metadata, audio_path=str(path)))
             self.assertEqual(path_result.transcript, "local test text 2")
+
+            pcm_24k = b"\x00\x00" * 2400
+            metadata_24k = _metadata(sample_rate=24000, bytes_len=len(pcm_24k))
+            result_24k = await client.transcribe(AsrRequest(metadata=metadata_24k, audio_bytes=pcm_24k))
+            self.assertEqual(result_24k.transcript, "local test text 3")
+            self.assertEqual(client._model.sample_rates[-1], 24000)
         finally:
             await client.close()
         ended_at_ms = now_ms()
@@ -171,6 +179,7 @@ class AsrClientCoreTests(unittest.IsolatedAsyncioTestCase):
                     "dual_source_rejected",
                     "audio_bytes_source_accepted",
                     "audio_path_source_accepted",
+                    "pcm_24khz_source_accepted",
                 ],
                 errors=[
                     {"scenario": "missing_source", "code": empty_ctx.exception.code},

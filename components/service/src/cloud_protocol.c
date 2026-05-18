@@ -53,6 +53,10 @@ static esp_err_t validate_audio_config(const cloud_audio_stream_config_t *cfg)
     if (cfg->sample_rate == 0 || cfg->channels == 0 || cfg->bits_per_sample == 0) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (cfg->gain_db < CLOUD_PROTOCOL_MIN_GAIN_DB ||
+        cfg->gain_db > CLOUD_PROTOCOL_MAX_GAIN_DB) {
+        return ESP_ERR_INVALID_ARG;
+    }
     return ESP_OK;
 }
 
@@ -67,6 +71,7 @@ void cloud_protocol_default_audio_config(cloud_audio_stream_config_t *out)
     out->sample_rate = CLOUD_PROTOCOL_DEFAULT_SAMPLE_RATE;
     out->channels = CLOUD_PROTOCOL_DEFAULT_CHANNELS;
     out->bits_per_sample = CLOUD_PROTOCOL_DEFAULT_BITS;
+    out->gain_db = CLOUD_PROTOCOL_DEFAULT_GAIN_DB;
 }
 
 static bool add_optional_string(cJSON *root, const char *name, const char *value)
@@ -93,7 +98,10 @@ static bool add_audio_config(cJSON *root, const char *name, const cloud_audio_st
     if (cJSON_AddNumberToObject(audio, "channels", cfg->channels) == NULL) {
         return false;
     }
-    return cJSON_AddNumberToObject(audio, "bits_per_sample", cfg->bits_per_sample) != NULL;
+    if (cJSON_AddNumberToObject(audio, "bits_per_sample", cfg->bits_per_sample) == NULL) {
+        return false;
+    }
+    return cJSON_AddNumberToObject(audio, "gain_db", cfg->gain_db) != NULL;
 }
 
 /* 阶段 1：所有上行 builder 统一通过 cJSON 生成 compact JSON，调用方负责提供发送缓冲。 */
@@ -394,6 +402,35 @@ static esp_err_t get_number(const cJSON *root,
     return ESP_OK;
 }
 
+static esp_err_t get_signed_number(const cJSON *root,
+                                   const char *name,
+                                   bool required,
+                                   int32_t min_value,
+                                   int32_t max_value,
+                                   int32_t *out)
+{
+    cJSON *item = get_item(root, name);
+    double value;
+
+    if (item == NULL || cJSON_IsNull(item)) {
+        return required ? ESP_ERR_INVALID_ARG : ESP_OK;
+    }
+    if (!cJSON_IsNumber(item)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    value = item->valuedouble;
+    if (value < (double)min_value ||
+        value > (double)max_value ||
+        value != (double)((int32_t)value)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (out != NULL) {
+        *out = (int32_t)value;
+    }
+    return ESP_OK;
+}
+
 static esp_err_t get_required_size(const cJSON *root, const char *name, size_t *out)
 {
     cJSON *item = get_item(root, name);
@@ -418,6 +455,7 @@ static esp_err_t parse_audio_config(const cJSON *root,
 {
     cJSON *audio = get_item(root, name);
     uint32_t value;
+    int32_t signed_value = CLOUD_PROTOCOL_DEFAULT_GAIN_DB;
     esp_err_t ret;
 
     if (!cJSON_IsObject(audio) || out == NULL) {
@@ -445,6 +483,17 @@ static esp_err_t parse_audio_config(const cJSON *root,
         return ret;
     }
     out->bits_per_sample = (uint8_t)value;
+
+    ret = get_signed_number(audio,
+                            "gain_db",
+                            false,
+                            CLOUD_PROTOCOL_MIN_GAIN_DB,
+                            CLOUD_PROTOCOL_MAX_GAIN_DB,
+                            &signed_value);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    out->gain_db = (int8_t)signed_value;
 
     return validate_audio_config(out);
 }

@@ -25,6 +25,7 @@ extern "C" {
 #define SR_SERVICE_MAX_AUDIO_BYTES        (32000U * 10U)
 #define SR_SERVICE_PRE_ROLL_MS            300U
 #define SR_SERVICE_PLAYBACK_IGNORE_MS     500U
+#define SR_SERVICE_WAKE_SUPPRESS_MS       6000U
 
 typedef enum {
     SR_SERVICE_STATE_DISABLED = 0,

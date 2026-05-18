@@ -56,9 +56,12 @@ typedef struct {
 
     ai_service_state_t ai_state;
     int64_t guard_until_ms;
+    int64_t wake_suppress_until_ms;
+    uint32_t wake_suppress_silence_ms;
     uint32_t speech_ms;
     uint32_t silence_ms;
     uint32_t interrupt_ms;
+    bool wake_suppress_wait_silence;
     bool playback_active;
     bool started;
 
@@ -414,6 +417,9 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
     }
 
     s_sr.snapshot.last_wake_ms = now_ms;
+    s_sr.wake_suppress_until_ms = now_ms + (int64_t)SR_SERVICE_WAKE_SUPPRESS_MS;
+    s_sr.wake_suppress_silence_ms = 0;
+    s_sr.wake_suppress_wait_silence = true;
     s_sr.snapshot.last_error = ESP_OK;
     update_state_locked(SR_SERVICE_STATE_WAKE_DETECTED);
     if (event != NULL) {
@@ -424,9 +430,12 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
 
 static bool should_use_interrupt_path_locked(void)
 {
-    return s_sr.ai_state == AI_SERVICE_STATE_THINKING ||
-           s_sr.ai_state == AI_SERVICE_STATE_SPEAKING ||
-           s_sr.snapshot.playback_guard;
+    return false;
+}
+
+static bool should_accept_vad_turn_locked(void)
+{
+    return s_sr.ai_state == AI_SERVICE_STATE_LISTENING;
 }
 
 static esp_err_t finish_on_limits_locked(int64_t now_ms, sr_service_event_t *event)
@@ -724,6 +733,67 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY process_vad_locked(bool speech,
 
     refresh_guard_locked(now_ms);
     update_levels_locked(pcm, bytes);
+    if (s_sr.wake_suppress_wait_silence) {
+        bool suppress_timeout = s_sr.wake_suppress_until_ms > 0 &&
+                                now_ms >= s_sr.wake_suppress_until_ms;
+        if (speech) {
+            s_sr.wake_suppress_silence_ms = 0;
+        } else {
+            s_sr.wake_suppress_silence_ms += frame_ms;
+        }
+        /* WakeNet 命中后丢弃唤醒词尾音，直到静音或最大保护窗口结束。 */
+        s_sr.speech_ms = 0;
+        s_sr.silence_ms = 0;
+        s_sr.interrupt_ms = 0;
+        s_sr.turn_size = 0;
+        s_sr.snapshot.speech_active = false;
+        s_sr.snapshot.current_bytes = 0;
+        s_sr.snapshot.current_duration_ms = 0;
+        if (!suppress_timeout &&
+            s_sr.wake_suppress_silence_ms < s_sr.config.silence_end_window_ms) {
+            return ESP_OK;
+        }
+        s_sr.wake_suppress_wait_silence = false;
+        s_sr.wake_suppress_until_ms = 0;
+        s_sr.wake_suppress_silence_ms = 0;
+        return ESP_OK;
+    }
+    if (s_sr.wake_suppress_until_ms > 0 && now_ms < s_sr.wake_suppress_until_ms) {
+        /* WakeNet 命中后先丢掉唤醒词尾音，避免“你好小智”被提交成第一轮 turn。 */
+        s_sr.speech_ms = 0;
+        s_sr.silence_ms = 0;
+        s_sr.interrupt_ms = 0;
+        s_sr.turn_size = 0;
+        s_sr.snapshot.speech_active = false;
+        s_sr.snapshot.current_bytes = 0;
+        s_sr.snapshot.current_duration_ms = 0;
+        return ESP_OK;
+    }
+    if (!should_accept_vad_turn_locked()) {
+        /* AI 未激活时 VAD 只更新音量快照，不生成 turn，避免误提交背景声音。 */
+        s_sr.speech_ms = 0;
+        s_sr.silence_ms = 0;
+        s_sr.interrupt_ms = 0;
+        s_sr.turn_size = 0;
+        s_sr.snapshot.speech_active = false;
+        s_sr.snapshot.current_bytes = 0;
+        s_sr.snapshot.current_duration_ms = 0;
+        return ESP_OK;
+    }
+    if (s_sr.ai_state == AI_SERVICE_STATE_SPEAKING ||
+        s_sr.playback_active ||
+        s_sr.snapshot.playback_guard) {
+        /* 单麦克风阶段先压掉播放回声，避免设备自己的 TTS 被当成用户抢话。 */
+        s_sr.speech_ms = 0;
+        s_sr.silence_ms = 0;
+        s_sr.interrupt_ms = 0;
+        s_sr.turn_size = 0;
+        s_sr.snapshot.speech_active = false;
+        s_sr.snapshot.current_bytes = 0;
+        s_sr.snapshot.current_duration_ms = 0;
+        return ESP_OK;
+    }
+
     write_pre_roll_locked(pcm, bytes);
 
     was_active = s_sr.snapshot.speech_active;

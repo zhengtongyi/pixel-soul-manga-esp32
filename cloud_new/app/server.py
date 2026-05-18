@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from typing import Any
 
@@ -71,11 +72,17 @@ async def run_server(gateway: Gateway, *, host: str = "0.0.0.0", port: int = 876
     async def handle_connection(connection: Any) -> None:
         await gateway.handle_device_ws(WebSocketTransport(connection))
 
-    async with websockets.serve(handle_connection, host, port):
+    # ESP-IDF WebSocket 客户端当前不依赖 server ping 保活；关闭默认 ping，避免空闲 AI session 被服务端误关。
+    async with websockets.serve(handle_connection, host, port, ping_interval=None):
         await asyncio.Future()
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        force=True,
+    )
     gateway = create_gateway_from_config_files()
     host = os.environ.get("CLOUD_NEW_HOST", "0.0.0.0")
     port = int(os.environ.get("CLOUD_NEW_PORT", "8765"))

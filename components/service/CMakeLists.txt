@@ -41,3 +41,6 @@ idf_component_register(
     REQUIRES
         ${SERVICE_REQUIRES}
 )
+
+# 第二阶段普通固件默认接入 ESP-SR 后端，旧 CMakeCache 不再影响 SR 主链路。
+target_compile_definitions(${COMPONENT_LIB} PRIVATE SR_SERVICE_ESP_SR_ENABLED=1)

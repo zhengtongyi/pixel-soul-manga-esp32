@@ -6,6 +6,7 @@
 #define SERVICE_BUTTON_SHORT_PRESS_MS            80
 #define SERVICE_BUTTON_DOUBLE_CLICK_MS           280
 #define SERVICE_BUTTON_LONG_PRESS_MS             500
+#define SERVICE_KEY_LONG_PRESS_MS                200
 #define SERVICE_KEY_LONG_REPEAT_MS               180
 #define SERVICE_KEY_PROVISIONING_PRESS_MS        3000
 

@@ -34,6 +34,23 @@ def _metadata_for_wav(path: Path) -> AsrAudioMetadata:
         )
 
 
+def _metadata_for_audio(path: Path) -> AsrAudioMetadata:
+    if path.suffix.lower() == ".pcm":
+        sample_rate = int(os.environ.get("PIXEL_SOUL_ASR_SMOKE_PCM_SAMPLE_RATE", "24000"))
+        channels = int(os.environ.get("PIXEL_SOUL_ASR_SMOKE_PCM_CHANNELS", "1"))
+        bits_per_sample = int(os.environ.get("PIXEL_SOUL_ASR_SMOKE_PCM_BITS", "16"))
+        duration_ms = int(path.stat().st_size * 8 * 1000 / sample_rate / channels / bits_per_sample)
+        return AsrAudioMetadata(
+            audio_format="pcm_s16le",
+            sample_rate=sample_rate,
+            channels=channels,
+            bits_per_sample=bits_per_sample,
+            duration_ms=duration_ms,
+            bytes_len=path.stat().st_size,
+        )
+    return _metadata_for_wav(path)
+
+
 def _real_smoke_enabled() -> bool:
     return os.environ.get("PIXEL_SOUL_ASR_REAL_SMOKE") == "1"
 
@@ -96,7 +113,7 @@ class AsrClientSmokeTests(unittest.IsolatedAsyncioTestCase):
             type(self).failed += 1
             self.fail(f"smoke audio not found: {audio_path}")
 
-        metadata = _metadata_for_wav(audio_path)
+        metadata = _metadata_for_audio(audio_path)
         request = AsrRequest(metadata=metadata, audio_path=str(audio_path), trace_id="smoke_qwen3_local_real_001")
         client_create_started_at_ms = now_ms()
         client = Qwen3LocalAsrClient(

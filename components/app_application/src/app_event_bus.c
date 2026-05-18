@@ -88,6 +88,8 @@ const char *app_event_type_to_str(app_event_type_t type)
     case APP_EVENT_PAGE_CHANGED:
         return "APP_EVENT_PAGE_CHANGED";
 
+    case APP_EVENT_AI_IDLE:
+        return "APP_EVENT_AI_IDLE";
     case APP_EVENT_AI_LISTENING:
         return "APP_EVENT_AI_LISTENING";
     case APP_EVENT_AI_UPLOADING:

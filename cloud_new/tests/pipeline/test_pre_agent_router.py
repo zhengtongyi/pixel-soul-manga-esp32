@@ -1,8 +1,13 @@
 ﻿from __future__ import annotations
 
+import json
 import unittest
+from pathlib import Path
 
 from cloud_new.pipeline import route_pre_agent_text
+
+
+WAV_CASES_PATH = Path(__file__).resolve().parents[1] / "wav" / "pre_agent_router_cases.json"
 
 
 class PreAgentRouterTests(unittest.TestCase):
@@ -17,7 +22,7 @@ class PreAgentRouterTests(unittest.TestCase):
                 self.assertEqual(result.reason, "empty_text")
 
     def test_cancel_texts_are_control_only(self) -> None:
-        for text in ["取消", "停止", "停下", "暂停", "别说了", "不要说了", "够了", "不用了", "算了", "stop", "cancel", "STOP", "Cancel"]:
+        for text in ["取消", "停止", "停下", "别说了", "不要说了", "够了", "不用了", "算了", "stop", "cancel", "STOP", "Cancel"]:
             with self.subTest(text=text):
                 result = route_pre_agent_text(text)
 
@@ -31,6 +36,7 @@ class PreAgentRouterTests(unittest.TestCase):
             "上一首": "previous",
             "小声点": "volume_down",
             "大声点": "volume_up",
+            "暂停": "pause",
         }
 
         for text, action in expected.items():
@@ -56,11 +62,47 @@ class PreAgentRouterTests(unittest.TestCase):
 
                 self.assertIs(result.should_call_agent, True)
 
+    def test_control_text_allows_terminal_punctuation(self) -> None:
+        expected = {
+            "停下。": ("stop", None),
+            "够了！": ("stop", None),
+            "下一首。": ("device_action", "next"),
+            "暂停。": ("device_action", "pause"),
+        }
+
+        for text, (intent_type, action) in expected.items():
+            with self.subTest(text=text):
+                result = route_pre_agent_text(text)
+
+                self.assertIs(result.should_call_agent, False)
+                self.assertEqual(result.intent_type, intent_type)
+                self.assertEqual(result.device_action_hint, action)
+
     def test_feedback_text_enters_agent_with_hint(self) -> None:
         result = route_pre_agent_text("以后回答短一点")
 
         self.assertIs(result.should_call_agent, True)
         self.assertIsNotNone(result.agent_hint)
+
+    def test_feedback_text_allows_terminal_punctuation(self) -> None:
+        result = route_pre_agent_text("你太吵了。")
+
+        self.assertIs(result.should_call_agent, True)
+        self.assertEqual(result.intent_type, "normal")
+        self.assertIsNotNone(result.agent_hint)
+
+    def test_wav_resource_manifest_matches_router_rules(self) -> None:
+        cases = json.loads(WAV_CASES_PATH.read_text(encoding="utf-8"))
+
+        for filename, expected in cases.items():
+            with self.subTest(filename=filename):
+                result = route_pre_agent_text(expected["text"])
+
+                self.assertEqual(result.intent_type, expected["intent_type"])
+                self.assertEqual(result.should_call_agent, expected["should_call_agent"])
+                self.assertEqual(result.reason, expected.get("reason"))
+                self.assertEqual(result.device_action_hint, expected.get("device_action_hint"))
+                self.assertEqual(result.agent_hint, expected.get("agent_hint"))
 
 
 if __name__ == "__main__":

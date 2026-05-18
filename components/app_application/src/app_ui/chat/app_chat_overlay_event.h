@@ -13,6 +13,7 @@ bool app_chat_overlay_controller_is_active(void);
 
 void app_chat_overlay_controller_activate(void);
 void app_chat_overlay_controller_close(void);
+void app_chat_overlay_controller_show_idle(const char *text);
 void app_chat_overlay_controller_show_thinking(const char *text);
 void app_chat_overlay_controller_show_speaking(const char *text);
 void app_chat_overlay_controller_set_reply_text(const char *text);

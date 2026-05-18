@@ -8,9 +8,17 @@ CLOUD_NEW_HOST="${CLOUD_NEW_HOST:-0.0.0.0}"
 CLOUD_NEW_CONNECT_HOST="${CLOUD_NEW_CONNECT_HOST:-127.0.0.1}"
 CLOUD_NEW_PORT="${CLOUD_NEW_PORT:-8765}"
 CLOUD_NEW_RUNTIME_DIR="${CLOUD_NEW_RUNTIME_DIR:-/tmp/pixel_soul_cloud_new}"
-CLOUD_NEW_READY_TIMEOUT_S="${CLOUD_NEW_READY_TIMEOUT_S:-30}"
+CLOUD_NEW_READY_TIMEOUT_S="${CLOUD_NEW_READY_TIMEOUT_S:-300}"
 CLOUD_NEW_STOP_TIMEOUT_S="${CLOUD_NEW_STOP_TIMEOUT_S:-20}"
 CLOUD_NEW_REQUIRED_WSL="${CLOUD_NEW_REQUIRED_WSL:-Ubuntu-24.04-PIXEL}"
+DEFAULT_CLOUD_NEW_PYTHON="/root/pixel_soul_asr_bench_venv/bin/python"
+if [[ -z "${CLOUD_NEW_PYTHON:-}" ]]; then
+  if [[ -x "$DEFAULT_CLOUD_NEW_PYTHON" ]]; then
+    CLOUD_NEW_PYTHON="$DEFAULT_CLOUD_NEW_PYTHON"
+  else
+    CLOUD_NEW_PYTHON="python3"
+  fi
+fi
 export CLOUD_NEW_HOST CLOUD_NEW_PORT
 
 PID_FILE="$CLOUD_NEW_RUNTIME_DIR/server_${CLOUD_NEW_PORT}.pid"
@@ -124,7 +132,8 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 cd "$ROOT_DIR"
-python3 -m cloud_new.app.server &
+echo "cloud_new python: $CLOUD_NEW_PYTHON"
+"$CLOUD_NEW_PYTHON" -m cloud_new.app.server &
 server_pid="$!"
 echo "$server_pid" > "$PID_FILE"
 
