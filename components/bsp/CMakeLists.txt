@@ -1,5 +1,9 @@
 idf_component_register(
     SRCS
+        "src/bsp_board.c"
+        "src/bsp_gpio.c"
+        "src/bsp_i2c.c"
+        "src/bsp_i2s.c"
         "src/i2c_bus.c"
         "src/audio/audio_board.c"
         "src/audio/audio_codec.c"

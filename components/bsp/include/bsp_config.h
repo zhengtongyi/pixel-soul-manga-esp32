@@ -8,6 +8,15 @@
 #define BSP_I2C_MASTER_FREQ_HZ           400000
 #define BSP_I2C_TIMEOUT_MS               1000
 
+#define BSP_BUTTON_KEY_GPIO              GPIO_NUM_18
+#define BSP_BUTTON_BOOT_GPIO             GPIO_NUM_0
+
+#define BSP_DISPLAY_MOSI_GPIO            GPIO_NUM_12
+#define BSP_DISPLAY_SCLK_GPIO            GPIO_NUM_11
+#define BSP_DISPLAY_DC_GPIO              GPIO_NUM_5
+#define BSP_DISPLAY_CS_GPIO              GPIO_NUM_40
+#define BSP_DISPLAY_RST_GPIO             GPIO_NUM_41
+
 #define BSP_SHTC3_I2C_ADDR               0x70
 #define BSP_SHTC3_TEMP_OFFSET_C          (-4.0f)
 

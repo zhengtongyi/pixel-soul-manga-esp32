@@ -10,10 +10,10 @@
 #include "ai_service.h"
 #include "audio_service.h"
 #include "button_service.h"
+#include "bsp_i2c.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "i2c_bus.h"
 #include "network_service.h"
 #include "sensor_service.h"
 #include "sr_service.h"
@@ -161,7 +161,7 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(display_service_init(), TAG, "display service init failed");
     ESP_RETURN_ON_ERROR(app_ui_init(), TAG, "ui init failed");
 
-    esp_err_t i2c_ret = i2c_bus_init();
+    esp_err_t i2c_ret = bsp_i2c_bus_init();
     if (i2c_ret != ESP_OK) {
         ESP_LOGW(TAG, "I2C init failed, continue without I2C devices: %s",
                  esp_err_to_name(i2c_ret));

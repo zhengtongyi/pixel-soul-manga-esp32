@@ -7,6 +7,7 @@ idf_component_register(
         "."
         "include"
     REQUIRES
+        bsp
         lvgl
         esp_lcd
         esp_timer

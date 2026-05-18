@@ -1,7 +1,9 @@
 #pragma once
 
-#define SERVICE_GPIO_KEY                         18
-#define SERVICE_GPIO_BOOT_KEY                    0
+#include "bsp_config.h"
+
+#define SERVICE_GPIO_KEY                         BSP_BUTTON_KEY_GPIO
+#define SERVICE_GPIO_BOOT_KEY                    BSP_BUTTON_BOOT_GPIO
 
 #define SERVICE_BUTTON_SHORT_PRESS_MS            80
 #define SERVICE_BUTTON_DOUBLE_CLICK_MS           280

@@ -2,8 +2,11 @@
 
 #include <string.h>
 
+#include "bsp_board.h"
 #include "bsp_config.h"
-#include "i2c_bus.h"
+#include "bsp_gpio.h"
+#include "bsp_i2c.h"
+#include "bsp_i2s.h"
 #include "audio_codec_ctrl_if.h"
 #include "audio_codec_data_if.h"
 #include "audio_codec_gpio_if.h"
@@ -15,18 +18,6 @@
 #include "es8311_codec.h"
 
 static const char *TAG = "audio_board";
-
-#define BSP_AUDIO_I2S_BCLK_IO          GPIO_NUM_9
-#define BSP_AUDIO_I2S_WS_IO            GPIO_NUM_45
-#define BSP_AUDIO_I2S_DOUT_IO          GPIO_NUM_8
-#define BSP_AUDIO_I2S_DIN_IO           GPIO_NUM_10
-#define BSP_AUDIO_I2S_MCLK_IO          GPIO_NUM_16
-#define BSP_AUDIO_PA_EN_IO             GPIO_NUM_46
-#define BSP_AUDIO_ES8311_ADDR          0x18
-#define BSP_AUDIO_ES7210_ADDR          0x40
-#define BSP_AUDIO_SAMPLE_RATE_HZ       16000
-#define BSP_AUDIO_CHANNELS             1
-#define BSP_AUDIO_BITS_PER_SAMPLE      16
 
 static const audio_board_codec_config_t s_codec_config = {
     .i2c_port = BSP_I2C_MASTER_PORT,
@@ -86,7 +77,7 @@ esp_err_t audio_board_pa_init(void)
     };
 
     ESP_RETURN_ON_ERROR(gpio_config(&io_conf), TAG, "PA gpio config failed");
-    ESP_RETURN_ON_ERROR(gpio_set_level(s_codec_config.pa_en_io, 0), TAG, "PA off failed");
+    ESP_RETURN_ON_ERROR(bsp_gpio_set_level(s_codec_config.pa_en_io, 0), TAG, "PA off failed");
     ESP_LOGI(TAG, "PA ready gpio=%d", s_codec_config.pa_en_io);
     return ESP_OK;
 }
@@ -97,7 +88,7 @@ esp_err_t audio_board_pa_set_enabled(bool enabled)
         return ESP_OK;
     }
 
-    ESP_RETURN_ON_ERROR(gpio_set_level(s_codec_config.pa_en_io, enabled ? 1 : 0),
+    ESP_RETURN_ON_ERROR(bsp_gpio_set_level(s_codec_config.pa_en_io, enabled ? 1 : 0),
                         TAG,
                         "set PA failed");
     ESP_LOGI(TAG, "PA level=%d", enabled ? 1 : 0);
@@ -112,27 +103,15 @@ esp_err_t audio_board_bus_init(audio_board_bus_t *bus)
 
     *bus = (audio_board_bus_t){0};
 
-    ESP_RETURN_ON_ERROR(i2c_bus_init(), TAG, "shared I2C init failed");
-    ESP_RETURN_ON_FALSE(i2c_bus_is_ready(), ESP_ERR_INVALID_STATE, TAG, "shared I2C not ready");
+    ESP_RETURN_ON_ERROR(bsp_i2c_bus_init(), TAG, "shared I2C init failed");
+    ESP_RETURN_ON_ERROR(bsp_i2c_bus_get(&bus->i2c_bus), TAG, "shared I2C not ready");
 
-    bus->i2c_bus = i2c_bus_get_handle();
-
-    audio_i2s_config_t i2s_config = {
-        .bclk_io = s_codec_config.i2s_bclk_io,
-        .ws_io = s_codec_config.i2s_ws_io,
-        .dout_io = s_codec_config.i2s_dout_io,
-        .din_io = s_codec_config.i2s_din_io,
-        .mclk_io = s_codec_config.i2s_mclk_io,
-        .sample_rate_hz = s_format_config.sample_rate_hz,
-        .channels = s_format_config.channels,
-        .bits_per_sample = s_format_config.bits_per_sample,
-    };
-
-    esp_err_t ret = audio_i2s_init(&i2s_config, &bus->i2s);
+    esp_err_t ret = bsp_i2s_bus_init();
     if (ret != ESP_OK) {
         bus->i2c_bus = NULL;
         return ret;
     }
+    ESP_RETURN_ON_ERROR(bsp_i2s_bus_get(&bus->i2s), TAG, "shared I2S not ready");
 
     ESP_LOGI(TAG, "audio bus ready i2c_port=%d i2s_bclk=%d ws=%d dout=%d din=%d",
              s_codec_config.i2c_port,
@@ -149,7 +128,7 @@ esp_err_t audio_board_bus_deinit(audio_board_bus_t *bus)
         return ESP_ERR_INVALID_ARG;
     }
 
-    (void)audio_i2s_deinit(&bus->i2s);
+    bus->i2s = (audio_i2s_bus_t){0};
     bus->i2c_bus = NULL;
     return ESP_OK;
 }
@@ -181,7 +160,11 @@ esp_err_t audio_board_bus_set_enabled(audio_board_bus_t *bus, bool enabled)
         return ESP_ERR_INVALID_ARG;
     }
 
-    return audio_i2s_set_enabled(&bus->i2s, enabled);
+    if (bus->i2s.tx_handle == NULL || bus->i2s.rx_handle == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return bsp_i2s_bus_set_enabled(enabled);
 }
 
 void audio_board_i2c_scan(audio_board_bus_t *bus)
