@@ -6,10 +6,7 @@ idf_component_register(
         "src/bsp_i2s.c"
         "src/i2c_bus.c"
         "src/audio/audio_board.c"
-        "src/audio/audio_codec.c"
         "src/audio/audio_i2s.c"
-        "src/sensor/shtc3.c"
-        "src/time/pcf85063.c"
     INCLUDE_DIRS
         "include"
     REQUIRES

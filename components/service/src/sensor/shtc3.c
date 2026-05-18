@@ -1,7 +1,5 @@
 #include "shtc3.h"
 
-#include "bsp_config.h"
-#include "i2c_bus.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -40,6 +38,43 @@ static bool shtc3_check_crc(const uint8_t *data, size_t len, uint8_t checksum)
     return shtc3_crc8(data, len) == checksum;
 }
 
+static esp_err_t shtc3_write(shtc3_t *ctx, const uint8_t *data, size_t len)
+{
+    if (ctx == NULL || ctx->dev == NULL || data == NULL || len == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return i2c_master_transmit(ctx->dev, data, len, pdMS_TO_TICKS(ctx->timeout_ms));
+}
+
+static esp_err_t shtc3_read_bytes(shtc3_t *ctx, uint8_t *data, size_t len)
+{
+    if (ctx == NULL || ctx->dev == NULL || data == NULL || len == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return i2c_master_receive(ctx->dev, data, len, pdMS_TO_TICKS(ctx->timeout_ms));
+}
+
+static esp_err_t shtc3_write_read(shtc3_t *ctx,
+                                  const uint8_t *write_buf,
+                                  size_t write_len,
+                                  uint8_t *read_buf,
+                                  size_t read_len)
+{
+    if (ctx == NULL || ctx->dev == NULL || write_buf == NULL || write_len == 0 ||
+        read_buf == NULL || read_len == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return i2c_master_transmit_receive(ctx->dev,
+                                       write_buf,
+                                       write_len,
+                                       read_buf,
+                                       read_len,
+                                       pdMS_TO_TICKS(ctx->timeout_ms));
+}
+
 static esp_err_t shtc3_write_cmd(shtc3_t *ctx, uint16_t cmd)
 {
     uint8_t buf[2] = {
@@ -47,12 +82,12 @@ static esp_err_t shtc3_write_cmd(shtc3_t *ctx, uint16_t cmd)
         (uint8_t)(cmd & 0xFF),
     };
 
-    return i2c_bus_write(ctx->dev, buf, sizeof(buf));
+    return shtc3_write(ctx, buf, sizeof(buf));
 }
 
-static float shtc3_calc_temperature(uint16_t raw)
+static float shtc3_calc_temperature(const shtc3_t *ctx, uint16_t raw)
 {
-    return -45.0f + 175.0f * ((float)raw / 65536.0f) + BSP_SHTC3_TEMP_OFFSET_C;
+    return -45.0f + 175.0f * ((float)raw / 65536.0f) + ctx->temperature_offset_c;
 }
 
 static float shtc3_calc_humidity(uint16_t raw)
@@ -68,7 +103,7 @@ static esp_err_t shtc3_read_id(shtc3_t *ctx)
     };
     uint8_t rx[3] = {0};
 
-    esp_err_t ret = i2c_bus_write_read(ctx->dev, cmd, sizeof(cmd), rx, sizeof(rx));
+    esp_err_t ret = shtc3_write_read(ctx, cmd, sizeof(cmd), rx, sizeof(rx));
     if (ret != ESP_OK) {
         return ret;
     }
@@ -81,17 +116,24 @@ static esp_err_t shtc3_read_id(shtc3_t *ctx)
     return ESP_OK;
 }
 
-esp_err_t shtc3_init(shtc3_t *ctx)
+esp_err_t shtc3_init(shtc3_t *ctx, const shtc3_config_t *config)
 {
-    if (ctx == NULL) {
+    if (ctx == NULL || config == NULL || config->bus == NULL ||
+        config->device_address == 0 || config->scl_speed_hz == 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
     memset(ctx, 0, sizeof(*ctx));
+    ctx->timeout_ms = config->timeout_ms == 0 ? 1000 : config->timeout_ms;
+    ctx->temperature_offset_c = config->temperature_offset_c;
 
-    esp_err_t ret = i2c_bus_add_device(BSP_SHTC3_I2C_ADDR,
-                                           BSP_I2C_MASTER_FREQ_HZ,
-                                           &ctx->dev);
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = config->device_address,
+        .scl_speed_hz = config->scl_speed_hz,
+    };
+
+    esp_err_t ret = i2c_master_bus_add_device(config->bus, &dev_cfg, &ctx->dev);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "add device failed: %s", esp_err_to_name(ret));
         return ret;
@@ -149,7 +191,7 @@ esp_err_t shtc3_read(shtc3_t *ctx, float *temperature_c, float *humidity_percent
     vTaskDelay(pdMS_TO_TICKS(20));
 
     uint8_t rx[6] = {0};
-    ret = i2c_bus_read(ctx->dev, rx, sizeof(rx));
+    ret = shtc3_read_bytes(ctx, rx, sizeof(rx));
 
     // ensure SHTC3 goes back to sleep regardless of result
     shtc3_write_cmd(ctx, SHTC3_CMD_SLEEP);
@@ -169,7 +211,7 @@ esp_err_t shtc3_read(shtc3_t *ctx, float *temperature_c, float *humidity_percent
     uint16_t raw_t = ((uint16_t)rx[0] << 8) | rx[1];
     uint16_t raw_h = ((uint16_t)rx[3] << 8) | rx[4];
 
-    *temperature_c = shtc3_calc_temperature(raw_t);
+    *temperature_c = shtc3_calc_temperature(ctx, raw_t);
     *humidity_percent = shtc3_calc_humidity(raw_h);
 
     return ESP_OK;

@@ -1,7 +1,9 @@
 #include "sensor_service.h"
 
+#include "bsp_board.h"
+#include "bsp_i2c.h"
 #include "service_config.h"
-#include "shtc3.h"
+#include "sensor/shtc3.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -128,7 +130,30 @@ esp_err_t sensor_service_init(sensor_service_update_cb_t update_cb, void *ctx)
         return ESP_ERR_NO_MEM;
     }
 
-    esp_err_t ret = shtc3_init(&s_shtc3);
+    const bsp_board_config_t *board_config = bsp_board_get_config();
+    i2c_master_bus_handle_t i2c_bus = NULL;
+
+    esp_err_t ret = bsp_i2c_bus_init();
+    if (ret == ESP_OK) {
+        ret = bsp_i2c_bus_get(&i2c_bus);
+    }
+    if (ret != ESP_OK || board_config == NULL) {
+        ESP_LOGW(TAG, "SHTC3 bus unavailable: %s", esp_err_to_name(ret));
+        sensor_set_unavailable(SENSOR_STATUS_NOT_FOUND);
+
+        s_initialized = true;
+        return ESP_OK;
+    }
+
+    const shtc3_config_t shtc3_config = {
+        .bus = i2c_bus,
+        .device_address = board_config->shtc3_addr,
+        .scl_speed_hz = board_config->i2c_freq_hz,
+        .timeout_ms = board_config->i2c_timeout_ms,
+        .temperature_offset_c = board_config->shtc3_temp_offset_c,
+    };
+
+    ret = shtc3_init(&s_shtc3, &shtc3_config);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "SHTC3 unavailable: %s", esp_err_to_name(ret));
         sensor_set_unavailable(SENSOR_STATUS_NOT_FOUND);

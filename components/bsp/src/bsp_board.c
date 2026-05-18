@@ -30,6 +30,9 @@ static const bsp_board_config_t s_board_config = {
     .shtc3_addr = BSP_SHTC3_I2C_ADDR,
     .pcf85063_addr = BSP_PCF85063_I2C_ADDR,
 
+    .shtc3_temp_offset_c = BSP_SHTC3_TEMP_OFFSET_C,
+    .time_valid_min_year = BSP_TIME_VALID_MIN_YEAR,
+
     .audio_sample_rate_hz = BSP_AUDIO_SAMPLE_RATE_HZ,
     .audio_channels = BSP_AUDIO_CHANNELS,
     .audio_bits_per_sample = BSP_AUDIO_BITS_PER_SAMPLE,

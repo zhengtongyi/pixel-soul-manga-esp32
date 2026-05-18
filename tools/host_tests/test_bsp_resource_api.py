@@ -51,6 +51,46 @@ class BspResourceApiTests(unittest.TestCase):
         self.assertIn('#include "bsp_config.h"', service_config)
         self.assertIn("BSP_BUTTON_KEY_GPIO", service_config)
 
+    def test_external_chip_drivers_are_service_private(self) -> None:
+        for path in (
+            "components/bsp/include/shtc3.h",
+            "components/bsp/include/pcf85063.h",
+            "components/bsp/include/audio_codec.h",
+            "components/bsp/src/sensor/shtc3.c",
+            "components/bsp/src/time/pcf85063.c",
+            "components/bsp/src/audio/audio_codec.c",
+        ):
+            self.assertFalse((REPO_ROOT / path).exists(), path)
+
+        for path in (
+            "components/service/src/sensor/shtc3.h",
+            "components/service/src/sensor/shtc3.c",
+            "components/service/src/time/pcf85063.h",
+            "components/service/src/time/pcf85063.c",
+            "components/service/src/audio/audio_codec.h",
+            "components/service/src/audio/audio_codec.c",
+        ):
+            self.assertTrue((REPO_ROOT / path).is_file(), path)
+
+    def test_service_backends_use_bsp_resources_not_legacy_i2c_bus(self) -> None:
+        for path in (
+            "components/service/src/sensor/shtc3.c",
+            "components/service/src/time/pcf85063.c",
+        ):
+            source = read_text(path)
+            self.assertNotIn('#include "i2c_bus.h"', source, path)
+            self.assertNotIn("i2c_bus_", source, path)
+
+        for path in (
+            "components/service/src/sensor_service.c",
+            "components/service/src/time_service.c",
+        ):
+            source = read_text(path)
+            self.assertNotIn('#include "i2c_bus.h"', source, path)
+
+        self.assertIn("bsp_i2c_bus_get(&i2c_bus)", read_text("components/service/src/sensor_service.c"))
+        self.assertIn("bsp_i2c_bus_get(&i2c_bus)", read_text("components/service/src/time_service.c"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -37,6 +37,9 @@ typedef struct {
     uint8_t shtc3_addr;
     uint8_t pcf85063_addr;
 
+    float shtc3_temp_offset_c;
+    int time_valid_min_year;
+
     int audio_sample_rate_hz;
     int audio_channels;
     int audio_bits_per_sample;

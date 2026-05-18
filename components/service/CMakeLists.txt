@@ -7,6 +7,7 @@ set(SERVICE_REQUIRES
         esp_timer
         esp_wifi
         espressif__button
+        espressif__esp_codec_dev
         json
         log
         lwip
@@ -26,6 +27,9 @@ idf_component_register(
         "src/time_service.c"
         "src/time_types.c"
         "src/audio_service.c"
+        "src/sensor/shtc3.c"
+        "src/time/pcf85063.c"
+        "src/audio/audio_codec.c"
         "src/ai_service.c"
         "src/sr_service.c"
         "src/cloud_protocol.c"

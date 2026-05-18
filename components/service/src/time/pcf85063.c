@@ -1,8 +1,7 @@
 #include "pcf85063.h"
 
-#include "bsp_config.h"
-#include "i2c_bus.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
 
 #include <string.h>
 
@@ -28,17 +27,58 @@ static uint8_t dec_to_bcd(uint8_t val)
     return (uint8_t)(((val / 10) << 4) | (val % 10));
 }
 
-esp_err_t pcf85063_init(pcf85063_t *ctx)
+static esp_err_t pcf85063_read_reg(pcf85063_t *ctx, uint8_t reg, uint8_t *data, size_t len)
 {
-    if (ctx == NULL) {
+    if (ctx == NULL || ctx->dev == NULL || data == NULL || len == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return i2c_master_transmit_receive(ctx->dev,
+                                       &reg,
+                                       1,
+                                       data,
+                                       len,
+                                       pdMS_TO_TICKS(ctx->timeout_ms));
+}
+
+static esp_err_t pcf85063_write_reg(pcf85063_t *ctx,
+                                    uint8_t reg,
+                                    const uint8_t *data,
+                                    size_t len)
+{
+    if (ctx == NULL || ctx->dev == NULL || data == NULL || len == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t buf[16];
+    if (len + 1 > sizeof(buf)) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+
+    buf[0] = reg;
+    memcpy(&buf[1], data, len);
+
+    return i2c_master_transmit(ctx->dev, buf, len + 1, pdMS_TO_TICKS(ctx->timeout_ms));
+}
+
+esp_err_t pcf85063_init(pcf85063_t *ctx, const pcf85063_config_t *config)
+{
+    if (ctx == NULL || config == NULL || config->bus == NULL ||
+        config->device_address == 0 || config->scl_speed_hz == 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
     memset(ctx, 0, sizeof(*ctx));
+    ctx->timeout_ms = config->timeout_ms == 0 ? 1000 : config->timeout_ms;
+    ctx->valid_min_year = config->valid_min_year == 0 ? 2024 : config->valid_min_year;
 
-    esp_err_t ret = i2c_bus_add_device(BSP_PCF85063_I2C_ADDR,
-                                           BSP_I2C_MASTER_FREQ_HZ,
-                                           &ctx->dev);
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = config->device_address,
+        .scl_speed_hz = config->scl_speed_hz,
+    };
+
+    esp_err_t ret = i2c_master_bus_add_device(config->bus, &dev_cfg, &ctx->dev);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "add device failed: %s", esp_err_to_name(ret));
         ctx->present = false;
@@ -46,7 +86,7 @@ esp_err_t pcf85063_init(pcf85063_t *ctx)
     }
 
     uint8_t probe = 0;
-    ret = i2c_bus_read_reg(ctx->dev, PCF85063_REG_SECONDS, &probe, 1);
+    ret = pcf85063_read_reg(ctx, PCF85063_REG_SECONDS, &probe, 1);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "probe failed: %s", esp_err_to_name(ret));
         ctx->present = false;
@@ -66,7 +106,7 @@ esp_err_t pcf85063_read_time(pcf85063_t *ctx, struct tm *out_tm, bool *out_valid
 
     uint8_t buf[7] = {0};
 
-    esp_err_t ret = i2c_bus_read_reg(ctx->dev, PCF85063_REG_SECONDS, buf, sizeof(buf));
+    esp_err_t ret = pcf85063_read_reg(ctx, PCF85063_REG_SECONDS, buf, sizeof(buf));
     if (ret != ESP_OK) {
         *out_valid = false;
         return ret;
@@ -94,7 +134,7 @@ esp_err_t pcf85063_read_time(pcf85063_t *ctx, struct tm *out_tm, bool *out_valid
     out_tm->tm_isdst = -1;
 
     *out_valid = !voltage_low &&
-                 year >= BSP_TIME_VALID_MIN_YEAR &&
+                 year >= ctx->valid_min_year &&
                  month >= 1 && month <= 12 &&
                  day >= 1 && day <= 31 &&
                  hour >= 0 && hour <= 23 &&
@@ -126,7 +166,7 @@ esp_err_t pcf85063_write_time(pcf85063_t *ctx, const struct tm *tm_time)
         dec_to_bcd((uint8_t)(year - 2000)),
     };
 
-    return i2c_bus_write_reg(ctx->dev, PCF85063_REG_SECONDS, buf, sizeof(buf));
+    return pcf85063_write_reg(ctx, PCF85063_REG_SECONDS, buf, sizeof(buf));
 }
 
 bool pcf85063_is_present(const pcf85063_t *ctx)

@@ -1,7 +1,9 @@
 #include "time_service.h"
 
+#include "bsp_board.h"
+#include "bsp_i2c.h"
 #include "service_config.h"
-#include "pcf85063.h"
+#include "time/pcf85063.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "esp_timer.h"
@@ -141,7 +143,28 @@ static void time_tick_cb(void *arg)
 
 static void try_restore_time_from_rtc(void)
 {
-    esp_err_t ret = pcf85063_init(&s_rtc);
+    const bsp_board_config_t *board_config = bsp_board_get_config();
+    i2c_master_bus_handle_t i2c_bus = NULL;
+
+    esp_err_t ret = bsp_i2c_bus_init();
+    if (ret == ESP_OK) {
+        ret = bsp_i2c_bus_get(&i2c_bus);
+    }
+    if (ret != ESP_OK || board_config == NULL) {
+        ESP_LOGW(TAG, "RTC bus unavailable: %s", esp_err_to_name(ret));
+        build_snapshot_from_system_time(TIME_SYNC_SOURCE_NONE);
+        return;
+    }
+
+    const pcf85063_config_t rtc_config = {
+        .bus = i2c_bus,
+        .device_address = board_config->pcf85063_addr,
+        .scl_speed_hz = board_config->i2c_freq_hz,
+        .timeout_ms = board_config->i2c_timeout_ms,
+        .valid_min_year = board_config->time_valid_min_year,
+    };
+
+    ret = pcf85063_init(&s_rtc, &rtc_config);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "RTC unavailable: %s", esp_err_to_name(ret));
         build_snapshot_from_system_time(TIME_SYNC_SOURCE_NONE);
