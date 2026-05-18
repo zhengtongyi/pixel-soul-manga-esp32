@@ -1,5 +1,6 @@
 #include "app_nav_flow.h"
 
+#include "app_game_flow.h"
 #include "app_page_manager.h"
 #include "app_types.h"
 
@@ -25,5 +26,5 @@ void app_nav_flow_refresh_data_bound_page(void)
 
 void app_nav_flow_handle_key_button(button_action_t action)
 {
-    app_page_manager_handle_key_button(action);
+    app_game_flow_handle_key_button(action);
 }

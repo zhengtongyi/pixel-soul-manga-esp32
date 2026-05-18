@@ -1,0 +1,82 @@
+import pathlib
+import unittest
+
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+def read_text(path: str) -> str:
+    return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+
+class UiProjectionArchitectureTests(unittest.TestCase):
+    def test_ui_public_api_uses_view_models_not_service_snapshots(self) -> None:
+        ui_header = read_text("components/app_application/src/app_ui/app_ui.h")
+        view_models = read_text("components/app_application/include/app_view_models.h")
+
+        for token in (
+            "network_service.h",
+            "sensor_service.h",
+            "time_service.h",
+            "network_snapshot_t",
+            "sensor_snapshot_t",
+            "time_snapshot_t",
+            "app_ui_get_network_snapshot",
+            "app_ui_get_sensor_snapshot",
+            "app_ui_get_time_snapshot",
+        ):
+            self.assertNotIn(token, ui_header)
+
+        for token in (
+            "app_status_model_t",
+            "app_home_model_t",
+            "app_info_model_t",
+            "app_game_model_t",
+        ):
+            self.assertIn(token, view_models)
+            self.assertIn(token, ui_header)
+
+    def test_page_ui_does_not_read_service_snapshots(self) -> None:
+        for path in (
+            "components/app_application/src/app_ui/app_ui.c",
+            "components/app_application/src/app_ui/home/app_home_event.c",
+            "components/app_application/src/app_ui/info/app_info_event.c",
+            "components/app_application/src/app_ui/game/app_game_event.c",
+        ):
+            source = read_text(path)
+            for token in (
+                "network_snapshot_t",
+                "sensor_snapshot_t",
+                "time_snapshot_t",
+                "app_ui_get_network_snapshot",
+                "app_ui_get_sensor_snapshot",
+                "app_ui_get_time_snapshot",
+                "network_service.h",
+                "sensor_service.h",
+                "time_service.h",
+            ):
+                self.assertNotIn(token, source, path)
+
+    def test_data_and_game_flows_own_projection_state(self) -> None:
+        data_flow = read_text("components/app_application/src/app_flow/app_data_flow.c")
+        game_flow = read_text("components/app_application/src/app_flow/app_game_flow.c")
+        page_manager = read_text("components/app_application/src/app_page_manager.c")
+
+        for token in (
+            "sensor_service_get_snapshot",
+            "time_service_get_snapshot",
+            "network_service_get_snapshot",
+            "app_ui_set_status_model",
+            "app_ui_set_home_model",
+            "app_ui_set_info_model",
+        ):
+            self.assertIn(token, data_flow)
+
+        self.assertIn("app_ui_set_game_model", game_flow)
+        self.assertIn("merit_count", game_flow)
+        self.assertNotIn("BUTTON_ACTION_", page_manager)
+        self.assertNotIn("app_ui_game", page_manager)
+
+
+if __name__ == "__main__":
+    unittest.main()

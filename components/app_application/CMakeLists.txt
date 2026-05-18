@@ -6,6 +6,7 @@ idf_component_register(
         "src/app_types.c"
         "src/app_flow/app_ai_flow.c"
         "src/app_flow/app_data_flow.c"
+        "src/app_flow/app_game_flow.c"
         "src/app_flow/app_input_policy.c"
         "src/app_flow/app_nav_flow.c"
         "src/app_ui/app_ui.c"

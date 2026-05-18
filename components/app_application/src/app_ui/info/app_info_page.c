@@ -80,7 +80,7 @@ static void draw_info_cat_image(lv_obj_t *parent, int x, int y)
     app_ui_disable_scroll(image);
 }
 
-void app_info_page_render(lv_obj_t *parent, const app_info_view_model_t *view_model)
+void app_info_page_render(lv_obj_t *parent, const app_info_model_t *view_model)
 {
     const char *wifi_text = view_model != NULL ? view_model->wifi_text : "Disconnected";
     const char *ip_text = view_model != NULL ? view_model->ip_text : "--.--.--.--";

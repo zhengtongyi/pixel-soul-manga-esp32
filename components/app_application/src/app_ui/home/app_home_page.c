@@ -43,7 +43,7 @@ void app_home_page_update_pet(app_home_pet_slot_t slot)
     lv_image_set_src(s_home_pet_img, home_pet_get_img_src(slot));
 }
 
-void app_home_page_render(lv_obj_t *parent, const app_home_view_model_t *view_model)
+void app_home_page_render(lv_obj_t *parent, const app_home_model_t *view_model)
 {
     const char *date_text = view_model != NULL ? view_model->date_text : "DATE N/A";
     const char *hour_text = view_model != NULL ? view_model->hour_text : "--";

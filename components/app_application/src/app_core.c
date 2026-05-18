@@ -5,6 +5,7 @@
 #include "app_ai_flow.h"
 #include "app_chat_overlay_event.h"
 #include "app_data_flow.h"
+#include "app_game_flow.h"
 #include "app_input_policy.h"
 #include "app_nav_flow.h"
 #include "app_page_manager.h"
@@ -140,6 +141,7 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(button_service_init(on_button_event, NULL), TAG, "button service init failed");
 
     app_data_flow_load_initial_snapshots();
+    app_game_flow_init();
 
     app_ui_show_page(APP_PAGE_HOME);
 

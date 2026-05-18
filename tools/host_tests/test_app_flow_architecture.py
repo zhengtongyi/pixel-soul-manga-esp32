@@ -56,7 +56,7 @@ class AppFlowArchitectureTests(unittest.TestCase):
 
         self.assertIn("app_page_manager_next_page", nav_flow)
         self.assertIn("app_page_manager_go_home", nav_flow)
-        self.assertIn("app_page_manager_handle_key_button", nav_flow)
+        self.assertIn("app_game_flow_handle_key_button", nav_flow)
 
 
 if __name__ == "__main__":
