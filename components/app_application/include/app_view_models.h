@@ -35,13 +35,28 @@ typedef struct {
 typedef struct {
     char wifi_text[40];
     char ip_text[16];
-    char ai_text[16];
+    char ai_text[24];
+    char sr_text[24];
+    char time_text[24];
+    char mic_text[32];
     char sensor_text[32];
 } app_info_model_t;
 
 typedef struct {
     uint16_t merit_count;
 } app_game_model_t;
+
+typedef enum {
+    APP_FOOTER_MODE_PAGE_HINTS = 0,
+    APP_FOOTER_MODE_AI_STATUS,
+    APP_FOOTER_MODE_AI_REPLY,
+    APP_FOOTER_MODE_AI_ERROR,
+} app_footer_mode_t;
+
+typedef struct {
+    app_footer_mode_t mode;
+    char text[128];
+} app_footer_model_t;
 
 #ifdef __cplusplus
 }

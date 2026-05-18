@@ -3,7 +3,6 @@
 #include "app_application.h"
 #include "app_event_bus.h"
 #include "app_ai_flow.h"
-#include "app_chat_overlay_event.h"
 #include "app_data_flow.h"
 #include "app_game_flow.h"
 #include "app_input_policy.h"
@@ -14,7 +13,6 @@
 #include "ai_service.h"
 #include "audio_service.h"
 #include "button_service.h"
-#include "bsp_i2c.h"
 #include "esp_check.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -99,12 +97,6 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(display_service_init(), TAG, "display service init failed");
     ESP_RETURN_ON_ERROR(app_ui_init(), TAG, "ui init failed");
 
-    esp_err_t i2c_ret = bsp_i2c_bus_init();
-    if (i2c_ret != ESP_OK) {
-        ESP_LOGW(TAG, "I2C init failed, continue without I2C devices: %s",
-                 esp_err_to_name(i2c_ret));
-    }
-
     esp_err_t sensor_ret = sensor_service_init(on_sensor_updated, NULL);
     if (sensor_ret != ESP_OK) {
         ESP_LOGW(TAG, "sensor service init failed: %s", esp_err_to_name(sensor_ret));
@@ -116,7 +108,6 @@ esp_err_t app_core_start(void)
     }
 
     ESP_RETURN_ON_ERROR(app_page_manager_init(), TAG, "page manager init failed");
-    ESP_RETURN_ON_ERROR(app_chat_overlay_controller_init(), TAG, "chat overlay init failed");
     ESP_RETURN_ON_ERROR(audio_service_init(), TAG, "audio service init failed");
     ESP_RETURN_ON_ERROR(network_service_init(on_network_updated, NULL), TAG, "network service init failed");
     {

@@ -3,8 +3,11 @@
 #include "app_nav_flow.h"
 #include "app_page_manager.h"
 #include "app_ui.h"
+#include "ai_service.h"
+#include "audio_service.h"
 #include "network_service.h"
 #include "sensor_service.h"
+#include "sr_service.h"
 #include "time_service.h"
 
 #include <stdio.h>
@@ -39,6 +42,102 @@ static const char *info_ai_status_from_network(const network_snapshot_t *net)
     }
 
     return "Offline";
+}
+
+static const char *info_ai_state_text(const ai_service_snapshot_t *ai,
+                                      const network_snapshot_t *net)
+{
+    if (ai == NULL) {
+        return info_ai_status_from_network(net);
+    }
+
+    switch (ai->state) {
+    case AI_SERVICE_STATE_IDLE:
+        return ai->active ? "Ready" : info_ai_status_from_network(net);
+    case AI_SERVICE_STATE_LISTENING:
+        return "Listening";
+    case AI_SERVICE_STATE_THINKING:
+        return "Thinking";
+    case AI_SERVICE_STATE_SPEAKING:
+        return "Speaking";
+    case AI_SERVICE_STATE_ERROR:
+        return "Error";
+    default:
+        return "Unknown";
+    }
+}
+
+static const char *info_sr_state_text(const sr_service_snapshot_t *sr)
+{
+    if (sr == NULL) {
+        return "N/A";
+    }
+
+    switch (sr->state) {
+    case SR_SERVICE_STATE_DISABLED:
+        return "Disabled";
+    case SR_SERVICE_STATE_INIT:
+        return "Init";
+    case SR_SERVICE_STATE_LISTENING:
+        return "Listening";
+    case SR_SERVICE_STATE_WAKE_DETECTED:
+        return "Wake";
+    case SR_SERVICE_STATE_SPEECH_ACTIVE:
+        return "Speech";
+    case SR_SERVICE_STATE_PLAYBACK_GUARD:
+        return "Guard";
+    case SR_SERVICE_STATE_PAUSED:
+        return "Paused";
+    case SR_SERVICE_STATE_ERROR:
+        return "Error";
+    default:
+        return "Unknown";
+    }
+}
+
+static const char *info_time_text(const time_snapshot_t *time)
+{
+    if (time == NULL) {
+        return "N/A";
+    }
+    if (time->valid) {
+        return time->source_text[0] != '\0' ? time->source_text : "Valid";
+    }
+    if (time->rtc_present) {
+        return "RTC";
+    }
+    return "No RTC";
+}
+
+static void build_mic_text(const audio_snapshot_t *audio,
+                           const sr_service_snapshot_t *sr,
+                           char *out,
+                           size_t out_size)
+{
+    if (out == NULL || out_size == 0) {
+        return;
+    }
+
+    if (audio == NULL) {
+        copy_text(out, out_size, NULL, "N/A");
+        return;
+    }
+
+    const char *owner = "None";
+    if (audio->input_owner == AUDIO_INPUT_OWNER_SR) {
+        owner = "SR";
+    } else if (audio->input_owner == AUDIO_INPUT_OWNER_TEST) {
+        owner = "Test";
+    }
+
+    if (audio->input_owner == AUDIO_INPUT_OWNER_NONE) {
+        snprintf(out, out_size, "None");
+        return;
+    }
+
+    uint32_t rms = audio->input_rms != 0 ? audio->input_rms :
+        (sr != NULL ? sr->rms : 0);
+    snprintf(out, out_size, "%s RMS%u", owner, (unsigned)rms);
 }
 
 static app_home_pet_slot_t home_pet_slot_from_time(const time_snapshot_t *time)
@@ -111,12 +210,19 @@ static void build_home_model(const time_snapshot_t *time,
 
 static void build_info_model(const network_snapshot_t *net,
                              const sensor_snapshot_t *sensor,
+                             const time_snapshot_t *time,
+                             const ai_service_snapshot_t *ai,
+                             const sr_service_snapshot_t *sr,
+                             const audio_snapshot_t *audio,
                              app_info_model_t *out)
 {
     copy_text(out->wifi_text, sizeof(out->wifi_text), NULL, "Disconnected");
     copy_text(out->ip_text, sizeof(out->ip_text), NULL, "--.--.--.--");
-    copy_text(out->ai_text, sizeof(out->ai_text), info_ai_status_from_network(net), "Offline");
+    copy_text(out->ai_text, sizeof(out->ai_text), info_ai_state_text(ai, net), "Offline");
+    copy_text(out->sr_text, sizeof(out->sr_text), info_sr_state_text(sr), "N/A");
+    copy_text(out->time_text, sizeof(out->time_text), info_time_text(time), "N/A");
     copy_text(out->sensor_text, sizeof(out->sensor_text), NULL, "N/A");
+    build_mic_text(audio, sr, out->mic_text, sizeof(out->mic_text));
 
     if (sensor != NULL) {
         if (sensor->valid) {
@@ -157,9 +263,15 @@ static void project_service_snapshots(void)
 {
     sensor_snapshot_t sensor;
     time_snapshot_t time;
+    ai_service_snapshot_t ai;
+    sr_service_snapshot_t sr;
+    audio_snapshot_t audio;
 
     sensor_service_get_snapshot(&sensor);
     time_service_get_snapshot(&time);
+    ai_service_get_snapshot(&ai);
+    sr = sr_service_get_snapshot();
+    audio_service_get_snapshot(&audio);
     const network_snapshot_t *network = network_service_get_snapshot();
 
     app_status_model_t status_model;
@@ -168,11 +280,19 @@ static void project_service_snapshots(void)
 
     build_status_model(&time, network, &status_model);
     build_home_model(&time, &sensor, &home_model);
-    build_info_model(network, &sensor, &info_model);
+    build_info_model(network, &sensor, &time, &ai, &sr, &audio, &info_model);
 
     app_ui_set_status_model(&status_model);
     app_ui_set_home_model(&home_model);
     app_ui_set_info_model(&info_model);
+}
+
+void app_data_flow_refresh_runtime_status(void)
+{
+    project_service_snapshots();
+    if (app_page_manager_get_current_page() == APP_PAGE_INFO) {
+        app_nav_flow_refresh_data_bound_page();
+    }
 }
 
 void app_data_flow_load_initial_snapshots(void)

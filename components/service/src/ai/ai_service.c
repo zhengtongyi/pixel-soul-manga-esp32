@@ -175,6 +175,144 @@ void ai_service_make_turn_id(void)
                    ai_service_now_ms());
 }
 
+void ai_service_copy_session_id(char *out, size_t out_size)
+{
+    ai_service_lock();
+    ai_service_copy_text(out, out_size, s_ai.snapshot.session_id);
+    ai_service_unlock();
+}
+
+void ai_service_copy_turn_id(char *out, size_t out_size)
+{
+    ai_service_lock();
+    ai_service_copy_text(out, out_size, s_ai.snapshot.turn_id);
+    ai_service_unlock();
+}
+
+bool ai_service_session_matches_optional(const char *session_id)
+{
+    bool matched;
+
+    ai_service_lock();
+    matched = session_id == NULL ||
+              session_id[0] == '\0' ||
+              strcmp(session_id, s_ai.snapshot.session_id) == 0;
+    ai_service_unlock();
+    return matched;
+}
+
+bool ai_service_session_matches_required(const char *session_id)
+{
+    bool matched;
+
+    ai_service_lock();
+    matched = session_id != NULL &&
+              session_id[0] != '\0' &&
+              strcmp(session_id, s_ai.snapshot.session_id) == 0;
+    ai_service_unlock();
+    return matched;
+}
+
+bool ai_service_turn_matches_required(const char *turn_id)
+{
+    bool matched;
+
+    ai_service_lock();
+    matched = turn_id != NULL &&
+              turn_id[0] != '\0' &&
+              s_ai.snapshot.turn_id[0] != '\0' &&
+              strcmp(turn_id, s_ai.snapshot.turn_id) == 0;
+    ai_service_unlock();
+    return matched;
+}
+
+bool ai_service_is_current_active(uint32_t generation)
+{
+    bool current;
+
+    ai_service_lock();
+    current = s_ai.snapshot.active && s_ai.generation == generation;
+    ai_service_unlock();
+    return current;
+}
+
+bool ai_service_can_submit_turn(ai_service_state_t *state, bool *active)
+{
+    bool can_submit;
+
+    ai_service_lock();
+    if (state != NULL) {
+        *state = s_ai.snapshot.state;
+    }
+    if (active != NULL) {
+        *active = s_ai.snapshot.active;
+    }
+    can_submit = s_ai.snapshot.active &&
+                 s_ai.snapshot.state == AI_SERVICE_STATE_LISTENING;
+    ai_service_unlock();
+    return can_submit;
+}
+
+bool ai_service_can_report_flow_error(void)
+{
+    bool can_report;
+
+    ai_service_lock();
+    can_report = s_ai.snapshot.active &&
+                 s_ai.snapshot.state != AI_SERVICE_STATE_ERROR;
+    ai_service_unlock();
+    return can_report;
+}
+
+void ai_service_begin_activate(uint32_t *generation)
+{
+    ai_service_lock();
+    ++s_ai.generation;
+    if (generation != NULL) {
+        *generation = s_ai.generation;
+    }
+    s_ai.snapshot.active = true;
+    s_ai.snapshot.state = AI_SERVICE_STATE_IDLE;
+    s_ai.snapshot.last_error = ESP_OK;
+    s_ai.snapshot.reply_pcm_len = 0;
+    s_ai.snapshot.turn_id[0] = '\0';
+    ai_service_make_session_id();
+    ai_service_copy_text(s_ai.snapshot.last_message,
+                         sizeof(s_ai.snapshot.last_message),
+                         "AI IDLE");
+    s_ai.snapshot.updated_at_ms = ai_service_now_ms();
+    ai_service_unlock();
+
+    ai_service_notify_event(AI_SERVICE_EVENT_IDLE);
+}
+
+void ai_service_begin_reconnect(uint32_t *generation)
+{
+    ai_service_lock();
+    ++s_ai.generation;
+    if (generation != NULL) {
+        *generation = s_ai.generation;
+    }
+    s_ai.snapshot.turn_id[0] = '\0';
+    s_ai.snapshot.reply_pcm_len = 0;
+    ai_service_unlock();
+}
+
+void ai_service_begin_cancel(void)
+{
+    ai_service_lock();
+    ++s_ai.generation;
+    ai_service_unlock();
+}
+
+void ai_service_clear_turn_reply(void)
+{
+    ai_service_lock();
+    s_ai.snapshot.turn_id[0] = '\0';
+    s_ai.snapshot.reply_pcm_len = 0;
+    ai_service_unlock();
+}
+
 void ai_service_begin_audio_turn(const char *message, uint32_t *generation)
 {
     ai_service_lock();
@@ -193,6 +331,53 @@ void ai_service_begin_audio_turn(const char *message, uint32_t *generation)
     ai_service_unlock();
 
     ai_service_notify_event(AI_SERVICE_EVENT_THINKING);
+}
+
+bool ai_service_update_audio_chunk(uint32_t generation,
+                                   const char *session_id,
+                                   const char *turn_id,
+                                   bool require_turn,
+                                   const char *text,
+                                   size_t pcm_len)
+{
+    bool session_ok;
+    bool turn_ok;
+    bool current;
+
+    ai_service_lock();
+    session_ok = require_turn ?
+                 (session_id != NULL &&
+                  session_id[0] != '\0' &&
+                  strcmp(session_id, s_ai.snapshot.session_id) == 0) :
+                 (session_id == NULL ||
+                  session_id[0] == '\0' ||
+                  strcmp(session_id, s_ai.snapshot.session_id) == 0);
+    turn_ok = !require_turn ||
+              (turn_id != NULL &&
+               turn_id[0] != '\0' &&
+               s_ai.snapshot.turn_id[0] != '\0' &&
+               strcmp(turn_id, s_ai.snapshot.turn_id) == 0);
+    current = s_ai.snapshot.active &&
+              s_ai.generation == generation &&
+              session_ok &&
+              turn_ok;
+    if (current) {
+        s_ai.snapshot.state = AI_SERVICE_STATE_SPEAKING;
+        s_ai.snapshot.last_error = ESP_OK;
+        s_ai.snapshot.reply_pcm_len = pcm_len;
+        s_ai.snapshot.updated_at_ms = ai_service_now_ms();
+        ai_service_copy_text(s_ai.snapshot.last_message,
+                             sizeof(s_ai.snapshot.last_message),
+                             text);
+    }
+    ai_service_unlock();
+    return current;
+}
+
+void ai_service_publish_audio_reply(void)
+{
+    ai_service_notify_event(AI_SERVICE_EVENT_SPEAKING);
+    ai_service_notify_event(AI_SERVICE_EVENT_REPLY_TEXT);
 }
 
 void ai_service_cleanup_runtime(void)
@@ -216,6 +401,17 @@ static esp_err_t post_command(ai_command_t *cmd)
     }
 
     return ESP_OK;
+}
+
+static uint32_t resolve_thinking_timeout_ms(uint32_t configured_ms)
+{
+    if (configured_ms == 0) {
+        return AI_SERVICE_DEFAULT_THINKING_TIMEOUT_MS;
+    }
+    if (configured_ms > AI_SERVICE_MAX_THINKING_TIMEOUT_MS) {
+        return AI_SERVICE_MAX_THINKING_TIMEOUT_MS;
+    }
+    return configured_ms;
 }
 
 void ai_service_config_init_defaults(ai_service_config_t *config)
@@ -247,8 +443,7 @@ esp_err_t ai_service_init(const ai_service_config_t *config)
     memset(&s_ai, 0, sizeof(s_ai));
     ai_service_copy_text(s_ai.cloud_uri, sizeof(s_ai.cloud_uri), config->cloud_uri);
     make_device_id(s_ai.device_id, sizeof(s_ai.device_id), config->device_id);
-    s_ai.thinking_timeout_ms = config->thinking_timeout_ms == 0 ?
-        AI_SERVICE_DEFAULT_THINKING_TIMEOUT_MS : config->thinking_timeout_ms;
+    s_ai.thinking_timeout_ms = resolve_thinking_timeout_ms(config->thinking_timeout_ms);
     s_ai.event_cb = config->event_cb;
     s_ai.event_ctx = config->event_ctx;
 

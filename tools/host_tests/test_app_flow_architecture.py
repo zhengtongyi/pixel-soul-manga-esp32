@@ -49,10 +49,15 @@ class AppFlowArchitectureTests(unittest.TestCase):
         self.assertIn("sr_service_take_turn_audio", ai_flow)
         self.assertIn("ai_service_submit_pcm_turn", ai_flow)
         self.assertIn("sr_service_set_playback_active", ai_flow)
+        self.assertIn("app_ui_set_footer_model", ai_flow)
+        self.assertNotIn("app_chat_overlay_controller_", ai_flow)
 
         self.assertIn("sensor_service_get_snapshot", data_flow)
         self.assertIn("time_service_get_snapshot", data_flow)
         self.assertIn("network_service_get_snapshot", data_flow)
+        self.assertIn("ai_service_get_snapshot", data_flow)
+        self.assertIn("sr_service_get_snapshot", data_flow)
+        self.assertIn("audio_service_get_snapshot", data_flow)
 
         self.assertIn("app_page_manager_next_page", nav_flow)
         self.assertIn("app_page_manager_go_home", nav_flow)

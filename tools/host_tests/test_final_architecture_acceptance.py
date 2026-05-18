@@ -32,7 +32,8 @@ class FinalArchitectureAcceptanceTests(unittest.TestCase):
             "app_ui_get_network_snapshot",
             "app_ui_get_sensor_snapshot",
             "app_ui_get_time_snapshot",
-            "app_chat_overlay_controller_error",
+            "app_chat_overlay_controller_",
+            '#include "i2c_bus.h"',
         ):
             self.assertNotIn(token, source)
 
@@ -71,6 +72,12 @@ class FinalArchitectureAcceptanceTests(unittest.TestCase):
             "sk-",
         ):
             self.assertNotIn(token, source)
+
+    def test_unused_custom_sr_ringbuf_component_is_removed(self) -> None:
+        sr_ringbuf = REPO_ROOT / "components/sr_ringbuf"
+        self.assertFalse((sr_ringbuf / "CMakeLists.txt").exists())
+        if sr_ringbuf.exists():
+            self.assertEqual([], [path for path in sr_ringbuf.rglob("*") if path.is_file()])
 
 
 if __name__ == "__main__":

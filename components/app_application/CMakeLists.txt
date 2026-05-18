@@ -18,7 +18,6 @@ idf_component_register(
         "src/app_ui/info/app_info_event.c"
         "src/app_ui/game/app_game_page.c"
         "src/app_ui/game/app_game_event.c"
-        "src/app_ui/chat/app_chat_overlay_event.c"
         "src/app_ui/fonts/pixel_soul_cn_16.c"
         "src/app_ui/fonts/pixel_soul_cn_chat_16.c"
         "src/app_ui/fonts/pixel_soul_cn_20.c"
@@ -47,7 +46,6 @@ idf_component_register(
         "src/app_ui/home"
         "src/app_ui/info"
         "src/app_ui/game"
-        "src/app_ui/chat"
     REQUIRES
         service
         display

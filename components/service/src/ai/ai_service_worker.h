@@ -76,10 +76,29 @@ void ai_service_set_error(const char *message, esp_err_t error);
 void ai_service_set_connecting_state(void);
 void ai_service_set_listening_state(void);
 void ai_service_begin_audio_turn(const char *message, uint32_t *generation);
+void ai_service_begin_activate(uint32_t *generation);
+void ai_service_begin_reconnect(uint32_t *generation);
+void ai_service_begin_cancel(void);
+void ai_service_clear_turn_reply(void);
 void ai_service_make_session_id(void);
 void ai_service_make_turn_id(void);
 void ai_service_cleanup_runtime(void);
 void ai_service_free_command(ai_command_t *cmd);
+void ai_service_copy_session_id(char *out, size_t out_size);
+void ai_service_copy_turn_id(char *out, size_t out_size);
+bool ai_service_session_matches_optional(const char *session_id);
+bool ai_service_session_matches_required(const char *session_id);
+bool ai_service_turn_matches_required(const char *turn_id);
+bool ai_service_is_current_active(uint32_t generation);
+bool ai_service_can_submit_turn(ai_service_state_t *state, bool *active);
+bool ai_service_can_report_flow_error(void);
+bool ai_service_update_audio_chunk(uint32_t generation,
+                                   const char *session_id,
+                                   const char *turn_id,
+                                   bool require_turn,
+                                   const char *text,
+                                   size_t pcm_len);
+void ai_service_publish_audio_reply(void);
 
 void ai_service_worker_task(void *arg);
 void ai_service_worker_handle_command(ai_command_t *cmd);

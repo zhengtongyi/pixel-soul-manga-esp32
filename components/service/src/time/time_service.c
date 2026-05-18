@@ -3,7 +3,7 @@
 #include "bsp_board.h"
 #include "bsp_i2c.h"
 #include "service_config.h"
-#include "time/pcf85063.h"
+#include "pcf85063.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "esp_timer.h"

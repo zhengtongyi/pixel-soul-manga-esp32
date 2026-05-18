@@ -31,7 +31,7 @@ def function_body(source: str, name: str) -> str:
 class AiSrFlowArchitectureTests(unittest.TestCase):
     def test_ai_service_has_no_direct_recording_api(self) -> None:
         header = read_text("components/service/include/ai_service.h")
-        source = read_text("components/service/src/ai_service.c")
+        source = read_text("components/service/src/ai/ai_service.c")
         audio_header = read_text("components/service/include/audio_service.h")
 
         ai_forbidden = (

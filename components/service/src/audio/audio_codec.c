@@ -3,7 +3,7 @@
 #include <limits.h>
 #include <string.h>
 
-#include "audio_board.h"
+#include "audio_codec_board.h"
 #include "esp_codec_dev.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"

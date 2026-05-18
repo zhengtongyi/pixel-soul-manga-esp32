@@ -43,9 +43,15 @@ static app_info_model_t s_info_model = {
     .wifi_text = "Disconnected",
     .ip_text = "--.--.--.--",
     .ai_text = "N/A",
+    .sr_text = "N/A",
+    .time_text = "N/A",
+    .mic_text = "N/A",
     .sensor_text = "N/A",
 };
 static app_game_model_t s_game_model;
+static app_footer_model_t s_footer_model = {
+    .mode = APP_FOOTER_MODE_PAGE_HINTS,
+};
 
 static void ui_update_status(app_page_t page)
 {
@@ -211,6 +217,16 @@ void app_ui_set_game_model(const app_game_model_t *model)
             app_ui_page_game_update_model(&s_game_model);
         }
     }
+}
+
+void app_ui_set_footer_model(const app_footer_model_t *model)
+{
+    if (model == NULL) {
+        return;
+    }
+
+    s_footer_model = *model;
+    app_footer_bar_set_model(&s_footer_model);
 }
 
 void app_ui_game_show_hit_feedback(void)

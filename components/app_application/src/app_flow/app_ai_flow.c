@@ -1,8 +1,11 @@
 #include "app_ai_flow.h"
 
-#include "app_chat_overlay_event.h"
+#include "app_data_flow.h"
 #include "app_event_bus.h"
+#include "app_ui.h"
 #include "esp_log.h"
+
+#include <stdio.h>
 
 static const char *TAG = "app_ai_flow";
 
@@ -32,6 +35,53 @@ static void log_ai_service_event(ai_service_event_t ai_event)
              snap.last_message);
 }
 
+static void copy_footer_text(app_footer_model_t *model, const char *text, const char *fallback)
+{
+    if (model == NULL) {
+        return;
+    }
+
+    snprintf(model->text,
+             sizeof(model->text),
+             "%s",
+             (text != NULL && text[0] != '\0') ? text : fallback);
+}
+
+static void show_footer_status(const char *text, const char *fallback)
+{
+    app_footer_model_t model = {
+        .mode = APP_FOOTER_MODE_AI_STATUS,
+    };
+    copy_footer_text(&model, text, fallback);
+    app_ui_set_footer_model(&model);
+}
+
+static void show_footer_reply(const char *text)
+{
+    app_footer_model_t model = {
+        .mode = APP_FOOTER_MODE_AI_REPLY,
+    };
+    copy_footer_text(&model, text, "");
+    app_ui_set_footer_model(&model);
+}
+
+static void show_footer_error(const char *text)
+{
+    app_footer_model_t model = {
+        .mode = APP_FOOTER_MODE_AI_ERROR,
+    };
+    copy_footer_text(&model, text, "AI Error");
+    app_ui_set_footer_model(&model);
+}
+
+static void show_footer_page_hints(void)
+{
+    app_footer_model_t model = {
+        .mode = APP_FOOTER_MODE_PAGE_HINTS,
+    };
+    app_ui_set_footer_model(&model);
+}
+
 static void submit_sr_turn_audio(const char *source)
 {
     uint8_t *pcm = NULL;
@@ -53,7 +103,7 @@ static void submit_sr_turn_audio(const char *source)
         ESP_LOGW(TAG, "submit SR turn failed source=%s err=%s",
                  source != NULL ? source : "unknown",
                  esp_err_to_name(ret));
-        app_chat_overlay_controller_show_error("AI Busy");
+        show_footer_error("AI Busy");
     }
 }
 
@@ -64,7 +114,7 @@ void app_ai_flow_activate(void)
     }
 
     if (ai_service_activate() != ESP_OK) {
-        app_chat_overlay_controller_show_error("AI Busy");
+        show_footer_error("AI Busy");
     }
 }
 
@@ -149,41 +199,48 @@ void app_ai_flow_handle_event(app_event_type_t type)
     case APP_EVENT_AI_IDLE: {
         ai_service_snapshot_t snap;
         ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_show_idle(snap.last_message);
+        show_footer_status(snap.last_message, snap.active ? "AI Ready" : "AI Idle");
+        app_data_flow_refresh_runtime_status();
         break;
     }
 
     case APP_EVENT_AI_LISTENING:
     case APP_EVENT_AI_SPEECH_START:
-        app_chat_overlay_controller_activate();
+        show_footer_status("Listening...", "Listening...");
+        app_data_flow_refresh_runtime_status();
         break;
 
     case APP_EVENT_AI_THINKING: {
         ai_service_snapshot_t snap;
         ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_show_thinking(snap.last_message);
+        show_footer_status(snap.last_message, "Thinking...");
+        app_data_flow_refresh_runtime_status();
         break;
     }
 
     case APP_EVENT_AI_SPEAKING:
-        app_chat_overlay_controller_show_speaking("SPEAKING...");
+        show_footer_status("Speaking...", "Speaking...");
+        app_data_flow_refresh_runtime_status();
         break;
 
     case APP_EVENT_AI_REPLY_TEXT: {
         ai_service_snapshot_t snap;
         ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_set_reply_text(snap.last_message);
+        show_footer_reply(snap.last_message);
+        app_data_flow_refresh_runtime_status();
         break;
     }
 
     case APP_EVENT_AI_DONE:
-        app_chat_overlay_controller_done();
+        show_footer_page_hints();
+        app_data_flow_refresh_runtime_status();
         break;
 
     case APP_EVENT_AI_ERROR: {
         ai_service_snapshot_t snap;
         ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_show_error(snap.last_message);
+        show_footer_error(snap.last_message);
+        app_data_flow_refresh_runtime_status();
         break;
     }
 
@@ -200,7 +257,8 @@ void app_ai_flow_handle_event(app_event_type_t type)
         break;
 
     case APP_EVENT_AI_SR_ERROR:
-        app_chat_overlay_controller_show_error("SR Error");
+        show_footer_error("SR Error");
+        app_data_flow_refresh_runtime_status();
         break;
 
     default:

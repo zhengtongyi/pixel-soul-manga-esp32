@@ -3,7 +3,7 @@
 #include "bsp_board.h"
 #include "bsp_i2c.h"
 #include "service_config.h"
-#include "sensor/shtc3.h"
+#include "shtc3.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"

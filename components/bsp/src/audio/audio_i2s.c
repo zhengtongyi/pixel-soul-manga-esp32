@@ -51,13 +51,13 @@ static esp_err_t audio_i2s_set_channel_enabled(i2s_chan_handle_t handle,
 }
 
 esp_err_t audio_i2s_init(const audio_i2s_config_t *config,
-                             audio_i2s_bus_t *bus)
+                             bsp_i2s_bus_t *bus)
 {
     if (!audio_i2s_config_valid(config) || bus == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    *bus = (audio_i2s_bus_t){0};
+    *bus = (bsp_i2s_bus_t){0};
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     esp_err_t ret = i2s_new_channel(&chan_cfg, &bus->tx_handle, &bus->rx_handle);
@@ -109,7 +109,7 @@ esp_err_t audio_i2s_init(const audio_i2s_config_t *config,
     return ESP_OK;
 }
 
-esp_err_t audio_i2s_set_enabled(audio_i2s_bus_t *bus, bool enabled)
+esp_err_t audio_i2s_set_enabled(bsp_i2s_bus_t *bus, bool enabled)
 {
     if (bus == NULL || bus->tx_handle == NULL || bus->rx_handle == NULL) {
         return ESP_ERR_INVALID_STATE;
@@ -135,7 +135,7 @@ esp_err_t audio_i2s_set_enabled(audio_i2s_bus_t *bus, bool enabled)
     return ESP_OK;
 }
 
-esp_err_t audio_i2s_deinit(audio_i2s_bus_t *bus)
+esp_err_t audio_i2s_deinit(bsp_i2s_bus_t *bus)
 {
     if (bus == NULL) {
         return ESP_ERR_INVALID_ARG;

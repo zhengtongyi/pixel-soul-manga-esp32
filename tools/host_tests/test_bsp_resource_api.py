@@ -20,27 +20,38 @@ class BspResourceApiTests(unittest.TestCase):
         ):
             self.assertTrue((REPO_ROOT / path).is_file(), path)
 
-    def test_i2c_legacy_api_delegates_to_bsp_resource(self) -> None:
-        source = read_text("components/bsp/src/i2c_bus.c")
-        self.assertIn("bsp_i2c_bus_init()", source)
-        self.assertIn("bsp_i2c_bus_get(&bus)", source)
-        self.assertNotIn("i2c_new_master_bus", source)
-
-    def test_audio_board_uses_bsp_bus_resources(self) -> None:
-        source = read_text("components/bsp/src/audio/audio_board.c")
-        for token in (
-            "bsp_i2c_bus_init()",
-            "bsp_i2c_bus_get(&bus->i2c_bus)",
-            "bsp_i2s_bus_init()",
-            "bsp_i2s_bus_get(&bus->i2s)",
-            "bsp_i2s_bus_set_enabled(enabled)",
+    def test_legacy_bsp_public_bus_headers_are_removed(self) -> None:
+        for path in (
+            "components/bsp/include/i2c_bus.h",
+            "components/bsp/src/i2c_bus.c",
+            "components/bsp/include/audio_i2s.h",
         ):
-            self.assertIn(token, source)
+            self.assertFalse((REPO_ROOT / path).exists(), path)
 
-    def test_app_core_uses_bsp_i2c_boundary(self) -> None:
+        bsp_cmake = read_text("components/bsp/CMakeLists.txt")
+        self.assertNotIn("src/i2c_bus.c", bsp_cmake)
+        self.assertIn("src/audio/audio_i2s.c", bsp_cmake)
+        self.assertTrue((REPO_ROOT / "components/bsp/src/audio/audio_i2s.h").is_file())
+
+    def test_bsp_does_not_create_audio_codec_devices(self) -> None:
+        self.assertFalse((REPO_ROOT / "components/bsp/include/audio_board.h").exists())
+        self.assertFalse((REPO_ROOT / "components/bsp/src/audio/audio_board.c").exists())
+
+        bsp_cmake = read_text("components/bsp/CMakeLists.txt")
+        self.assertNotIn("audio_board.c", bsp_cmake)
+        self.assertNotIn("espressif__esp_codec_dev", bsp_cmake)
+
+        for source_path in (REPO_ROOT / "components/bsp").rglob("*"):
+            if source_path.suffix not in {".c", ".h"}:
+                continue
+            source = source_path.read_text(encoding="utf-8")
+            self.assertNotIn("es7210_adc.h", source, str(source_path))
+            self.assertNotIn("es8311_codec.h", source, str(source_path))
+
+    def test_app_core_does_not_initialize_bsp_i2c_directly(self) -> None:
         source = read_text("components/app_application/src/app_core.c")
-        self.assertIn('#include "bsp_i2c.h"', source)
-        self.assertIn("bsp_i2c_bus_init()", source)
+        self.assertNotIn('#include "bsp_i2c.h"', source)
+        self.assertNotIn("bsp_i2c_bus_init()", source)
         self.assertNotIn('#include "i2c_bus.h"', source)
 
     def test_display_and_button_pins_are_sourced_from_bsp(self) -> None:
@@ -69,6 +80,8 @@ class BspResourceApiTests(unittest.TestCase):
             "components/service/src/time/pcf85063.c",
             "components/service/src/audio/audio_codec.h",
             "components/service/src/audio/audio_codec.c",
+            "components/service/src/audio/audio_codec_board.h",
+            "components/service/src/audio/audio_codec_board.c",
         ):
             self.assertTrue((REPO_ROOT / path).is_file(), path)
 
@@ -82,14 +95,17 @@ class BspResourceApiTests(unittest.TestCase):
             self.assertNotIn("i2c_bus_", source, path)
 
         for path in (
-            "components/service/src/sensor_service.c",
-            "components/service/src/time_service.c",
+            "components/service/src/sensor/sensor_service.c",
+            "components/service/src/time/time_service.c",
+            "components/service/src/audio/audio_codec_board.h",
+            "components/service/src/audio/audio_codec_board.c",
         ):
             source = read_text(path)
             self.assertNotIn('#include "i2c_bus.h"', source, path)
+            self.assertNotIn('#include "audio_i2s.h"', source, path)
 
-        self.assertIn("bsp_i2c_bus_get(&i2c_bus)", read_text("components/service/src/sensor_service.c"))
-        self.assertIn("bsp_i2c_bus_get(&i2c_bus)", read_text("components/service/src/time_service.c"))
+        self.assertIn("bsp_i2c_bus_get(&i2c_bus)", read_text("components/service/src/sensor/sensor_service.c"))
+        self.assertIn("bsp_i2c_bus_get(&i2c_bus)", read_text("components/service/src/time/time_service.c"))
 
 
 if __name__ == "__main__":

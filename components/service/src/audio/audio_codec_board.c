@@ -1,9 +1,8 @@
-#include "audio_board.h"
+#include "audio_codec_board.h"
 
 #include <string.h>
 
 #include "bsp_board.h"
-#include "bsp_config.h"
 #include "bsp_gpio.h"
 #include "bsp_i2c.h"
 #include "bsp_i2s.h"
@@ -17,28 +16,10 @@
 #include "es7210_adc.h"
 #include "es8311_codec.h"
 
-static const char *TAG = "audio_board";
+static const char *TAG = "audio_codec_board";
 
-static const audio_board_codec_config_t s_codec_config = {
-    .i2c_port = BSP_I2C_MASTER_PORT,
-    .i2c_scl_io = BSP_I2C_MASTER_SCL_GPIO,
-    .i2c_sda_io = BSP_I2C_MASTER_SDA_GPIO,
-    .i2c_freq_hz = BSP_I2C_MASTER_FREQ_HZ,
-    .i2s_bclk_io = BSP_AUDIO_I2S_BCLK_IO,
-    .i2s_ws_io = BSP_AUDIO_I2S_WS_IO,
-    .i2s_dout_io = BSP_AUDIO_I2S_DOUT_IO,
-    .i2s_din_io = BSP_AUDIO_I2S_DIN_IO,
-    .i2s_mclk_io = BSP_AUDIO_I2S_MCLK_IO,
-    .pa_en_io = BSP_AUDIO_PA_EN_IO,
-    .es8311_addr = BSP_AUDIO_ES8311_ADDR,
-    .es7210_addr = BSP_AUDIO_ES7210_ADDR,
-};
-
-static const audio_board_format_config_t s_format_config = {
-    .sample_rate_hz = BSP_AUDIO_SAMPLE_RATE_HZ,
-    .channels = BSP_AUDIO_CHANNELS,
-    .bits_per_sample = BSP_AUDIO_BITS_PER_SAMPLE,
-};
+static audio_board_codec_config_t s_codec_config;
+static bool s_config_ready;
 
 static const audio_codec_data_if_t *s_audio_data_if;
 static const audio_codec_gpio_if_t *s_audio_gpio_if;
@@ -52,18 +33,40 @@ static const audio_codec_if_t *s_adc_codec_if;
 static esp_codec_dev_handle_t s_adc_dev;
 static uint8_t s_adc_mic_selected = ES7210_SEL_MIC1;
 
-const audio_board_codec_config_t *audio_board_get_codec_config(void)
+static void audio_board_load_config(void)
 {
-    return &s_codec_config;
+    if (s_config_ready) {
+        return;
+    }
+
+    const bsp_board_config_t *board = bsp_board_get_config();
+    s_codec_config = (audio_board_codec_config_t){
+        .i2c_port = board->i2c_port,
+        .i2c_scl_io = board->i2c_scl_io,
+        .i2c_sda_io = board->i2c_sda_io,
+        .i2c_freq_hz = board->i2c_freq_hz,
+        .i2s_bclk_io = board->i2s_bclk_io,
+        .i2s_ws_io = board->i2s_ws_io,
+        .i2s_dout_io = board->i2s_dout_io,
+        .i2s_din_io = board->i2s_din_io,
+        .i2s_mclk_io = board->i2s_mclk_io,
+        .pa_en_io = board->pa_en_io,
+        .es8311_addr = board->es8311_addr,
+        .es7210_addr = board->es7210_addr,
+    };
+    s_config_ready = true;
 }
 
-const audio_board_format_config_t *audio_board_get_format_config(void)
+const audio_board_codec_config_t *audio_board_get_codec_config(void)
 {
-    return &s_format_config;
+    audio_board_load_config();
+    return &s_codec_config;
 }
 
 esp_err_t audio_board_pa_init(void)
 {
+    audio_board_load_config();
+
     if (s_codec_config.pa_en_io == GPIO_NUM_NC) {
         return ESP_OK;
     }
@@ -82,25 +85,13 @@ esp_err_t audio_board_pa_init(void)
     return ESP_OK;
 }
 
-esp_err_t audio_board_pa_set_enabled(bool enabled)
-{
-    if (s_codec_config.pa_en_io == GPIO_NUM_NC) {
-        return ESP_OK;
-    }
-
-    ESP_RETURN_ON_ERROR(bsp_gpio_set_level(s_codec_config.pa_en_io, enabled ? 1 : 0),
-                        TAG,
-                        "set PA failed");
-    ESP_LOGI(TAG, "PA level=%d", enabled ? 1 : 0);
-    return ESP_OK;
-}
-
 esp_err_t audio_board_bus_init(audio_board_bus_t *bus)
 {
     if (bus == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
+    audio_board_load_config();
     *bus = (audio_board_bus_t){0};
 
     ESP_RETURN_ON_ERROR(bsp_i2c_bus_init(), TAG, "shared I2C init failed");
@@ -128,7 +119,7 @@ esp_err_t audio_board_bus_deinit(audio_board_bus_t *bus)
         return ESP_ERR_INVALID_ARG;
     }
 
-    bus->i2s = (audio_i2s_bus_t){0};
+    bus->i2s = (bsp_i2s_bus_t){0};
     bus->i2c_bus = NULL;
     return ESP_OK;
 }
@@ -165,19 +156,6 @@ esp_err_t audio_board_bus_set_enabled(audio_board_bus_t *bus, bool enabled)
     }
 
     return bsp_i2s_bus_set_enabled(enabled);
-}
-
-void audio_board_i2c_scan(audio_board_bus_t *bus)
-{
-    if (bus == NULL || bus->i2c_bus == NULL) {
-        return;
-    }
-
-    for (uint8_t addr = 0x08; addr < 0x78; addr++) {
-        if (i2c_master_probe(bus->i2c_bus, addr, 20) == ESP_OK) {
-            ESP_LOGI(TAG, "found i2c device: 0x%02x", addr);
-        }
-    }
 }
 
 static esp_err_t audio_board_links_init(const audio_board_bus_t *bus)
@@ -314,12 +292,6 @@ static void audio_board_adc_release_device(void)
         audio_codec_delete_ctrl_if(s_adc_ctrl_if);
         s_adc_ctrl_if = NULL;
     }
-}
-
-esp_err_t audio_board_adc_init(const audio_board_bus_t *bus,
-                                   esp_codec_dev_handle_t *out_dev)
-{
-    return audio_board_adc_init_with_config(bus, out_dev, NULL);
 }
 
 esp_err_t audio_board_adc_init_with_config(const audio_board_bus_t *bus,

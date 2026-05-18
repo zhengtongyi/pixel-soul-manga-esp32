@@ -30,6 +30,13 @@ typedef struct {
     int action_w;
 } footer_action_t;
 
+typedef enum {
+    FOOTER_MODE_DEFAULT = 0,
+    FOOTER_MODE_AI_THINKING,
+    FOOTER_MODE_AI_TEXT_SCROLL,
+    FOOTER_MODE_AI_ERROR,
+} footer_mode_t;
+
 typedef struct {
     lv_obj_t *root;
     footer_mode_t mode;
@@ -280,17 +287,7 @@ void app_footer_bar_set_page(app_page_t page)
     footer_with_lock(footer_render_default_locked);
 }
 
-void app_footer_bar_show_default(void)
-{
-    if (!s_footer.ready) {
-        return;
-    }
-
-    s_footer.mode = FOOTER_MODE_DEFAULT;
-    footer_with_lock(footer_render_default_locked);
-}
-
-void app_footer_bar_set_ai_state(footer_mode_t mode, const char *text)
+static void footer_set_ai_status(footer_mode_t mode, const char *text)
 {
     if (!s_footer.ready || mode == FOOTER_MODE_DEFAULT) {
         return;
@@ -307,7 +304,7 @@ void app_footer_bar_set_ai_state(footer_mode_t mode, const char *text)
     display_unlock();
 }
 
-void app_footer_bar_set_ai_text(const char *display_text)
+static void footer_set_ai_reply(const char *display_text)
 {
     if (!s_footer.ready) {
         return;
@@ -327,7 +324,7 @@ void app_footer_bar_set_ai_text(const char *display_text)
     display_unlock();
 }
 
-void app_footer_bar_set_error(const char *error_text)
+static void footer_set_error(const char *error_text)
 {
     if (!s_footer.ready) {
         return;
@@ -344,12 +341,28 @@ void app_footer_bar_set_error(const char *error_text)
     display_unlock();
 }
 
-bool app_footer_bar_is_ai_active(void)
+void app_footer_bar_set_model(const app_footer_model_t *model)
 {
-    return s_footer.ready && s_footer.mode != FOOTER_MODE_DEFAULT;
-}
+    if (model == NULL || !s_footer.ready) {
+        return;
+    }
 
-void app_footer_bar_tick(uint32_t now_ms)
-{
-    (void)now_ms;
+    switch (model->mode) {
+    case APP_FOOTER_MODE_PAGE_HINTS:
+        s_footer.mode = FOOTER_MODE_DEFAULT;
+        footer_with_lock(footer_render_default_locked);
+        break;
+    case APP_FOOTER_MODE_AI_STATUS:
+        footer_set_ai_status(FOOTER_MODE_AI_THINKING,
+                             model->text[0] != '\0' ? model->text : "AI");
+        break;
+    case APP_FOOTER_MODE_AI_REPLY:
+        footer_set_ai_reply(model->text);
+        break;
+    case APP_FOOTER_MODE_AI_ERROR:
+        footer_set_error(model->text[0] != '\0' ? model->text : "AI ERROR");
+        break;
+    default:
+        break;
+    }
 }

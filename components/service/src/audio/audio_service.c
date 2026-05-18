@@ -3,7 +3,7 @@
 #include <limits.h>
 #include <string.h>
 
-#include "audio/audio_codec.h"
+#include "audio_codec.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"

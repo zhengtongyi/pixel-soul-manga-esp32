@@ -32,6 +32,7 @@ class UiProjectionArchitectureTests(unittest.TestCase):
             "app_home_model_t",
             "app_info_model_t",
             "app_game_model_t",
+            "app_footer_model_t",
         ):
             self.assertIn(token, view_models)
             self.assertIn(token, ui_header)
@@ -66,6 +67,9 @@ class UiProjectionArchitectureTests(unittest.TestCase):
             "sensor_service_get_snapshot",
             "time_service_get_snapshot",
             "network_service_get_snapshot",
+            "ai_service_get_snapshot",
+            "sr_service_get_snapshot",
+            "audio_service_get_snapshot",
             "app_ui_set_status_model",
             "app_ui_set_home_model",
             "app_ui_set_info_model",
@@ -76,6 +80,27 @@ class UiProjectionArchitectureTests(unittest.TestCase):
         self.assertIn("merit_count", game_flow)
         self.assertNotIn("BUTTON_ACTION_", page_manager)
         self.assertNotIn("app_ui_game", page_manager)
+
+    def test_ai_flow_projects_footer_model(self) -> None:
+        ai_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")
+        app_cmake = read_text("components/app_application/CMakeLists.txt")
+
+        self.assertIn("app_footer_model_t", ai_flow)
+        self.assertIn("app_ui_set_footer_model", ai_flow)
+        self.assertNotIn("app_chat_overlay_controller_", ai_flow)
+        self.assertNotIn("app_chat_overlay_event.c", app_cmake)
+
+    def test_info_model_includes_runtime_ai_sr_mic_status(self) -> None:
+        view_models = read_text("components/app_application/include/app_view_models.h")
+        info_page = read_text("components/app_application/src/app_ui/info/app_info_page.c")
+        data_flow = read_text("components/app_application/src/app_flow/app_data_flow.c")
+
+        for token in ("sr_text", "time_text", "mic_text"):
+            self.assertIn(token, view_models)
+            self.assertIn(token, info_page)
+
+        for token in ("info_ai_state_text", "info_sr_state_text", "build_mic_text"):
+            self.assertIn(token, data_flow)
 
 
 if __name__ == "__main__":

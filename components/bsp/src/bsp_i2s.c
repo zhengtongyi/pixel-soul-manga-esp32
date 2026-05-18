@@ -2,9 +2,10 @@
 
 #include <string.h>
 
+#include "audio/audio_i2s.h"
 #include "bsp_board.h"
 
-static audio_i2s_bus_t s_bus;
+static bsp_i2s_bus_t s_bus;
 static bool s_ready;
 
 esp_err_t bsp_i2s_bus_init(void)
@@ -45,7 +46,7 @@ bool bsp_i2s_bus_is_ready(void)
     return s_ready && s_bus.tx_handle != NULL && s_bus.rx_handle != NULL;
 }
 
-esp_err_t bsp_i2s_bus_get(audio_i2s_bus_t *out)
+esp_err_t bsp_i2s_bus_get(bsp_i2s_bus_t *out)
 {
     if (out == NULL) {
         return ESP_ERR_INVALID_ARG;
