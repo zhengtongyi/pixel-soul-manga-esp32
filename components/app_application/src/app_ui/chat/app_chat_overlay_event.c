@@ -3,6 +3,8 @@
 #include "app_footer_bar.h"
 #include "esp_log.h"
 
+#include <stdbool.h>
+
 static const char *TAG = "chat_overlay";
 
 static bool s_active;
@@ -32,20 +34,10 @@ esp_err_t app_chat_overlay_controller_init(void)
     return ESP_OK;
 }
 
-bool app_chat_overlay_controller_is_active(void)
-{
-    return s_active;
-}
-
 void app_chat_overlay_controller_activate(void)
 {
     open_ai_footer("LISTENING...");
     ESP_LOGI(TAG, "AI footer activated");
-}
-
-void app_chat_overlay_controller_close(void)
-{
-    close_ai_footer("close");
 }
 
 void app_chat_overlay_controller_show_idle(const char *text)
@@ -82,12 +74,6 @@ void app_chat_overlay_controller_set_reply_text(const char *text)
 void app_chat_overlay_controller_done(void)
 {
     close_ai_footer("done");
-}
-
-void app_chat_overlay_controller_error(void)
-{
-    s_active = true;
-    app_footer_bar_set_error("AI ERROR");
 }
 
 void app_chat_overlay_controller_show_error(const char *message)
