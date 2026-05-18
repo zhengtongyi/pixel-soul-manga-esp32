@@ -54,13 +54,13 @@ class AiSrFlowArchitectureTests(unittest.TestCase):
             self.assertNotIn(token, audio_header)
 
     def test_key_dispatch_does_not_call_ai_service(self) -> None:
-        source = read_text("components/app_application/src/app_core.c")
-        key_body = function_body(source, "dispatch_key_button")
+        source = read_text("components/app_application/src/app_flow/app_input_policy.c")
+        key_body = function_body(source, "handle_key_button")
         self.assertNotIn("ai_service_", key_body)
-        self.assertIn("app_page_manager_handle_key_button(action)", key_body)
+        self.assertIn("app_nav_flow_handle_key_button(action)", key_body)
 
     def test_sr_turn_is_the_ai_pcm_entry(self) -> None:
-        source = read_text("components/app_application/src/app_core.c")
+        source = read_text("components/app_application/src/app_flow/app_ai_flow.c")
         submit_body = function_body(source, "submit_sr_turn_audio")
         self.assertIn("sr_service_take_turn_audio", submit_body)
         self.assertIn("ai_service_submit_pcm_turn", submit_body)

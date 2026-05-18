@@ -1,12 +1,15 @@
 #include "app_core.h"
 
 #include "app_application.h"
-#include "app_chat_overlay_event.h"
-#include "display_service.h"
 #include "app_event_bus.h"
+#include "app_ai_flow.h"
+#include "app_chat_overlay_event.h"
+#include "app_data_flow.h"
+#include "app_input_policy.h"
+#include "app_nav_flow.h"
 #include "app_page_manager.h"
-#include "app_types.h"
 #include "app_ui.h"
+#include "display_service.h"
 #include "ai_service.h"
 #include "audio_service.h"
 #include "button_service.h"
@@ -21,13 +24,7 @@
 
 static const char *TAG = "app_core";
 
-static void refresh_data_bound_page(void);
 static void dispatch_event(const app_event_t *event);
-static void dispatch_button_event(const button_service_event_t *button);
-static void dispatch_boot_button(button_action_t action);
-static void dispatch_key_button(button_action_t action);
-static void submit_sr_turn_audio(const char *source);
-static void log_ai_service_event(ai_service_event_t ai_event);
 
 static void post_app_event(app_event_type_t type)
 {
@@ -81,73 +78,13 @@ static void on_network_updated(void *ctx)
 static void on_ai_service_event(ai_service_event_t ai_event, void *ctx)
 {
     (void)ctx;
-
-    log_ai_service_event(ai_event);
-
-    switch (ai_event) {
-    case AI_SERVICE_EVENT_IDLE:
-        (void)sr_service_set_playback_active(false);
-        (void)sr_service_set_ai_state(AI_SERVICE_STATE_IDLE);
-        post_app_event(APP_EVENT_AI_IDLE);
-        break;
-    case AI_SERVICE_EVENT_LISTENING:
-        (void)sr_service_set_playback_active(false);
-        (void)sr_service_set_ai_state(AI_SERVICE_STATE_LISTENING);
-        post_app_event(APP_EVENT_AI_LISTENING);
-        break;
-    case AI_SERVICE_EVENT_THINKING:
-        (void)sr_service_set_ai_state(AI_SERVICE_STATE_THINKING);
-        post_app_event(APP_EVENT_AI_THINKING);
-        break;
-    case AI_SERVICE_EVENT_SPEAKING:
-        (void)sr_service_set_ai_state(AI_SERVICE_STATE_SPEAKING);
-        (void)sr_service_set_playback_active(true);
-        post_app_event(APP_EVENT_AI_SPEAKING);
-        break;
-    case AI_SERVICE_EVENT_REPLY_TEXT:
-        post_app_event(APP_EVENT_AI_REPLY_TEXT);
-        break;
-    case AI_SERVICE_EVENT_DONE:
-        (void)sr_service_set_playback_active(false);
-        (void)sr_service_set_ai_state(AI_SERVICE_STATE_IDLE);
-        post_app_event(APP_EVENT_AI_DONE);
-        break;
-    case AI_SERVICE_EVENT_ERROR:
-        (void)sr_service_set_playback_active(false);
-        (void)sr_service_set_ai_state(AI_SERVICE_STATE_ERROR);
-        post_app_event(APP_EVENT_AI_ERROR);
-        break;
-    default:
-        break;
-    }
+    app_ai_flow_on_ai_service_event(ai_event);
 }
 
 static void on_sr_service_event(sr_service_event_t sr_event, void *ctx)
 {
     (void)ctx;
-
-    switch (sr_event) {
-    case SR_SERVICE_EVENT_WAKE_WORD:
-        post_app_event(APP_EVENT_AI_ACTIVATE);
-        break;
-    case SR_SERVICE_EVENT_SPEECH_START:
-        post_app_event(APP_EVENT_AI_SPEECH_START);
-        break;
-    case SR_SERVICE_EVENT_SPEECH_END:
-        post_app_event(APP_EVENT_AI_SPEECH_END);
-        break;
-    case SR_SERVICE_EVENT_INTERRUPT:
-        post_app_event(APP_EVENT_AI_INTERRUPT);
-        break;
-    case SR_SERVICE_EVENT_TIMEOUT:
-        post_app_event(APP_EVENT_AI_SR_TIMEOUT);
-        break;
-    case SR_SERVICE_EVENT_ERROR:
-        post_app_event(APP_EVENT_AI_SR_ERROR);
-        break;
-    default:
-        break;
-    }
+    app_ai_flow_on_sr_service_event(sr_event);
 }
 
 esp_err_t app_application_start(void)
@@ -202,15 +139,7 @@ esp_err_t app_core_start(void)
     }
     ESP_RETURN_ON_ERROR(button_service_init(on_button_event, NULL), TAG, "button service init failed");
 
-    {
-        sensor_snapshot_t sensor_snap;
-        sensor_service_get_snapshot(&sensor_snap);
-        app_ui_set_sensor_snapshot(&sensor_snap);
-
-        time_snapshot_t time_snap;
-        time_service_get_snapshot(&time_snap);
-        app_ui_set_time_snapshot(&time_snap);
-    }
+    app_data_flow_load_initial_snapshots();
 
     app_ui_show_page(APP_PAGE_HOME);
 
@@ -240,27 +169,6 @@ esp_err_t app_core_start(void)
     return ESP_OK;
 }
 
-static void refresh_data_bound_page(void)
-{
-    app_page_t page = app_page_manager_get_current_page();
-
-    if (page == APP_PAGE_HOME || page == APP_PAGE_INFO) {
-        app_page_manager_refresh();
-    }
-}
-
-static void activate_ai_session(void)
-{
-    /* BOOT 长按和唤醒词都走同一个入口，由 AIService 统一完成 hello/wake greeting。 */
-    if (ai_service_is_active()) {
-        return;
-    }
-
-    if (ai_service_activate() != ESP_OK) {
-        app_chat_overlay_controller_show_error("AI Busy");
-    }
-}
-
 static void dispatch_event(const app_event_t *event)
 {
     if (event == NULL) {
@@ -271,252 +179,42 @@ static void dispatch_event(const app_event_t *event)
 
     switch (event->type) {
     case APP_EVENT_BUTTON:
-        dispatch_button_event(&event->payload.button);
+        app_input_policy_handle_button(&event->payload.button);
         break;
 
     case APP_EVENT_NAV_NEXT_PAGE:
-        app_page_manager_next_page();
+        app_nav_flow_next_page();
         break;
 
     case APP_EVENT_NAV_HOME:
-        app_page_manager_go_home();
+        app_nav_flow_go_home();
         break;
 
     case APP_EVENT_AI_ACTIVATE:
-        activate_ai_session();
-        break;
-
-    case APP_EVENT_AI_IDLE: {
-        ai_service_snapshot_t snap;
-        ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_show_idle(snap.last_message);
-        break;
-    }
-
+    case APP_EVENT_AI_IDLE:
     case APP_EVENT_AI_LISTENING:
-        app_chat_overlay_controller_activate();
-        break;
-
-    case APP_EVENT_AI_THINKING: {
-        ai_service_snapshot_t snap;
-        ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_show_thinking(snap.last_message);
-        break;
-    }
-
+    case APP_EVENT_AI_THINKING:
     case APP_EVENT_AI_SPEAKING:
-        app_chat_overlay_controller_show_speaking("SPEAKING...");
-        break;
-
-    case APP_EVENT_AI_REPLY_TEXT: {
-        ai_service_snapshot_t snap;
-        ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_set_reply_text(snap.last_message);
-        break;
-    }
-
+    case APP_EVENT_AI_REPLY_TEXT:
     case APP_EVENT_AI_DONE:
-        app_chat_overlay_controller_done();
-        break;
-
-    case APP_EVENT_AI_ERROR: {
-        ai_service_snapshot_t snap;
-        ai_service_get_snapshot(&snap);
-        app_chat_overlay_controller_show_error(snap.last_message);
-        break;
-    }
-
+    case APP_EVENT_AI_ERROR:
     case APP_EVENT_AI_WAKE_WORD:
-        activate_ai_session();
-        break;
-
     case APP_EVENT_AI_SPEECH_START:
-        app_chat_overlay_controller_activate();
-        break;
-
     case APP_EVENT_AI_SPEECH_END:
-        submit_sr_turn_audio("speech_end");
-        break;
-
     case APP_EVENT_AI_INTERRUPT:
-        (void)ai_service_cancel();
-        break;
-
     case APP_EVENT_AI_SR_TIMEOUT:
-        submit_sr_turn_audio("timeout");
-        break;
-
     case APP_EVENT_AI_SR_ERROR:
-        app_chat_overlay_controller_show_error("SR Error");
+        app_ai_flow_handle_event(event->type);
         break;
 
-    case APP_EVENT_SENSOR_UPDATED: {
-        sensor_snapshot_t snap;
-        sensor_service_get_snapshot(&snap);
-        app_ui_set_sensor_snapshot(&snap);
-        refresh_data_bound_page();
+    case APP_EVENT_SENSOR_UPDATED:
+    case APP_EVENT_TIME_UPDATED:
+    case APP_EVENT_NETWORK_UPDATED:
+        app_data_flow_handle_event(event->type);
         break;
-    }
-
-    case APP_EVENT_TIME_UPDATED: {
-        time_snapshot_t snap;
-        time_service_get_snapshot(&snap);
-        app_ui_set_time_snapshot(&snap);
-
-        app_ui_refresh_status_bar(app_page_manager_get_current_page());
-        refresh_data_bound_page();
-
-        break;
-    }
-
-    case APP_EVENT_NETWORK_UPDATED: {
-        const network_snapshot_t *snap = network_service_get_snapshot();
-        if (snap != NULL) {
-            app_ui_set_network_snapshot(snap);
-
-            if (snap->status == NETWORK_STATUS_CONNECTED &&
-                snap->wifi_connected &&
-                snap->has_ip) {
-                time_service_on_network_connected();
-                /* 网络已拿到 IP 时同步刷新一次时间快照，避免 Home 等到下一次分钟 tick。 */
-                time_service_refresh_snapshot();
-                time_snapshot_t time_snap;
-                time_service_get_snapshot(&time_snap);
-                app_ui_set_time_snapshot(&time_snap);
-            } else if (!snap->wifi_connected || !snap->has_ip) {
-                time_service_on_network_disconnected();
-            }
-        }
-
-        app_ui_refresh_status_bar(app_page_manager_get_current_page());
-        refresh_data_bound_page();
-
-        break;
-    }
 
     default:
         ESP_LOGW(TAG, "unhandled event: %s", app_event_type_to_str(event->type));
         break;
     }
-}
-
-static void submit_sr_turn_audio(const char *source)
-{
-    uint8_t *pcm = NULL;
-    size_t pcm_len = 0;
-    uint32_t duration_ms = 0;
-    esp_err_t ret;
-
-    ret = sr_service_take_turn_audio(&pcm, &pcm_len, &duration_ms);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "take SR turn audio failed source=%s err=%s",
-                 source != NULL ? source : "unknown",
-                 esp_err_to_name(ret));
-        return;
-    }
-
-    ret = ai_service_submit_pcm_turn(pcm, pcm_len, duration_ms);
-    sr_service_release_turn_audio(pcm);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "submit SR turn failed source=%s err=%s",
-                 source != NULL ? source : "unknown",
-                 esp_err_to_name(ret));
-        app_chat_overlay_controller_show_error("AI Busy");
-    }
-}
-
-static void log_ai_service_event(ai_service_event_t ai_event)
-{
-    ai_service_snapshot_t snap;
-    ai_service_get_snapshot(&snap);
-
-    ESP_LOGI(TAG, "AI event=%d state=%d active=%d err=%s reply_pcm_len=%u message=\"%.96s\"",
-             (int)ai_event,
-             (int)snap.state,
-             snap.active ? 1 : 0,
-             esp_err_to_name(snap.last_error),
-             (unsigned)snap.reply_pcm_len,
-             snap.last_message);
-}
-
-static void dispatch_button_event(const button_service_event_t *button)
-{
-    if (button == NULL) {
-        return;
-    }
-
-    switch (button->id) {
-    case BUTTON_ID_BOOT:
-        dispatch_boot_button(button->action);
-        break;
-
-    case BUTTON_ID_KEY:
-        dispatch_key_button(button->action);
-        break;
-
-    default:
-        ESP_LOGW(TAG, "unknown button id: %d", button->id);
-        break;
-    }
-}
-
-static void dispatch_key_button(button_action_t action)
-{
-    if (action == BUTTON_ACTION_VERY_LONG_PRESS &&
-        app_page_manager_get_current_page() == APP_PAGE_INFO) {
-        ESP_LOGI(TAG, "Info KEY very long press: reset Wi-Fi and start provisioning");
-
-        esp_err_t ret = network_service_reset_credentials();
-        if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "reset Wi-Fi credentials failed: %s", esp_err_to_name(ret));
-        }
-
-        ret = network_service_start_provisioning();
-        if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "start provisioning failed: %s", esp_err_to_name(ret));
-        }
-
-        return;
-    }
-
-    if (action == BUTTON_ACTION_VERY_LONG_PRESS) {
-        ESP_LOGD(TAG, "ignore very long key action on page: %s",
-                 app_page_to_str(app_page_manager_get_current_page()));
-        return;
-    }
-
-    app_page_manager_handle_key_button(action);
-}
-
-static void dispatch_boot_button(button_action_t action)
-{
-    app_event_t event = {
-        .timestamp_ms = esp_timer_get_time() / 1000,
-    };
-
-    switch (action) {
-    case BUTTON_ACTION_SINGLE_CLICK:
-        event.type = APP_EVENT_NAV_NEXT_PAGE;
-        break;
-
-    case BUTTON_ACTION_DOUBLE_CLICK:
-        event.type = APP_EVENT_NAV_HOME;
-        break;
-
-    case BUTTON_ACTION_LONG_PRESS:
-        if (ai_service_is_active()) {
-            ESP_LOGI(TAG, "BOOT long press: deactivate AI");
-            (void)ai_service_deactivate();
-            return;
-        }
-        ESP_LOGI(TAG, "BOOT long press: activate AI");
-        event.type = APP_EVENT_AI_ACTIVATE;
-        break;
-
-    default:
-        ESP_LOGW(TAG, "unhandled BOOT action: %d", action);
-        return;
-    }
-
-    dispatch_event(&event);
 }
