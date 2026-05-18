@@ -62,9 +62,6 @@ esp_err_t ai_service_deactivate(void);
 esp_err_t ai_service_cancel(void);
 esp_err_t ai_service_end(void);
 esp_err_t ai_service_submit_pcm_turn(const void *pcm, size_t pcm_len, uint32_t duration_ms);
-esp_err_t ai_service_record_and_submit_turn(uint32_t duration_ms);
-esp_err_t ai_service_record_hold_start(uint32_t max_duration_ms);
-esp_err_t ai_service_record_hold_stop(void);
 
 bool ai_service_is_active(void);
 void ai_service_get_snapshot(ai_service_snapshot_t *out);

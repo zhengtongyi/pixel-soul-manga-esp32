@@ -36,25 +36,16 @@
 #define AI_SERVICE_WORKER_PRIORITY        5U
 #define AI_SERVICE_RECONNECT_MAX_ATTEMPTS 3U
 #define AI_SERVICE_PLAYBACK_WRITE_TIMEOUT_MS 5000U
-#define AI_SERVICE_FIXED_RECORD_MAX_DURATION_MS 3000U
-#define AI_SERVICE_HOLD_RECORD_MAX_DURATION_MS  10000U
-#define AI_SERVICE_RECORD_BUFFER_BYTES          (320U * 1024U)
-#define AI_SERVICE_RECORD_CHUNK_BYTES          1024U
-#define AI_SERVICE_RECORD_READ_TIMEOUT_MS      250U
 #define AI_SERVICE_WAKE_TAIL_GUARD_MS          200U
 
 #define AI_SERVICE_FLOW_DONE          ((esp_err_t)0x7101)
 #define AI_SERVICE_RECONNECT_REQUIRED ((esp_err_t)0x7102)
-#define AI_SERVICE_RECORD_STOPPED     ((esp_err_t)0x7103)
 
 static const char *TAG = "ai_service";
 
 typedef enum {
     AI_CMD_ACTIVATE = 0,
     AI_CMD_SUBMIT_PCM_TURN,
-    AI_CMD_RECORD_AND_SUBMIT_TURN,
-    AI_CMD_RECORD_HOLD_START,
-    AI_CMD_RECORD_HOLD_STOP,
     AI_CMD_CANCEL,
     AI_CMD_END,
 } ai_command_type_t;
@@ -192,15 +183,6 @@ static void set_listening_state(void)
               AI_SERVICE_EVENT_LISTENING);
 }
 
-static void set_thinking_message(const char *message)
-{
-    set_state(AI_SERVICE_STATE_THINKING,
-              true,
-              ESP_OK,
-              message,
-              AI_SERVICE_EVENT_THINKING);
-}
-
 static void free_command(ai_command_t *cmd)
 {
     if (cmd != NULL && cmd->pcm != NULL) {
@@ -275,26 +257,6 @@ static void begin_audio_turn(const char *message, uint32_t *generation)
     notify_event(AI_SERVICE_EVENT_THINKING);
 }
 
-static void begin_record_turn(uint32_t *generation)
-{
-    ai_lock();
-    ++s_ai.generation;
-    if (generation != NULL) {
-        *generation = s_ai.generation;
-    }
-    make_turn_id();
-    s_ai.snapshot.state = AI_SERVICE_STATE_LISTENING;
-    s_ai.snapshot.last_error = ESP_OK;
-    s_ai.snapshot.reply_pcm_len = 0;
-    copy_text(s_ai.snapshot.last_message,
-              sizeof(s_ai.snapshot.last_message),
-              "Listening...");
-    s_ai.snapshot.updated_at_ms = ai_now_ms();
-    ai_unlock();
-
-    notify_event(AI_SERVICE_EVENT_LISTENING);
-}
-
 static bool session_matches_optional(const ws_client_result_t *result)
 {
     return result->session_id[0] == '\0' ||
@@ -327,14 +289,6 @@ static void stop_audio_playback_best_effort(void)
     esp_err_t ret = audio_service_stop_output(AUDIO_OUTPUT_OWNER_AI);
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "stop playback failed: %s", esp_err_to_name(ret));
-    }
-}
-
-static void stop_audio_recording_best_effort(void)
-{
-    esp_err_t ret = audio_service_stop_input(AUDIO_INPUT_OWNER_RECORDING);
-    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "stop recording failed: %s", esp_err_to_name(ret));
     }
 }
 
@@ -504,77 +458,6 @@ static esp_err_t consume_pending_control(void)
     }
 
     /* 正在处理 Cloud 等待时丢弃普通命令，避免并发 turn。 */
-    free_command(&cmd);
-    return ESP_OK;
-}
-
-static esp_err_t consume_pending_record_control(void)
-{
-    ai_command_t cmd = {0};
-
-    if (s_ai.queue == NULL ||
-        xQueueReceive(s_ai.queue, &cmd, 0) != pdTRUE) {
-        return ESP_OK;
-    }
-
-    if (cmd.type == AI_CMD_CANCEL) {
-        stop_audio_recording_best_effort();
-        ai_lock();
-        ++s_ai.generation;
-        s_ai.snapshot.turn_id[0] = '\0';
-        s_ai.snapshot.reply_pcm_len = 0;
-        ai_unlock();
-        set_listening_state();
-        free_command(&cmd);
-        return AI_SERVICE_FLOW_DONE;
-    }
-
-    if (cmd.type == AI_CMD_END) {
-        stop_audio_recording_best_effort();
-        handle_end();
-        free_command(&cmd);
-        return AI_SERVICE_FLOW_DONE;
-    }
-
-    /* 录音中丢弃普通 turn 命令，保持单 turn 线性流程。 */
-    free_command(&cmd);
-    return ESP_OK;
-}
-
-static esp_err_t consume_pending_hold_record_control(void)
-{
-    ai_command_t cmd = {0};
-
-    if (s_ai.queue == NULL ||
-        xQueueReceive(s_ai.queue, &cmd, 0) != pdTRUE) {
-        return ESP_OK;
-    }
-
-    if (cmd.type == AI_CMD_RECORD_HOLD_STOP) {
-        stop_audio_recording_best_effort();
-        free_command(&cmd);
-        return AI_SERVICE_RECORD_STOPPED;
-    }
-
-    if (cmd.type == AI_CMD_CANCEL) {
-        stop_audio_recording_best_effort();
-        ai_lock();
-        ++s_ai.generation;
-        s_ai.snapshot.turn_id[0] = '\0';
-        s_ai.snapshot.reply_pcm_len = 0;
-        ai_unlock();
-        set_listening_state();
-        free_command(&cmd);
-        return AI_SERVICE_FLOW_DONE;
-    }
-
-    if (cmd.type == AI_CMD_END) {
-        stop_audio_recording_best_effort();
-        handle_end();
-        free_command(&cmd);
-        return AI_SERVICE_FLOW_DONE;
-    }
-
     free_command(&cmd);
     return ESP_OK;
 }
@@ -817,7 +700,6 @@ static esp_err_t reconnect_to_listening(void)
     s_ai.snapshot.reply_pcm_len = 0;
     ai_unlock();
 
-    stop_audio_recording_best_effort();
     stop_audio_playback_best_effort();
     set_connecting_state();
     ret = connect_hello_with_retries(generation, false, false);
@@ -946,198 +828,6 @@ static void finish_audio_turn_result(esp_err_t ret)
     cleanup_runtime();
 }
 
-static uint32_t audio_bytes_per_second(void)
-{
-    return AUDIO_SERVICE_DEFAULT_SAMPLE_RATE_HZ *
-           AUDIO_SERVICE_DEFAULT_CHANNEL_COUNT *
-           (AUDIO_SERVICE_DEFAULT_BITS_PER_SAMPLE / 8U);
-}
-
-static uint32_t clamp_record_duration_ms(uint32_t duration_ms, uint32_t max_duration_ms)
-{
-    if (max_duration_ms == 0) {
-        max_duration_ms = AI_SERVICE_FIXED_RECORD_MAX_DURATION_MS;
-    }
-    if (duration_ms == 0 || duration_ms > max_duration_ms) {
-        return max_duration_ms;
-    }
-    return duration_ms;
-}
-
-static void fill_record_config(audio_input_config_t *config)
-{
-    *config = (audio_input_config_t){
-        .owner = AUDIO_INPUT_OWNER_RECORDING,
-        .sample_rate_hz = AUDIO_SERVICE_DEFAULT_SAMPLE_RATE_HZ,
-        .channel_count = AUDIO_SERVICE_DEFAULT_CHANNEL_COUNT,
-        .bits_per_sample = AUDIO_SERVICE_DEFAULT_BITS_PER_SAMPLE,
-        .frame_samples = AUDIO_SERVICE_DEFAULT_FRAME_SAMPLES,
-        .mic_select = AUDIO_SERVICE_DEFAULT_MIC_SELECT,
-        .mic_gain_db = AUDIO_SERVICE_DEFAULT_MIC_GAIN_DB,
-    };
-}
-
-static esp_err_t start_recording_with_retry(const audio_input_config_t *config)
-{
-    esp_err_t ret = audio_service_start_input(config);
-    if (ret == ESP_ERR_INVALID_STATE) {
-        (void)audio_service_reset();
-        ret = audio_service_start_input(config);
-    }
-    return ret;
-}
-
-static esp_err_t record_fixed_window(uint8_t *record_buffer,
-                                     size_t record_buffer_size,
-                                     uint32_t duration_ms,
-                                     size_t *recorded_bytes)
-{
-    audio_input_config_t record_config;
-    int64_t deadline;
-    esp_err_t ret;
-    size_t total_bytes = 0;
-
-    if (recorded_bytes != NULL) {
-        *recorded_bytes = 0;
-    }
-
-    fill_record_config(&record_config);
-    ret = start_recording_with_retry(&record_config);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    deadline = ai_now_ms() + duration_ms;
-    while (ai_now_ms() < deadline) {
-        int read_ret;
-
-        ret = consume_pending_record_control();
-        if (ret != ESP_OK) {
-            return ret;
-        }
-
-        size_t remaining = record_buffer_size - total_bytes;
-        size_t read_size = remaining < AI_SERVICE_RECORD_CHUNK_BYTES ?
-            remaining : AI_SERVICE_RECORD_CHUNK_BYTES;
-
-        if (read_size == 0) {
-            break;
-        }
-
-        /* 录音目标 buffer 由 AIService 持有，AudioService 只负责读取 input PCM。 */
-        read_ret = audio_service_read_input(record_buffer + total_bytes,
-                                            read_size,
-                                            AI_SERVICE_RECORD_READ_TIMEOUT_MS);
-        if (read_ret < 0) {
-            (void)audio_service_stop_input(AUDIO_INPUT_OWNER_RECORDING);
-            return ESP_FAIL;
-        }
-        if (read_ret == 0) {
-            break;
-        }
-        total_bytes += (size_t)read_ret;
-    }
-
-    ret = consume_pending_record_control();
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    ret = audio_service_stop_input(AUDIO_INPUT_OWNER_RECORDING);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    if (recorded_bytes != NULL) {
-        *recorded_bytes = total_bytes;
-    }
-
-    return total_bytes > 0 ? ESP_OK : ESP_ERR_INVALID_SIZE;
-}
-
-static esp_err_t record_hold_window(uint8_t *record_buffer,
-                                    size_t record_buffer_size,
-                                    uint32_t max_duration_ms,
-                                    size_t *recorded_bytes)
-{
-    audio_input_config_t record_config;
-    int64_t deadline;
-    bool input_stopped = false;
-    bool has_read_once = false;
-    esp_err_t ret;
-    size_t total_bytes = 0;
-
-    if (recorded_bytes != NULL) {
-        *recorded_bytes = 0;
-    }
-
-    fill_record_config(&record_config);
-    ret = start_recording_with_retry(&record_config);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    deadline = ai_now_ms() + max_duration_ms;
-    while (ai_now_ms() < deadline) {
-        int read_ret;
-
-        if (has_read_once) {
-            ret = consume_pending_hold_record_control();
-            if (ret == AI_SERVICE_RECORD_STOPPED) {
-                input_stopped = true;
-                break;
-            }
-            if (ret != ESP_OK) {
-                return ret;
-            }
-        }
-
-        size_t remaining = record_buffer_size - total_bytes;
-        size_t read_size = remaining < AI_SERVICE_RECORD_CHUNK_BYTES ?
-            remaining : AI_SERVICE_RECORD_CHUNK_BYTES;
-
-        if (read_size == 0) {
-            break;
-        }
-
-        read_ret = audio_service_read_input(record_buffer + total_bytes,
-                                            read_size,
-                                            AI_SERVICE_RECORD_READ_TIMEOUT_MS);
-        if (read_ret < 0) {
-            (void)audio_service_stop_input(AUDIO_INPUT_OWNER_RECORDING);
-            return ESP_FAIL;
-        }
-        if (read_ret == 0) {
-            continue;
-        }
-        total_bytes += (size_t)read_ret;
-        has_read_once = true;
-    }
-
-    if (!input_stopped) {
-        ret = audio_service_stop_input(AUDIO_INPUT_OWNER_RECORDING);
-        if (ret != ESP_OK) {
-            return ret;
-        }
-    }
-
-    if (recorded_bytes != NULL) {
-        *recorded_bytes = total_bytes;
-    }
-
-    return total_bytes > 0 ? ESP_OK : ESP_ERR_INVALID_SIZE;
-}
-
-static uint32_t duration_from_recorded_bytes(size_t recorded_bytes)
-{
-    uint32_t bytes_per_second = audio_bytes_per_second();
-
-    if (bytes_per_second == 0) {
-        return 0;
-    }
-    return (uint32_t)(((uint64_t)recorded_bytes * 1000U) / bytes_per_second);
-}
-
 static void handle_submit_pcm_turn(ai_command_t *cmd)
 {
     esp_err_t ret;
@@ -1162,124 +852,6 @@ static void handle_submit_pcm_turn(ai_command_t *cmd)
     finish_audio_turn_result(ret);
 }
 
-static void handle_record_and_submit_turn(ai_command_t *cmd)
-{
-    uint8_t *record_buffer;
-    size_t recorded_bytes = 0;
-    uint32_t duration_ms = clamp_record_duration_ms(cmd->duration_ms,
-                                                    AI_SERVICE_FIXED_RECORD_MAX_DURATION_MS);
-    uint32_t actual_duration_ms;
-    uint32_t generation;
-    bool ready;
-    esp_err_t ret;
-
-    ai_lock();
-    ready = s_ai.snapshot.active &&
-            s_ai.client != NULL &&
-            s_ai.snapshot.state == AI_SERVICE_STATE_LISTENING;
-    ai_unlock();
-
-    if (!ready) {
-        set_error("AI Not Ready", ESP_ERR_INVALID_STATE);
-        return;
-    }
-
-    record_buffer = malloc(AI_SERVICE_RECORD_BUFFER_BYTES);
-    if (record_buffer == NULL) {
-        set_error("Audio Error", ESP_ERR_NO_MEM);
-        cleanup_runtime();
-        return;
-    }
-
-    begin_record_turn(&generation);
-    ret = record_fixed_window(record_buffer,
-                              AI_SERVICE_RECORD_BUFFER_BYTES,
-                              duration_ms,
-                              &recorded_bytes);
-    if (ret != ESP_OK) {
-        free(record_buffer);
-        if (ret == AI_SERVICE_FLOW_DONE) {
-            return;
-        }
-        set_error("Audio Error", ret);
-        cleanup_runtime();
-        return;
-    }
-
-    actual_duration_ms = duration_from_recorded_bytes(recorded_bytes);
-    ESP_LOGI(TAG,
-             "record turn bytes=%u duration_ms=%u",
-             (unsigned)recorded_bytes,
-             (unsigned)actual_duration_ms);
-
-    set_thinking_message("Thinking...");
-    ret = send_current_audio_turn_and_wait(record_buffer,
-                                           recorded_bytes,
-                                           actual_duration_ms,
-                                           generation);
-    free(record_buffer);
-    finish_audio_turn_result(ret);
-}
-
-static void handle_record_hold_start(ai_command_t *cmd)
-{
-    uint8_t *record_buffer;
-    size_t recorded_bytes = 0;
-    uint32_t max_duration_ms = clamp_record_duration_ms(cmd->duration_ms,
-                                                       AI_SERVICE_HOLD_RECORD_MAX_DURATION_MS);
-    uint32_t actual_duration_ms;
-    uint32_t generation;
-    bool ready;
-    esp_err_t ret;
-
-    ai_lock();
-    ready = s_ai.snapshot.active &&
-            s_ai.client != NULL &&
-            s_ai.snapshot.state == AI_SERVICE_STATE_LISTENING;
-    ai_unlock();
-
-    if (!ready) {
-        set_error("AI Not Ready", ESP_ERR_INVALID_STATE);
-        return;
-    }
-
-    record_buffer = malloc(AI_SERVICE_RECORD_BUFFER_BYTES);
-    if (record_buffer == NULL) {
-        set_error("Audio Error", ESP_ERR_NO_MEM);
-        cleanup_runtime();
-        return;
-    }
-
-    begin_record_turn(&generation);
-    ret = record_hold_window(record_buffer,
-                             AI_SERVICE_RECORD_BUFFER_BYTES,
-                             max_duration_ms,
-                             &recorded_bytes);
-    if (ret != ESP_OK) {
-        free(record_buffer);
-        if (ret == AI_SERVICE_FLOW_DONE) {
-            return;
-        }
-        set_error("Audio Error", ret);
-        cleanup_runtime();
-        return;
-    }
-
-    actual_duration_ms = duration_from_recorded_bytes(recorded_bytes);
-    ESP_LOGI(TAG,
-             "record hold turn bytes=%u duration_ms=%u",
-             (unsigned)recorded_bytes,
-             (unsigned)actual_duration_ms);
-
-    set_thinking_message("Thinking...");
-    ret = send_current_audio_turn_and_wait(record_buffer,
-                                           recorded_bytes,
-                                           actual_duration_ms,
-                                           generation);
-    free(record_buffer);
-    finish_audio_turn_result(ret);
-}
-
 static esp_err_t handle_cancel(void)
 {
     esp_err_t ret = ESP_OK;
@@ -1290,7 +862,6 @@ static esp_err_t handle_cancel(void)
     }
 
     ++s_ai.generation;
-    stop_audio_recording_best_effort();
     stop_audio_playback_best_effort();
     if (s_ai.client != NULL && s_ai.snapshot.turn_id[0] != '\0') {
         ret = ws_client_cancel_turn(s_ai.client,
@@ -1315,7 +886,6 @@ static esp_err_t handle_cancel(void)
 static void handle_end(void)
 {
     ++s_ai.generation;
-    stop_audio_recording_best_effort();
     stop_audio_playback_best_effort();
     if (s_ai.client != NULL && s_ai.snapshot.session_id[0] != '\0') {
         (void)ws_client_end_session(s_ai.client, s_ai.snapshot.session_id);
@@ -1332,14 +902,6 @@ static void handle_command(ai_command_t *cmd)
         break;
     case AI_CMD_SUBMIT_PCM_TURN:
         handle_submit_pcm_turn(cmd);
-        break;
-    case AI_CMD_RECORD_AND_SUBMIT_TURN:
-        handle_record_and_submit_turn(cmd);
-        break;
-    case AI_CMD_RECORD_HOLD_START:
-        handle_record_hold_start(cmd);
-        break;
-    case AI_CMD_RECORD_HOLD_STOP:
         break;
     case AI_CMD_CANCEL:
         handle_cancel();
@@ -1510,43 +1072,6 @@ esp_err_t ai_service_submit_pcm_turn(const void *pcm, size_t pcm_len, uint32_t d
         return ESP_ERR_NO_MEM;
     }
     memcpy(cmd.pcm, pcm, pcm_len);
-
-    return post_command(&cmd);
-}
-
-esp_err_t ai_service_record_and_submit_turn(uint32_t duration_ms)
-{
-    ai_command_t cmd = {
-        .type = AI_CMD_RECORD_AND_SUBMIT_TURN,
-        .duration_ms = duration_ms,
-    };
-
-    if (duration_ms == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    return post_command(&cmd);
-}
-
-esp_err_t ai_service_record_hold_start(uint32_t max_duration_ms)
-{
-    ai_command_t cmd = {
-        .type = AI_CMD_RECORD_HOLD_START,
-        .duration_ms = max_duration_ms,
-    };
-
-    if (max_duration_ms == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    return post_command(&cmd);
-}
-
-esp_err_t ai_service_record_hold_stop(void)
-{
-    ai_command_t cmd = {
-        .type = AI_CMD_RECORD_HOLD_STOP,
-    };
 
     return post_command(&cmd);
 }

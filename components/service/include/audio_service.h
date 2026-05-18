@@ -29,7 +29,6 @@ typedef enum {
 typedef enum {
     AUDIO_INPUT_OWNER_NONE = 0,
     AUDIO_INPUT_OWNER_SR,
-    AUDIO_INPUT_OWNER_RECORDING,
     AUDIO_INPUT_OWNER_TEST,
 } audio_input_owner_t;
 
