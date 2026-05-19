@@ -34,6 +34,7 @@ idf_component_register(
         "src/ai/ai_service.c"
         "src/ai/ai_service_worker.c"
         "src/sr/sr_service.c"
+        "src/sr/sr_service_helpers.c"
         "src/cloud/cloud_protocol.c"
         "src/cloud/cloud_transport.c"
         "src/cloud/ws_client.c"
