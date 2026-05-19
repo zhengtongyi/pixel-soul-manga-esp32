@@ -4,7 +4,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "ai_service.h"
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -28,7 +27,6 @@ extern "C" {
 #define SR_SERVICE_MAX_RECORD_MS          10000U
 #define SR_SERVICE_MAX_AUDIO_BYTES        (32000U * 10U)
 #define SR_SERVICE_PRE_ROLL_MS            500U
-#define SR_SERVICE_PLAYBACK_IGNORE_MS     500U
 #define SR_SERVICE_WAKE_SUPPRESS_MS       6000U
 
 typedef enum {
@@ -37,7 +35,6 @@ typedef enum {
     SR_SERVICE_STATE_LISTENING,
     SR_SERVICE_STATE_WAKE_DETECTED,
     SR_SERVICE_STATE_SPEECH_ACTIVE,
-    SR_SERVICE_STATE_PLAYBACK_GUARD,
     SR_SERVICE_STATE_PAUSED,
     SR_SERVICE_STATE_ERROR,
 } sr_service_state_t;
@@ -54,6 +51,7 @@ typedef enum {
 typedef struct {
     bool enable_wake_word;
     bool enable_vad;
+    bool start_active;
     const char *model_partition_label;
     const char *wakenet_model_name;
     uint32_t speech_start_window_ms;
@@ -63,7 +61,6 @@ typedef struct {
     uint32_t max_record_ms;
     uint32_t max_bytes;
     uint32_t pre_roll_ms;
-    uint32_t playback_ignore_ms;
 } sr_service_config_t;
 
 typedef struct {
@@ -71,8 +68,7 @@ typedef struct {
     bool wake_ready;
     bool vad_ready;
     bool speech_active;
-    bool playback_guard;
-    bool paused;
+    bool active;
     esp_err_t last_error;
 
     int64_t last_wake_ms;
@@ -95,16 +91,12 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
                            void *cb_ctx);
 esp_err_t sr_service_stop(void);
 
-esp_err_t sr_service_pause(void);
-esp_err_t sr_service_resume(void);
+esp_err_t sr_service_set_active(bool active);
 
-esp_err_t sr_service_set_ai_state(ai_service_state_t state);
-esp_err_t sr_service_set_playback_active(bool active);
-
-esp_err_t sr_service_take_turn_audio(uint8_t **data,
-                                     size_t *size,
-                                     uint32_t *duration_ms);
-void sr_service_release_turn_audio(uint8_t *data);
+esp_err_t sr_service_take_speech_end_audio(uint8_t **data,
+                                           size_t *size,
+                                           uint32_t *duration_ms);
+void sr_service_release_speech_audio(uint8_t *data);
 
 sr_service_snapshot_t sr_service_get_snapshot(void);
 

@@ -87,13 +87,13 @@ class UiProjectionArchitectureTests(unittest.TestCase):
             "time_service_get_snapshot",
             "network_service_get_snapshot",
             "ai_service_get_snapshot",
-            "sr_service_get_snapshot",
             "audio_service_get_snapshot",
             "app_ui_set_status_model",
             "app_ui_set_home_model",
             "app_ui_set_info_model",
         ):
             self.assertIn(token, data_flow)
+        self.assertNotIn("sr_service_get_snapshot", data_flow)
 
         self.assertIn("app_ui_set_game_model", game_flow)
         self.assertIn("merit_count", game_flow)
@@ -139,8 +139,9 @@ class UiProjectionArchitectureTests(unittest.TestCase):
             self.assertIn(token, view_models)
             self.assertIn(token, info_page)
 
-        for token in ("info_ai_state_text", "info_sr_state_text", "build_mic_text"):
+        for token in ("info_ai_state_text", "build_mic_text"):
             self.assertIn(token, data_flow)
+        self.assertNotIn("info_sr_state_text", data_flow)
 
 
 if __name__ == "__main__":

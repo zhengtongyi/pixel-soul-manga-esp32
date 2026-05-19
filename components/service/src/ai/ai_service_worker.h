@@ -3,6 +3,7 @@
 #include "ai_service.h"
 #include "cloud_protocol.h"
 #include "esp_err.h"
+#include "sr_service.h"
 #include "ws_client.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -31,8 +32,9 @@ extern "C" {
 #define AI_SERVICE_RECONNECT_REQUIRED ((esp_err_t)0x7102)
 
 typedef enum {
-    AI_CMD_ACTIVATE = 0,
+    AI_CMD_START_SESSION = 0,
     AI_CMD_SUBMIT_PCM_TURN,
+    AI_CMD_SR_EVENT,
     AI_CMD_CANCEL,
     AI_CMD_END,
 } ai_command_type_t;
@@ -42,6 +44,7 @@ typedef struct {
     uint8_t *pcm;
     size_t pcm_len;
     uint32_t duration_ms;
+    sr_service_event_t sr_event;
 } ai_command_t;
 
 typedef struct {
@@ -60,6 +63,7 @@ typedef struct {
     uint32_t generation;
     bool initialized;
     bool started;
+    bool run_enabled;
 } ai_service_ctx_t;
 
 extern ai_service_ctx_t s_ai;
@@ -70,7 +74,7 @@ void ai_service_unlock(void);
 void ai_service_copy_text(char *dst, size_t dst_size, const char *src);
 void ai_service_notify_event(ai_service_event_t event);
 void ai_service_set_state(ai_service_state_t state,
-                          bool active,
+                          bool session_open,
                           esp_err_t error,
                           const char *message,
                           ai_service_event_t event);
@@ -78,7 +82,7 @@ void ai_service_set_error(const char *message, esp_err_t error);
 void ai_service_set_connecting_state(void);
 void ai_service_set_listening_state(void);
 void ai_service_begin_audio_turn(const char *message, uint32_t *generation);
-void ai_service_begin_activate(uint32_t *generation);
+void ai_service_begin_session(uint32_t *generation);
 void ai_service_begin_reconnect(uint32_t *generation);
 void ai_service_begin_cancel(void);
 void ai_service_clear_turn_reply(void);
@@ -92,8 +96,10 @@ bool ai_service_session_matches_optional(const char *session_id);
 bool ai_service_session_matches_required(const char *session_id);
 bool ai_service_turn_matches_required(const char *turn_id);
 bool ai_service_is_current_active(uint32_t generation);
-bool ai_service_can_submit_turn(ai_service_state_t *state, bool *active);
+bool ai_service_worker_enabled(void);
+bool ai_service_can_submit_turn(ai_service_state_t *state, bool *session_open);
 bool ai_service_can_report_flow_error(void);
+void ai_service_drain_pending_sr_events(void);
 uint32_t ai_service_current_generation(void);
 bool ai_service_update_audio_chunk(uint32_t generation,
                                    const char *session_id,

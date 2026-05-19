@@ -1,6 +1,5 @@
 #include "app_input_policy.h"
 
-#include "ai_service.h"
 #include "app_ai_flow.h"
 #include "app_nav_flow.h"
 #include "app_page_manager.h"
@@ -52,14 +51,8 @@ static void handle_boot_button(button_action_t action)
         break;
 
     case BUTTON_ACTION_LONG_PRESS:
-    {
-        ai_service_snapshot_t snap;
-
-        ai_service_get_snapshot(&snap);
-        if (snap.active || snap.state != AI_SERVICE_STATE_IDLE) {
-            ESP_LOGI(TAG, "BOOT long press: deactivate AI state=%d active=%d",
-                     (int)snap.state,
-                     snap.active ? 1 : 0);
+        if (app_ai_flow_is_active()) {
+            ESP_LOGI(TAG, "BOOT long press: deactivate AI");
             app_ai_flow_deactivate();
             return;
         }
@@ -67,7 +60,6 @@ static void handle_boot_button(button_action_t action)
         ESP_LOGI(TAG, "BOOT long press: activate AI");
         app_ai_flow_activate();
         break;
-    }
 
     default:
         ESP_LOGW(TAG, "unhandled BOOT action: %d", action);

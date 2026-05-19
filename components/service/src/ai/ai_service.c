@@ -23,6 +23,8 @@ static const char *TAG = "ai_service";
 
 ai_service_ctx_t s_ai;
 
+static esp_err_t post_command(ai_command_t *cmd);
+
 int64_t ai_service_now_ms(void)
 {
     return esp_timer_get_time() / 1000;
@@ -71,14 +73,14 @@ void ai_service_notify_event(ai_service_event_t event)
 }
 
 void ai_service_set_state(ai_service_state_t state,
-                          bool active,
+                          bool session_open,
                           esp_err_t error,
                           const char *message,
                           ai_service_event_t event)
 {
     ai_service_lock();
     s_ai.snapshot.state = state;
-    s_ai.snapshot.active = active;
+    s_ai.snapshot.session_open = session_open;
     s_ai.snapshot.last_error = error;
     s_ai.snapshot.updated_at_ms = ai_service_now_ms();
     if (message != NULL) {
@@ -114,6 +116,7 @@ void ai_service_set_connecting_state(void)
 
 void ai_service_set_listening_state(void)
 {
+    ai_service_drain_pending_sr_events();
     ai_service_set_state(AI_SERVICE_STATE_LISTENING,
                          true,
                          ESP_OK,
@@ -231,12 +234,22 @@ bool ai_service_is_current_active(uint32_t generation)
     bool current;
 
     ai_service_lock();
-    current = s_ai.snapshot.active && s_ai.generation == generation;
+    current = s_ai.snapshot.session_open && s_ai.generation == generation;
     ai_service_unlock();
     return current;
 }
 
-bool ai_service_can_submit_turn(ai_service_state_t *state, bool *active)
+bool ai_service_worker_enabled(void)
+{
+    bool enabled;
+
+    ai_service_lock();
+    enabled = s_ai.run_enabled;
+    ai_service_unlock();
+    return enabled;
+}
+
+bool ai_service_can_submit_turn(ai_service_state_t *state, bool *session_open)
 {
     bool can_submit;
 
@@ -244,10 +257,10 @@ bool ai_service_can_submit_turn(ai_service_state_t *state, bool *active)
     if (state != NULL) {
         *state = s_ai.snapshot.state;
     }
-    if (active != NULL) {
-        *active = s_ai.snapshot.active;
+    if (session_open != NULL) {
+        *session_open = s_ai.snapshot.session_open;
     }
-    can_submit = s_ai.snapshot.active &&
+    can_submit = s_ai.snapshot.session_open &&
                  s_ai.snapshot.state == AI_SERVICE_STATE_LISTENING;
     ai_service_unlock();
     return can_submit;
@@ -258,7 +271,7 @@ bool ai_service_can_report_flow_error(void)
     bool can_report;
 
     ai_service_lock();
-    can_report = s_ai.snapshot.active &&
+    can_report = s_ai.snapshot.session_open &&
                  s_ai.snapshot.state != AI_SERVICE_STATE_ERROR;
     ai_service_unlock();
     return can_report;
@@ -274,26 +287,28 @@ uint32_t ai_service_current_generation(void)
     return generation;
 }
 
-void ai_service_begin_activate(uint32_t *generation)
+void ai_service_begin_session(uint32_t *generation)
 {
+    ai_service_drain_pending_sr_events();
+
     ai_service_lock();
     ++s_ai.generation;
     if (generation != NULL) {
         *generation = s_ai.generation;
     }
-    s_ai.snapshot.active = true;
-    s_ai.snapshot.state = AI_SERVICE_STATE_IDLE;
+    s_ai.snapshot.session_open = true;
+    s_ai.snapshot.state = AI_SERVICE_STATE_THINKING;
     s_ai.snapshot.last_error = ESP_OK;
     s_ai.snapshot.reply_pcm_len = 0;
     s_ai.snapshot.turn_id[0] = '\0';
     ai_service_make_session_id();
     ai_service_copy_text(s_ai.snapshot.last_message,
                          sizeof(s_ai.snapshot.last_message),
-                         "AI IDLE");
+                         "Connecting...");
     s_ai.snapshot.updated_at_ms = ai_service_now_ms();
     ai_service_unlock();
 
-    ai_service_notify_event(AI_SERVICE_EVENT_IDLE);
+    ai_service_notify_event(AI_SERVICE_EVENT_THINKING);
 }
 
 void ai_service_begin_reconnect(uint32_t *generation)
@@ -367,7 +382,7 @@ bool ai_service_update_audio_chunk(uint32_t generation,
                turn_id[0] != '\0' &&
                s_ai.snapshot.turn_id[0] != '\0' &&
                strcmp(turn_id, s_ai.snapshot.turn_id) == 0);
-    current = s_ai.snapshot.active &&
+    current = s_ai.snapshot.session_open &&
               s_ai.generation == generation &&
               session_ok &&
               turn_ok;
@@ -395,6 +410,35 @@ void ai_service_cleanup_runtime(void)
     if (s_ai.client != NULL) {
         ws_client_destroy(s_ai.client);
         s_ai.client = NULL;
+    }
+}
+
+void ai_service_drain_pending_sr_events(void)
+{
+    ai_command_t kept[AI_SERVICE_COMMAND_QUEUE_LEN];
+    size_t kept_count = 0;
+    ai_command_t cmd = {0};
+
+    if (s_ai.queue == NULL) {
+        return;
+    }
+
+    while (xQueueReceive(s_ai.queue, &cmd, 0) == pdTRUE) {
+        if (cmd.type == AI_CMD_SR_EVENT) {
+            ai_service_free_command(&cmd);
+            continue;
+        }
+        if (kept_count < AI_SERVICE_COMMAND_QUEUE_LEN) {
+            kept[kept_count++] = cmd;
+        } else {
+            ai_service_free_command(&cmd);
+        }
+    }
+
+    for (size_t i = 0; i < kept_count; ++i) {
+        if (xQueueSend(s_ai.queue, &kept[i], 0) != pdTRUE) {
+            ai_service_free_command(&kept[i]);
+        }
     }
 }
 
@@ -430,6 +474,21 @@ static uint32_t resolve_recv_watchdog_timeout_ms(uint32_t configured_ms)
         return AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS;
     }
     return configured_ms;
+}
+
+static void ai_service_on_sr_event(sr_service_event_t event, void *ctx)
+{
+    (void)ctx;
+
+    ai_command_t cmd = {
+        .type = AI_CMD_SR_EVENT,
+        .sr_event = event,
+    };
+
+    esp_err_t ret = post_command(&cmd);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "drop SR event=%d err=%s", (int)event, esp_err_to_name(ret));
+    }
 }
 
 void ai_service_config_init_defaults(ai_service_config_t *config)
@@ -488,11 +547,21 @@ esp_err_t ai_service_init(const ai_service_config_t *config)
 
 esp_err_t ai_service_start(void)
 {
+    esp_err_t ret;
+
     if (!s_ai.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
     if (s_ai.started) {
         return ESP_OK;
+    }
+
+    sr_service_config_t sr_config;
+    sr_service_config_init_defaults(&sr_config);
+    sr_config.start_active = false;
+    ret = sr_service_start(&sr_config, ai_service_on_sr_event, NULL);
+    if (ret != ESP_OK) {
+        return ret;
     }
 
     if (xTaskCreate(ai_service_worker_task,
@@ -508,16 +577,45 @@ esp_err_t ai_service_start(void)
     return ESP_OK;
 }
 
-esp_err_t ai_service_activate(void)
+esp_err_t ai_service_set_enabled(bool enabled)
+{
+    if (!s_ai.initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (enabled) {
+        esp_err_t ret = sr_service_set_active(true);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    } else {
+        (void)sr_service_set_active(false);
+    }
+
+    ai_service_lock();
+    s_ai.run_enabled = enabled;
+    ai_service_unlock();
+
+    if (s_ai.worker != NULL) {
+        xTaskNotifyGive(s_ai.worker);
+    }
+    return ESP_OK;
+}
+
+esp_err_t ai_service_start_session(void)
 {
     ai_command_t cmd = {
-        .type = AI_CMD_ACTIVATE,
+        .type = AI_CMD_START_SESSION,
     };
+
+    if (!ai_service_worker_enabled()) {
+        return ESP_ERR_INVALID_STATE;
+    }
 
     return post_command(&cmd);
 }
 
-esp_err_t ai_service_deactivate(void)
+esp_err_t ai_service_stop_session(void)
 {
     esp_err_t ret = ai_service_end();
     if (ret != ESP_OK) {
@@ -563,6 +661,9 @@ esp_err_t ai_service_submit_pcm_turn(const void *pcm, size_t pcm_len, uint32_t d
     if (pcm_len > AI_SERVICE_MAX_UPLOAD_PCM_BYTES) {
         return ESP_ERR_INVALID_SIZE;
     }
+    if (!ai_service_worker_enabled()) {
+        return ESP_ERR_INVALID_STATE;
+    }
 
     cmd.pcm = malloc(pcm_len);
     if (cmd.pcm == NULL) {
@@ -573,14 +674,14 @@ esp_err_t ai_service_submit_pcm_turn(const void *pcm, size_t pcm_len, uint32_t d
     return post_command(&cmd);
 }
 
-bool ai_service_is_active(void)
+bool ai_service_session_is_open(void)
 {
-    bool active;
+    bool session_open;
 
     ai_service_lock();
-    active = s_ai.snapshot.active;
+    session_open = s_ai.snapshot.session_open;
     ai_service_unlock();
-    return active;
+    return session_open;
 }
 
 void ai_service_get_snapshot(ai_service_snapshot_t *out)

@@ -1,39 +1,59 @@
 # AIService 模块说明
 
-## 1. 业务职责
+## 1. 模块定位
 
-`AIService` 是设备侧 AI 会话 owner，负责把 App/SR 侧的唤醒、音频 turn、取消、结束请求串行收口到同一个 worker 中。
+`AIService` 是设备侧 AI 会话 owner，也是当前 SR 事件的唯一消费者。App 只控制 AI 模式开关并消费 AI 状态事件；SRService 保持独立事件源，由 AIService 启停、消费和过滤。
 
 当前主链路：
 
 ```text
-App / SRService
-  -> ai_service_activate() / ai_service_submit_pcm_turn() / ai_service_cancel() / ai_service_end()
-  -> AIService command queue
-  -> ai_service_worker_task
-  -> WsClient
-  -> cloud_new
-  -> audio_chunk / event / error / disconnect
-  -> AudioService playback
+BOOT long press
+  -> AppFlow app_ai_active=true
+  -> ai_service_set_enabled(true)
+  -> AIService enables SRService
+  -> AIService worker stays IDLE
+
+SR WAKE_WORD
+  -> AI_CMD_SR_EVENT
+  -> AIService worker starts cloud session
+  -> connect + hello(cold_start_warmup=true)
+  -> wake greeting
+  -> LISTENING
+
+SR SPEECH_END/TIMEOUT while LISTENING
+  -> AI_CMD_SR_EVENT
+  -> sr_service_take_speech_end_audio()
+  -> AIService sends audio metadata + PCM
+  -> THINKING
+  -> audio_chunk / turn_done
+  -> SPEAKING / LISTENING
+
+BOOT long press while active
+  -> AppFlow app_ai_active=false
+  -> ai_service_set_enabled(false)
+  -> AIService disables SRService, stops playback, sends end, closes WsClient
+  -> IDLE, session_open=false
 ```
 
 `AIService` 负责：
 
-- 管理 `active/state/session_id/turn_id/generation`。
-- 生成设备侧 `session_id` 和 `turn_id`。
+- 启停 `SRService` 的 active 门控。
+- 注册 SR callback，并把 SR 事件转成 worker command。
+- 过滤非 active、非 session、非 `LISTENING` 阶段的 SR speech 事件。
+- 管理 `session_open/state/session_id/turn_id/generation`。
 - 通过 `WsClient` 建立 cloud_new WebSocket 连接。
 - 发送 `connect / hello / audio / cancel / end`。
-- 接收 cloud_new 下行 `hello_ack / event / audio_chunk / error / disconnect`。
-- 播放 cloud_new 返回的 PCM。
+- 接收 `hello_ack / event / audio_chunk / error / disconnect`。
+- 调用 `AudioService` 播放 cloud_new 返回的 PCM。
+- 用 `recv_watchdog_timeout_ms` 收口长时间无下行进展的会话。
 - 维护 `ai_service_snapshot_t`，通过 callback 通知 App/UI。
-- 用 `recv_watchdog_timeout_ms` 收口长时间无下行进展的 AI 会话。
 
 `AIService` 不负责：
 
-- 麦克风采集和 VAD，音频 turn 由 `SRService` 提供。
-- Wi-Fi 配网和网络状态维护。
-- 直接操作 UI。
-- 保存 provider key 或 cloud 内部 `agent_session_key`。
+- 不实现 AFE、WakeNet、VAD 或麦克风采集细节。
+- 不直接操作 UI。
+- 不维护 Wi-Fi 配网状态。
+- 不保存 provider key 或 cloud 内部 `agent_session_key`。
 
 ## 2. 文件边界
 
@@ -47,13 +67,35 @@ components/service/src/ai/ai_service_worker.c
 | 文件 | 职责 |
 | --- | --- |
 | `ai_service.h` | 对外 API、状态、事件、配置和 snapshot。 |
-| `ai_service.c` | public API、配置解析、命令队列、snapshot/event、session/turn/generation 辅助函数。 |
-| `ai_service_worker.h` | worker 内部共享上下文和私有辅助接口。 |
-| `ai_service_worker.c` | 唯一 WebSocket I/O owner，负责连接、短轮询 recv、发送音频、播放、cancel/end/watchdog。 |
+| `ai_service.c` | public API、配置解析、命令队列、SR callback、snapshot/event、session/turn/generation 辅助函数。 |
+| `ai_service_worker.h` | worker 内部共享上下文、命令类型和私有辅助接口。 |
+| `ai_service_worker.c` | 唯一 WebSocket I/O owner，处理 SR 命令、连接、短轮询 recv、发送音频、播放、cancel/end/watchdog。 |
 
-## 3. 配置
+AppFlow 不包含 `sr_service.h`，也不转发 `SR_SERVICE_EVENT_*`。App 只调用 `ai_service_set_enabled(true/false)`，并消费 `AI_SERVICE_EVENT_*` 更新 Footer。
 
-`ai_service_config_t` 当前字段：
+## 3. Public API
+
+```c
+esp_err_t ai_service_init(const ai_service_config_t *config);
+esp_err_t ai_service_start(void);
+esp_err_t ai_service_set_enabled(bool enabled);
+esp_err_t ai_service_start_session(void);
+esp_err_t ai_service_stop_session(void);
+esp_err_t ai_service_cancel(void);
+esp_err_t ai_service_end(void);
+esp_err_t ai_service_submit_pcm_turn(const void *pcm, size_t pcm_len, uint32_t duration_ms);
+```
+
+主链路使用方式：
+
+- App 激活 AI 模式：`ai_service_set_enabled(true)`。
+- App 退出 AI 模式：`ai_service_set_enabled(false)`。
+- 唤醒词启动 session：由 AIService 内部消费 `SR_SERVICE_EVENT_WAKE_WORD` 后执行。
+- speech 上传：由 AIService 内部消费 `SR_SERVICE_EVENT_SPEECH_END/TIMEOUT` 后执行。
+
+`ai_service_start_session()` 和 `ai_service_submit_pcm_turn()` 保留为窄调试/测试入口，主业务不让 App 直接碰 SR 或 WebSocket。
+
+## 4. 配置
 
 ```c
 typedef struct {
@@ -65,68 +107,95 @@ typedef struct {
 } ai_service_config_t;
 ```
 
-关键配置：
-
 | 配置 | 当前值/范围 | 含义 |
 | --- | --- | --- |
 | `cloud_uri` | 默认 `ws://192.168.1.2:8765` | cloud_new WebSocket 地址。 |
 | `device_id` | 默认由 Wi-Fi MAC 派生 | 设备连接身份。 |
-| `recv_watchdog_timeout_ms` | 默认 `45000`，最大 `120000` | active session 内 45 秒没有真实 cloud 下行 frame 时收口会话。 |
+| `recv_watchdog_timeout_ms` | 默认 `45000`，最大 `120000` | session_open 期间没有真实 cloud frame 的收口时间。 |
 | `event_cb` / `event_ctx` | 可为 `NULL` | App/UI 订阅 AI 状态变化。 |
 
-为什么这样配置：
+45 秒 watchdog 是设备侧体验兜底。cloud_new 自身 `recv_json` idle timeout 为 60 秒，设备侧更短，可以先回到可控 UI。
 
-- 45 秒是用户体验兜底，覆盖“用户不再说话”“服务器繁忙”“连接假活跃”三类场景。
-- cloud_new 自身 `recv_json` idle timeout 为 60 秒，设备侧更短，先让设备回到可控 UI。
-- 最大 120 秒只保留为产品上限，避免误配置导致设备长期卡在 AI Footer。
+## 5. Worker 模型
 
-## 4. Worker 模型
-
-`ai_service_worker_task` 是单 worker、单 I/O owner：
+AIService 保持单 worker、单 I/O owner：
 
 ```text
-inactive:
-  xQueueReceive(command, 1000ms)
-  -> handle activate/cancel/end/submit
+enabled=false:
+  handle_worker_disabled()
+  xTaskNotifyWait(portMAX_DELAY)
 
-active + client exists:
+enabled=true + no session/client:
+  state=IDLE
+  xQueueReceive(command, 1000ms)
+  command: SR_EVENT / START / CANCEL / END / SUBMIT
+
+session_open + client exists:
   1. non-blocking xQueueReceive(command)
   2. ws_client_recv_next_timeout(..., 250ms)
   3. real cloud frame -> feed recv watchdog
-  4. local recv timeout -> 不喂狗
+  4. WS_CLIENT_RESULT_TIMEOUT -> 不喂狗
   5. 45s 无真实 cloud frame -> end(reason="device_recv_watchdog_timeout")
 ```
 
-这个模型的目的：
+设计取舍：
 
-- `WsClient` 不被 AppFlow/SR 侧并发调用。
-- `SUBMIT_PCM_TURN` 只投递命令，worker 内发送音频后立即回到短轮询 recv。
-- LISTENING 阶段 cloud 主动断开、BOOT 长按退出、设备 watchdog 都能被 worker 及时处理。
+- `WsClient` 只在 worker 内串行使用，避免 App/SR 侧并发 send/recv。
+- SR callback 只投递 `AI_CMD_SR_EVENT`，不做网络、播放或长耗时逻辑。
+- `SUBMIT_PCM_TURN` 在 worker 内发送后立即回到短轮询 recv，cloud 主动 `disconnect` 能被及时消费。
+- 播放长 TTS 时分片写入 AudioService，片间消费 cancel/end，BOOT 退出不会被整段音频阻塞。
 
-## 5. 状态语义
+## 6. SR 事件消费规则
+
+```text
+WAKE_WORD:
+  enabled && !session_open -> start cloud session
+  otherwise drop
+
+SPEECH_START:
+  log only
+
+SPEECH_END / TIMEOUT:
+  session_open && state == LISTENING && client != NULL
+    -> sr_service_take_speech_end_audio()
+    -> duration >= 500ms
+    -> send audio turn
+  otherwise
+    -> take and release speech audio if present
+    -> drop
+
+INTERRUPT:
+  drop; SPEAKING 抢话本轮未启用
+
+ERROR:
+  AI_SERVICE_EVENT_ERROR
+```
+
+session 开启、关闭和进入 `LISTENING` 前会清空 pending SR event command，避免旧 speech_end 跨状态生效。
+
+## 7. 状态语义
 
 | 状态 | 含义 |
 | --- | --- |
-| `IDLE` | 非 active，或 active 初始短暂状态。 |
-| `THINKING` | 连接、hello warmup、已上传音频后等待 cloud 下行。 |
-| `LISTENING` | 等用户说话，SRService 可触发 VAD turn。 |
+| `IDLE` | 无云端 session；AI 模式可已启用，但尚未被唤醒。 |
+| `THINKING` | 正在连接、hello warmup，或已上传音频后等待 cloud 下行。 |
+| `LISTENING` | 等用户说话；只有此状态接受 SR speech PCM 上传。 |
 | `SPEAKING` | 正在播放 cloud_new 返回的 audio_chunk。 |
-| `ERROR` | 服务器异常、连接异常或超时错误。 |
-
-主要事件：
+| `ERROR` | 服务器异常、连接异常、SR 错误或 watchdog 超时。 |
 
 | 事件 | 用途 |
 | --- | --- |
-| `AI_SERVICE_EVENT_LISTENING` | App 更新 Footer，SRService 进入监听策略。 |
+| `AI_SERVICE_EVENT_IDLE` | Footer 进入 AI 等待或默认状态。 |
+| `AI_SERVICE_EVENT_LISTENING` | App 显示 `Listening...`。 |
 | `AI_SERVICE_EVENT_THINKING` | App 显示等待态。 |
-| `AI_SERVICE_EVENT_SPEAKING` | App/SRService 知道播放开始，Footer 显示回复文本。 |
+| `AI_SERVICE_EVENT_SPEAKING` | App 知道播放开始。 |
 | `AI_SERVICE_EVENT_REPLY_TEXT` | App 显示当前回复文本。 |
 | `AI_SERVICE_EVENT_DONE` | 会话正常结束，Footer 回页面提示。 |
-| `AI_SERVICE_EVENT_ERROR` | 显示错误并退出 active。 |
+| `AI_SERVICE_EVENT_ERROR` | 显示错误并关闭当前 session。 |
 
-## 6. 超时策略
+## 8. 超时策略
 
-设备侧只保留一个会话收口 watchdog：
+设备侧只保留一个 session recv watchdog：
 
 ```text
 recv_watchdog_timeout_ms = 45000
@@ -135,8 +204,8 @@ recv_watchdog_timeout_ms = 45000
 喂狗规则：
 
 - 收到真实 cloud frame 才喂狗，例如 `hello_ack / event / audio_chunk / error / disconnect`。
-- `WS_CLIENT_RESULT_TIMEOUT` 是本地短轮询超时，不算 cloud 进展，不喂狗。
-- 发送 audio turn 后会重新进入 active 短轮询，等待 cloud 下行。
+- 本地短轮询 `WS_CLIENT_RESULT_TIMEOUT` 不算进展。
+- 发送 audio turn 后继续等待真实下行 frame。
 
 触发行为：
 
@@ -144,67 +213,31 @@ recv_watchdog_timeout_ms = 45000
 state == LISTENING:
   send end(reason="device_recv_watchdog_timeout")
   close client
-  state -> IDLE, active=false, event DONE
+  state -> IDLE, session_open=false, event DONE
 
-state == THINKING/SPEAKING/CONNECTING:
+state == THINKING/SPEAKING:
   send end(reason="device_recv_watchdog_timeout")
   close client
-  state -> ERROR, active=false, message="Timeout"
+  state -> ERROR, message="Timeout"
 ```
 
-App 层不再维护 `APP_AI_NO_SPEECH_TIMEOUT_MS`。无语音、服务器无响应和连接假活跃统一由 `AIService` worker watchdog 收口。
-
-## 7. 音频 turn
-
-`ai_service_submit_pcm_turn()` 行为：
-
-1. 校验 `pcm != NULL`、`pcm_len > 0`。
-2. 限制 `pcm_len <= AI_SERVICE_MAX_UPLOAD_PCM_BYTES`，当前约 11 秒 16k/16-bit/mono PCM。
-3. 复制 PCM 到命令对象，投递 `AI_CMD_SUBMIT_PCM_TURN`。
-4. worker 在 `LISTENING` 状态下生成 `turn_id`，进入 `THINKING`。
-5. worker 发送 `audio` metadata + binary PCM。
-6. worker 回到短轮询 recv，等待 `audio_chunk / turn_done / error / disconnect`。
-
-`audio_chunk` 处理：
-
-- 只接受当前 `session_id / turn_id` 对应的 chunk。
-- 先更新 snapshot 文本和 `reply_pcm_len`，再发布 `SPEAKING / REPLY_TEXT`。
-- 播放期间按 4096 bytes 分片写入 AudioService，并在分片间消费 cancel/end 命令。
-- 收到 `turn_done` 后回到 `LISTENING`。
-
-## 8. cancel / end
-
-`cancel`：
-
-- 取消当前 turn，不结束 active session。
-- 如果有当前 `turn_id`，发送 `cancel(reason="user_cancel")`。
-- 停止播放并回到 `LISTENING`。
-
-`end`：
-
-- 结束 active session。
-- 发送 `end(session_id, reason)`，普通用户结束 reason 为 `NULL`。
-- watchdog 结束 reason 为 `device_recv_watchdog_timeout`。
-- 清理 `WsClient`，进入非 active `IDLE`。
-
-BOOT 长按退出 AI 时，App 只调用 `ai_service_deactivate()`；实际 cloud end 仍由 worker 串行发送，避免 WebSocket 竞态。
-BOOT 单击/双击属于页面导航，不直接调用 `AIService`；AI active 时页面切换不应覆盖 AI Footer。
+cloud_new 60 秒 idle timeout 是服务端兜底；设备 45 秒 watchdog 是用户体验权威。
 
 ## 9. 验证点
 
 Host/static：
 
-- `ai_service.c` 不直接调用 `ws_client_send_*()` / `ws_client_recv_*()`。
+- AppFlow/AppCore 不包含 `sr_service.h`，不调用 `sr_service_*`。
+- `ai_service.c` 注册 SR callback，并在 `ai_service_set_enabled()` 内调用 `sr_service_set_active(true/false)`。
 - `ai_service_worker.c` 是唯一 WebSocket I/O owner。
-- `ws_client_recv_next_timeout()` 使用短轮询。
-- `recv_watchdog_timeout_ms` 默认 45 秒，上限 120 秒。
-- AppFlow 不再包含 no-speech timer。
+- SR speech 事件只有 `LISTENING` 状态会上传，其他状态会丢弃并释放 PCM。
+- session 开启、关闭、进入 `LISTENING` 前会清空 pending SR event command。
 
 实机 smoke：
 
-- 唤醒后进入 `LISTENING`。
-- 正常说话：`SPEECH_END -> submit SR turn -> THINKING -> audio_chunk -> SPEAKING -> turn_done -> LISTENING`。
-- 任意 AI active 状态下 BOOT 长按：worker 收到 end，停止播放，清理 `WsClient`，状态变为 `active=false,state=IDLE`。
-- 唤醒后不说话：约 45 秒设备发送 `end(reason="device_recv_watchdog_timeout")` 并退出 AI Footer。
-- 服务器无响应：约 45 秒进入 `Timeout` 错误。
-- cloud_new 主动 `disconnect(idle_timeout)`：设备清理 session，不假活跃。
+- 上电未 BOOT 长按，说唤醒词无 cloud 连接。
+- BOOT 长按后 Footer 等待唤醒词，cloud_new 仍无连接。
+- BOOT 长按后说唤醒词，AIService 启动 session，播放 greeting，进入 `LISTENING`。
+- `LISTENING` 说话后出现 `SR SPEECH_END -> ws send audio start -> THINKING`。
+- `THINKING/SPEAKING` 阶段 SR speech 事件被丢弃，不上传。
+- BOOT 长按退出后 SR active=false、播放停止、WebSocket 关闭、Footer 回页面提示。

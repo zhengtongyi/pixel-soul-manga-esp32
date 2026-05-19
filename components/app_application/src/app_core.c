@@ -18,7 +18,6 @@
 #include "esp_timer.h"
 #include "network_service.h"
 #include "sensor_service.h"
-#include "sr_service.h"
 #include "time_service.h"
 
 static const char *TAG = "app_core";
@@ -80,12 +79,6 @@ static void on_ai_service_event(ai_service_event_t ai_event, void *ctx)
     app_ai_flow_on_ai_service_event(ai_event);
 }
 
-static void on_sr_service_event(sr_service_event_t sr_event, void *ctx)
-{
-    (void)ctx;
-    app_ai_flow_on_sr_service_event(sr_event);
-}
-
 esp_err_t app_application_start(void)
 {
     return app_core_start();
@@ -116,18 +109,6 @@ esp_err_t app_core_start(void)
         ai_config.event_cb = on_ai_service_event;
         ESP_RETURN_ON_ERROR(ai_service_init(&ai_config), TAG, "AI service init failed");
         ESP_RETURN_ON_ERROR(ai_service_start(), TAG, "AI service start failed");
-    }
-    {
-        sr_service_config_t sr_config;
-        sr_service_config_init_defaults(&sr_config);
-        /*
-         * 第二阶段默认启用真实 SR 主链路：SRService 长期持有麦克风，
-         * 通过 WakeNet/VAD 事件驱动 AppCore 提交完整 turn。
-         */
-        esp_err_t sr_ret = sr_service_start(&sr_config, on_sr_service_event, NULL);
-        if (sr_ret != ESP_OK) {
-            ESP_LOGW(TAG, "SR service start failed: %s", esp_err_to_name(sr_ret));
-        }
     }
     ESP_RETURN_ON_ERROR(button_service_init(on_button_event, NULL), TAG, "button service init failed");
 
@@ -193,12 +174,7 @@ static void dispatch_event(const app_event_t *event)
     case APP_EVENT_AI_REPLY_TEXT:
     case APP_EVENT_AI_DONE:
     case APP_EVENT_AI_ERROR:
-    case APP_EVENT_AI_WAKE_WORD:
-    case APP_EVENT_AI_SPEECH_START:
-    case APP_EVENT_AI_SPEECH_END:
     case APP_EVENT_AI_INTERRUPT:
-    case APP_EVENT_AI_SR_TIMEOUT:
-    case APP_EVENT_AI_SR_ERROR:
         app_ai_flow_handle_event(event->type);
         break;
 

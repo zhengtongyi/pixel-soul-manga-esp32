@@ -59,14 +59,19 @@ class AiSrFlowArchitectureTests(unittest.TestCase):
         self.assertNotIn("ai_service_", key_body)
         self.assertIn("app_nav_flow_handle_key_button(action)", key_body)
 
-    def test_sr_turn_is_the_ai_pcm_entry(self) -> None:
-        source = read_text("components/app_application/src/app_flow/app_ai_flow.c")
-        submit_body = function_body(source, "submit_sr_turn_audio")
-        self.assertIn("sr_service_take_turn_audio", submit_body)
-        self.assertIn("ai_service_submit_pcm_turn", submit_body)
-        self.assertIn("sr_service_release_turn_audio", submit_body)
-        self.assertIn("#define APP_AI_MIN_UPLOAD_DURATION_MS 500U", source)
-        self.assertIn("submit SR turn begin", submit_body)
+    def test_ai_service_consumes_sr_speech_events(self) -> None:
+        app_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")
+        worker = read_text("components/service/src/ai/ai_service_worker.c")
+        controller = read_text("components/service/src/ai/ai_service.c")
+        speech_body = function_body(worker, "handle_sr_speech_end")
+
+        self.assertNotIn("sr_service_", app_flow)
+        self.assertIn("static void ai_service_on_sr_event", controller)
+        self.assertIn("AI_CMD_SR_EVENT", controller)
+        self.assertIn("sr_service_take_speech_end_audio", speech_body)
+        self.assertIn("handle_submit_pcm_turn(&submit)", speech_body)
+        self.assertIn("sr_service_release_speech_audio", speech_body)
+        self.assertIn("#define AI_SERVICE_MIN_UPLOAD_DURATION_MS 500U", worker)
 
     def test_no_speech_timeout_is_not_owned_by_app_flow(self) -> None:
         source = read_text("components/app_application/src/app_flow/app_ai_flow.c")
@@ -79,6 +84,29 @@ class AiSrFlowArchitectureTests(unittest.TestCase):
         self.assertNotIn("sr_service_snapshot_t sr = sr_service_get_snapshot();", source)
         self.assertNotIn("sr.speech_active", source)
         self.assertIn("void app_ai_flow_poll(void)\n{\n}", source)
+
+    def test_sr_service_is_independent_event_source(self) -> None:
+        header = read_text("components/service/include/sr_service.h")
+        source = read_text("components/service/src/sr/sr_service.c")
+        ai_source = read_text("components/service/src/ai/ai_service.c")
+
+        self.assertNotIn('#include "ai_service.h"', header)
+        self.assertNotIn("ai_service_state_t", header)
+        self.assertNotIn("sr_service_set_ai_state", header)
+        self.assertNotIn("sr_service_set_playback_active", header)
+        self.assertNotIn("sr_service_set_enabled", header)
+        self.assertIn("esp_err_t sr_service_set_active(bool active)", header)
+        self.assertIn("start_active", header)
+        self.assertIn("sr_service_take_speech_end_audio", header)
+        self.assertIn("sr_service_release_speech_audio", header)
+        self.assertNotIn("playback_guard", header)
+        self.assertNotIn("SR_SERVICE_STATE_PLAYBACK_GUARD", header)
+
+        self.assertNotIn("AI_SERVICE_STATE_", source)
+        self.assertNotIn("playback_guard", source)
+        self.assertNotIn("sr_service_set_playback_active", source)
+        self.assertIn("sr_service_set_active(true)", ai_source)
+        self.assertIn("sr_service_set_active(false)", ai_source)
 
     def test_sr_service_uses_mrmn_full_duplex_afe(self) -> None:
         header = read_text("components/service/include/sr_service.h")
@@ -101,6 +129,7 @@ class AiSrFlowArchitectureTests(unittest.TestCase):
         self.assertIn("#define SR_SERVICE_AFE_VAD_MIN_SPEECH_MS   256", source)
         self.assertIn("#define SR_SERVICE_AFE_VAD_MIN_NOISE_MS    800", source)
         self.assertIn("#define SR_SERVICE_AFE_VAD_DELAY_MS        256", source)
+        self.assertIn("#define SR_SERVICE_FETCH_TIMEOUT_MS        2000U", source)
         self.assertIn("afe_cfg->vad_min_speech_ms = SR_SERVICE_AFE_VAD_MIN_SPEECH_MS;", source)
         self.assertIn("afe_cfg->vad_min_noise_ms = SR_SERVICE_AFE_VAD_MIN_NOISE_MS;", source)
         self.assertIn("afe_cfg->vad_delay_ms = SR_SERVICE_AFE_VAD_DELAY_MS;", source)
@@ -117,6 +146,10 @@ class AiSrFlowArchitectureTests(unittest.TestCase):
         self.assertIn(".channel_count = SR_SERVICE_INPUT_CHANNEL_COUNT", source)
         self.assertIn(".mic_select = AUDIO_SERVICE_SR_AEC_MIC_SELECT", source)
         self.assertIn("s_sr.wake_suppress_until_ms = 0;", source)
+        self.assertIn("fetch_with_delay", source)
+        self.assertIn("pdMS_TO_TICKS(SR_SERVICE_FETCH_TIMEOUT_MS)", source)
+        self.assertIn("ulTaskNotifyTake(pdTRUE, portMAX_DELAY)", source)
+        self.assertIn("esp_err_t sr_service_set_active(bool active)", source)
 
     def test_sr_interrupt_path_is_disabled_until_aec_is_stable(self) -> None:
         source = read_text("components/service/src/sr/sr_service.c")

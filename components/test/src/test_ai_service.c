@@ -47,10 +47,10 @@ static void test_ai_service_on_event(ai_service_event_t event, void *ctx)
     }
 
     ESP_LOGW(TAG,
-             "TEST_AI_SERVICE_EVENT: event=%d state=%d active=%d err=%s msg=%s events=%d",
+             "TEST_AI_SERVICE_EVENT: event=%d state=%d session_open=%d err=%s msg=%s events=%d",
              event,
              snapshot.state,
-             snapshot.active ? 1 : 0,
+             snapshot.session_open ? 1 : 0,
              esp_err_to_name(snapshot.last_error),
              snapshot.last_message,
              (int)s_ai_events);
@@ -107,7 +107,15 @@ void test_run_ai_service_smoke(void)
     }
     ESP_LOGW(TAG, "TEST_AI_SERVICE_START: PASS");
 
-    ret = ai_service_activate();
+    ret = ai_service_set_enabled(true);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "TEST_AI_SERVICE_ENABLE: FAIL err=%s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "TEST_AI_SERVICE: FAIL");
+        return;
+    }
+    ESP_LOGW(TAG, "TEST_AI_SERVICE_ENABLE: PASS");
+
+    ret = ai_service_start_session();
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "TEST_AI_SERVICE_ACTIVATE: FAIL err=%s", esp_err_to_name(ret));
         ESP_LOGE(TAG, "TEST_AI_SERVICE: FAIL");
@@ -128,16 +136,15 @@ void test_run_ai_service_smoke(void)
             return;
         }
         /*
-         * Activate first publishes active+IDLE before the worker finishes
-         * connect/hello. Require LISTENING so this smoke proves cloud handshake
+         * Require LISTENING so this smoke proves cloud handshake
          * and wake greeting completion, not just command queue acceptance.
          */
-        if (snapshot.active &&
+        if (snapshot.session_open &&
             (snapshot.state == AI_SERVICE_STATE_LISTENING || s_ai_listening_seen)) {
             ESP_LOGW(TAG,
-                     "TEST_AI_SERVICE: PASS state=%d active=%d events=%d msg=%s",
+                     "TEST_AI_SERVICE: PASS state=%d session_open=%d events=%d msg=%s",
                      snapshot.state,
-                     snapshot.active ? 1 : 0,
+                     snapshot.session_open ? 1 : 0,
                      (int)s_ai_events,
                      snapshot.last_message);
             return;
@@ -148,9 +155,9 @@ void test_run_ai_service_smoke(void)
     ai_service_snapshot_t snapshot = {0};
     ai_service_get_snapshot(&snapshot);
     ESP_LOGE(TAG,
-             "TEST_AI_SERVICE: FAIL timeout state=%d active=%d err=%s msg=%s events=%d",
+             "TEST_AI_SERVICE: FAIL timeout state=%d session_open=%d err=%s msg=%s events=%d",
              snapshot.state,
-             snapshot.active ? 1 : 0,
+             snapshot.session_open ? 1 : 0,
              esp_err_to_name(snapshot.last_error),
              snapshot.last_message,
              (int)s_ai_events);

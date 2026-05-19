@@ -36,7 +36,7 @@ class AppFlowArchitectureTests(unittest.TestCase):
             "network_service_reset_credentials",
             "network_service_start_provisioning",
             "ai_service_submit_pcm_turn",
-            "sr_service_take_turn_audio",
+            "sr_service_",
             "app_page_manager_next_page",
             "app_page_manager_handle_key_button",
             "app_chat_overlay_controller_show_error",
@@ -63,11 +63,11 @@ class AppFlowArchitectureTests(unittest.TestCase):
         self.assertIn("handle_key_button", input_policy)
         self.assertIn("app_nav_flow_handle_key_button(action)", input_policy)
         self.assertNotIn("ai_service_submit_pcm_turn", input_policy)
-        self.assertNotIn("sr_service_take_turn_audio", input_policy)
+        self.assertNotIn("sr_service_", input_policy)
 
-        self.assertIn("sr_service_take_turn_audio", ai_flow)
-        self.assertIn("ai_service_submit_pcm_turn", ai_flow)
-        self.assertIn("sr_service_set_playback_active", ai_flow)
+        self.assertIn("ai_service_set_enabled(true)", ai_flow)
+        self.assertIn("ai_service_set_enabled(false)", ai_flow)
+        self.assertNotIn("sr_service_", ai_flow)
         self.assertIn("app_ui_set_footer_model", ai_flow)
         self.assertNotIn("app_chat_overlay_controller_", ai_flow)
 
@@ -75,7 +75,8 @@ class AppFlowArchitectureTests(unittest.TestCase):
         self.assertIn("time_service_get_snapshot", data_flow)
         self.assertIn("network_service_get_snapshot", data_flow)
         self.assertIn("ai_service_get_snapshot", data_flow)
-        self.assertIn("sr_service_get_snapshot", data_flow)
+        self.assertNotIn("sr_service_get_snapshot", data_flow)
+        self.assertNotIn('#include "sr_service.h"', data_flow)
         self.assertIn("audio_service_get_snapshot", data_flow)
 
         self.assertIn("app_page_manager_next_page", nav_flow)
@@ -86,10 +87,11 @@ class AppFlowArchitectureTests(unittest.TestCase):
         input_policy = read_text("components/app_application/src/app_flow/app_input_policy.c")
         boot_body = function_body(input_policy, "handle_boot_button")
 
-        self.assertIn("ai_service_get_snapshot(&snap)", boot_body)
-        self.assertIn("snap.active || snap.state != AI_SERVICE_STATE_IDLE", boot_body)
+        self.assertIn("app_ai_flow_is_active()", boot_body)
         self.assertIn("app_ai_flow_deactivate()", boot_body)
         self.assertIn("app_ai_flow_activate()", boot_body)
+        self.assertNotIn("ai_service_get_snapshot", boot_body)
+        self.assertNotIn("AI_SERVICE_STATE_IDLE", boot_body)
         self.assertNotIn("ai_service_deactivate", input_policy)
         self.assertNotIn("audio_service_stop_output", input_policy)
         self.assertNotIn('#include "audio_service.h"', input_policy)
@@ -98,12 +100,20 @@ class AppFlowArchitectureTests(unittest.TestCase):
         ai_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")
         deactivate_body = function_body(ai_flow, "app_ai_flow_deactivate")
 
-        self.assertIn("ai_service_deactivate()", deactivate_body)
-        self.assertIn("sr_service_set_playback_active(false)", deactivate_body)
-        self.assertIn("sr_service_set_ai_state(AI_SERVICE_STATE_IDLE)", deactivate_body)
+        self.assertIn("ai_service_set_enabled(false)", deactivate_body)
+        self.assertNotIn("sr_service_", deactivate_body)
         self.assertIn("show_footer_page_hints()", deactivate_body)
         self.assertNotIn("audio_service_stop_output", ai_flow)
         self.assertNotIn("ws_client_", ai_flow)
+
+    def test_app_flow_does_not_consume_sr_events(self) -> None:
+        ai_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")
+        handle_body = function_body(ai_flow, "app_ai_flow_handle_event")
+
+        self.assertIn("static bool s_app_ai_active;", ai_flow)
+        self.assertNotIn("app_ai_flow_on_sr_service_event", ai_flow)
+        self.assertNotIn("case APP_EVENT_AI_WAKE_WORD:", handle_body)
+        self.assertNotIn("ai_service_start_session()", handle_body)
 
 
 if __name__ == "__main__":

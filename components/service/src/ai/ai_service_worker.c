@@ -12,6 +12,7 @@
 
 #define AI_SERVICE_PLAYBACK_WRITE_TIMEOUT_MS 5000U
 #define AI_SERVICE_PLAYBACK_WRITE_SLICE_BYTES 4096U
+#define AI_SERVICE_MIN_UPLOAD_DURATION_MS 500U
 
 static const char *TAG = "ai_service_worker";
 static audio_output_token_t s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
@@ -19,6 +20,18 @@ static audio_output_token_t s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
 static esp_err_t consume_pending_control(void);
 static esp_err_t handle_cancel(void);
 static void handle_end_with_reason(const char *reason);
+static void handle_worker_disabled(void);
+static void handle_sr_event(sr_service_event_t event);
+
+static void drain_pending_commands(void)
+{
+    ai_command_t cmd = {0};
+
+    while (s_ai.queue != NULL &&
+           xQueueReceive(s_ai.queue, &cmd, 0) == pdTRUE) {
+        ai_service_free_command(&cmd);
+    }
+}
 
 static bool session_matches_optional(const ws_client_result_t *result)
 {
@@ -210,6 +223,7 @@ static esp_err_t result_error_or_fail(const ws_client_result_t *result)
 static esp_err_t finish_remote_session_end(const char *reason)
 {
     ESP_LOGI(TAG, "remote session ended reason=%s", reason != NULL ? reason : "");
+    ai_service_drain_pending_sr_events();
     stop_audio_playback_best_effort();
     ai_service_cleanup_runtime();
     ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
@@ -219,6 +233,11 @@ static esp_err_t finish_remote_session_end(const char *reason)
 static esp_err_t consume_pending_control(void)
 {
     ai_command_t cmd = {0};
+
+    if (!ai_service_worker_enabled()) {
+        handle_worker_disabled();
+        return AI_SERVICE_FLOW_DONE;
+    }
 
     if (s_ai.queue == NULL ||
         xQueueReceive(s_ai.queue, &cmd, 0) != pdTRUE) {
@@ -445,8 +464,12 @@ static esp_err_t reconnect_to_listening(void)
     return ret;
 }
 
-static void handle_activate(void)
+static void handle_start_session(void)
 {
+    if (!ai_service_worker_enabled()) {
+        return;
+    }
+
     if (s_ai.cloud_uri[0] == '\0') {
         ai_service_set_error("AI Not Configured", ESP_ERR_INVALID_STATE);
         return;
@@ -457,15 +480,15 @@ static void handle_activate(void)
         return;
     }
 
-    if (ai_service_is_active() && s_ai.client != NULL) {
-        ESP_LOGI(TAG, "AI activate ignored: already active");
+    if (ai_service_session_is_open() && s_ai.client != NULL) {
+        ESP_LOGI(TAG, "AI start session ignored: already open");
         return;
     }
 
     ai_service_cleanup_runtime();
 
     uint32_t generation = 0;
-    ai_service_begin_activate(&generation);
+    ai_service_begin_session(&generation);
 
     esp_err_t ret = connect_hello_with_retries(generation, true, true);
     if (ret != ESP_OK) {
@@ -551,14 +574,14 @@ static void finish_submit_result(esp_err_t ret)
 static void handle_submit_pcm_turn(ai_command_t *cmd)
 {
     ai_service_state_t state = AI_SERVICE_STATE_IDLE;
-    bool active = false;
+    bool session_open = false;
 
-    if (!ai_service_can_submit_turn(&state, &active) ||
+    if (!ai_service_can_submit_turn(&state, &session_open) ||
         s_ai.client == NULL ||
         state != AI_SERVICE_STATE_LISTENING) {
         ESP_LOGW(TAG,
-                 "drop PCM turn: active=%d client=%d state=%d",
-                 active ? 1 : 0,
+                 "drop PCM turn: session_open=%d client=%d state=%d",
+                 session_open ? 1 : 0,
                  s_ai.client != NULL ? 1 : 0,
                  (int)state);
         return;
@@ -572,18 +595,105 @@ static void handle_submit_pcm_turn(ai_command_t *cmd)
     finish_submit_result(ret);
 }
 
+static void discard_sr_speech_end_audio(void)
+{
+    uint8_t *pcm = NULL;
+    size_t pcm_len = 0;
+    uint32_t duration_ms = 0;
+
+    if (sr_service_take_speech_end_audio(&pcm, &pcm_len, &duration_ms) == ESP_OK) {
+        sr_service_release_speech_audio(pcm);
+    }
+}
+
+static void handle_sr_speech_end(sr_service_event_t event)
+{
+    ai_service_state_t state = AI_SERVICE_STATE_IDLE;
+    bool session_open = false;
+    uint8_t *pcm = NULL;
+    size_t pcm_len = 0;
+    uint32_t duration_ms = 0;
+
+    if (!ai_service_can_submit_turn(&state, &session_open) ||
+        s_ai.client == NULL ||
+        state != AI_SERVICE_STATE_LISTENING) {
+        ESP_LOGI(TAG,
+                 "drop SR speech event=%d session_open=%d client=%d state=%d",
+                 (int)event,
+                 session_open ? 1 : 0,
+                 s_ai.client != NULL ? 1 : 0,
+                 (int)state);
+        discard_sr_speech_end_audio();
+        return;
+    }
+
+    esp_err_t ret = sr_service_take_speech_end_audio(&pcm, &pcm_len, &duration_ms);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "take SR speech audio failed event=%d err=%s",
+                 (int)event,
+                 esp_err_to_name(ret));
+        return;
+    }
+
+    if (duration_ms < AI_SERVICE_MIN_UPLOAD_DURATION_MS) {
+        ESP_LOGI(TAG,
+                 "drop short SR speech event=%d duration_ms=%u bytes=%u",
+                 (int)event,
+                 (unsigned)duration_ms,
+                 (unsigned)pcm_len);
+        sr_service_release_speech_audio(pcm);
+        return;
+    }
+
+    ai_command_t submit = {
+        .type = AI_CMD_SUBMIT_PCM_TURN,
+        .pcm = pcm,
+        .pcm_len = pcm_len,
+        .duration_ms = duration_ms,
+    };
+    handle_submit_pcm_turn(&submit);
+    sr_service_release_speech_audio(pcm);
+}
+
+static void handle_sr_event(sr_service_event_t event)
+{
+    switch (event) {
+    case SR_SERVICE_EVENT_WAKE_WORD:
+        if (!ai_service_session_is_open()) {
+            handle_start_session();
+        }
+        break;
+    case SR_SERVICE_EVENT_SPEECH_START:
+        ESP_LOGI(TAG, "SR speech start");
+        break;
+    case SR_SERVICE_EVENT_SPEECH_END:
+    case SR_SERVICE_EVENT_TIMEOUT:
+        handle_sr_speech_end(event);
+        break;
+    case SR_SERVICE_EVENT_INTERRUPT:
+        ESP_LOGI(TAG, "drop SR interrupt: barge-in disabled");
+        break;
+    case SR_SERVICE_EVENT_ERROR:
+        ai_service_set_error("SR Error", ESP_FAIL);
+        break;
+    default:
+        break;
+    }
+}
+
 static esp_err_t handle_cancel(void)
 {
     esp_err_t ret = ESP_OK;
     char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
     char turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
 
-    if (!ai_service_is_active()) {
+    if (!ai_service_session_is_open()) {
         ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
         return ESP_OK;
     }
 
     ai_service_begin_cancel();
+    drain_pending_commands();
     stop_audio_playback_best_effort();
     ai_service_copy_session_id(session_id, sizeof(session_id));
     ai_service_copy_turn_id(turn_id, sizeof(turn_id));
@@ -609,6 +719,7 @@ static void handle_end_with_reason(const char *reason)
     char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
 
     ai_service_begin_cancel();
+    ai_service_drain_pending_sr_events();
     stop_audio_playback_best_effort();
     ai_service_copy_session_id(session_id, sizeof(session_id));
     if (s_ai.client != NULL && session_id[0] != '\0') {
@@ -618,12 +729,12 @@ static void handle_end_with_reason(const char *reason)
     ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
 }
 
-static bool worker_has_active_client(void)
+static bool worker_has_session_client(void)
 {
     ai_service_snapshot_t snap;
 
     ai_service_get_snapshot(&snap);
-    return snap.active && s_ai.client != NULL;
+    return snap.session_open && s_ai.client != NULL;
 }
 
 static uint32_t current_generation(void)
@@ -700,7 +811,7 @@ static void handle_recv_watchdog_timeout(void)
     char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
 
     ai_service_get_snapshot(&snap);
-    if (!snap.active || s_ai.client == NULL) {
+    if (!snap.session_open || s_ai.client == NULL) {
         return;
     }
 
@@ -718,21 +829,26 @@ static void handle_recv_watchdog_timeout(void)
     ai_service_cleanup_runtime();
 
     if (snap.state == AI_SERVICE_STATE_LISTENING) {
+        ai_service_drain_pending_sr_events();
         ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
         return;
     }
 
+    ai_service_drain_pending_sr_events();
     ai_service_set_error("Timeout", ESP_ERR_TIMEOUT);
 }
 
 void ai_service_worker_handle_command(ai_command_t *cmd)
 {
     switch (cmd->type) {
-    case AI_CMD_ACTIVATE:
-        handle_activate();
+    case AI_CMD_START_SESSION:
+        handle_start_session();
         break;
     case AI_CMD_SUBMIT_PCM_TURN:
         handle_submit_pcm_turn(cmd);
+        break;
+    case AI_CMD_SR_EVENT:
+        handle_sr_event(cmd->sr_event);
         break;
     case AI_CMD_CANCEL:
         handle_cancel();
@@ -747,6 +863,40 @@ void ai_service_worker_handle_command(ai_command_t *cmd)
     ai_service_free_command(cmd);
 }
 
+static void wait_until_worker_enabled(void)
+{
+    while (!ai_service_worker_enabled()) {
+        (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    }
+}
+
+static void handle_worker_disabled(void)
+{
+    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+
+    /*
+     * App AI 模式退出后，队列里的旧 wake / PCM 命令必须丢弃。
+     * 否则下一次 BOOT 进入 AI 模式时，worker 可能消费旧命令并误开 session。
+     */
+    drain_pending_commands();
+
+    if (!ai_service_session_is_open() &&
+        s_ai.client == NULL &&
+        s_playback_token == AUDIO_SERVICE_TOKEN_NONE) {
+        return;
+    }
+
+    ai_service_begin_cancel();
+    stop_audio_playback_best_effort();
+    ai_service_copy_session_id(session_id, sizeof(session_id));
+    if (s_ai.client != NULL && session_id[0] != '\0') {
+        (void)ws_client_end_session(s_ai.client, session_id, "app_disabled");
+    }
+    ai_service_cleanup_runtime();
+    ai_service_clear_turn_reply();
+    ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
+}
+
 void ai_service_worker_task(void *arg)
 {
     (void)arg;
@@ -755,10 +905,21 @@ void ai_service_worker_task(void *arg)
     while (true) {
         ai_command_t cmd = {0};
 
-        if (!worker_has_active_client()) {
+        if (!ai_service_worker_enabled()) {
+            handle_worker_disabled();
+            last_rx_progress_ms = 0;
+            wait_until_worker_enabled();
+            continue;
+        }
+
+        if (!worker_has_session_client()) {
             if (xQueueReceive(s_ai.queue, &cmd, pdMS_TO_TICKS(AI_SERVICE_QUEUE_WAIT_MS)) == pdTRUE) {
+                if (!ai_service_worker_enabled()) {
+                    ai_service_free_command(&cmd);
+                    continue;
+                }
                 ai_service_worker_handle_command(&cmd);
-                last_rx_progress_ms = worker_has_active_client() ? ai_service_now_ms() : 0;
+                last_rx_progress_ms = worker_has_session_client() ? ai_service_now_ms() : 0;
             } else {
                 last_rx_progress_ms = 0;
             }
@@ -770,8 +931,12 @@ void ai_service_worker_task(void *arg)
         }
 
         if (xQueueReceive(s_ai.queue, &cmd, 0) == pdTRUE) {
+            if (!ai_service_worker_enabled()) {
+                ai_service_free_command(&cmd);
+                continue;
+            }
             ai_service_worker_handle_command(&cmd);
-            last_rx_progress_ms = worker_has_active_client() ? ai_service_now_ms() : 0;
+            last_rx_progress_ms = worker_has_session_client() ? ai_service_now_ms() : 0;
             continue;
         }
 
