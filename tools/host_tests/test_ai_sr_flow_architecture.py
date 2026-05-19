@@ -10,6 +10,17 @@ def read_text(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
 
 
+def read_sr_private_sources() -> str:
+    return "\n".join(
+        read_text(path)
+        for path in (
+            "components/service/src/sr/sr_service.c",
+            "components/service/src/sr/sr_service_helpers.c",
+            "components/service/src/sr/sr_service_internal.h",
+        )
+    )
+
+
 def function_body(source: str, name: str) -> str:
     match = re.search(rf"static .* {name}\([^)]*\)\s*\{{", source)
     if match is None:
@@ -87,7 +98,7 @@ class AiSrFlowArchitectureTests(unittest.TestCase):
 
     def test_sr_service_is_independent_event_source(self) -> None:
         header = read_text("components/service/include/sr_service.h")
-        source = read_text("components/service/src/sr/sr_service.c")
+        source = read_sr_private_sources()
         ai_source = read_text("components/service/src/ai/ai_service.c")
 
         self.assertNotIn('#include "ai_service.h"', header)
@@ -107,10 +118,11 @@ class AiSrFlowArchitectureTests(unittest.TestCase):
         self.assertNotIn("sr_service_set_playback_active", source)
         self.assertIn("sr_service_set_active(true)", ai_source)
         self.assertIn("sr_service_set_active(false)", ai_source)
+        self.assertIn('"src/sr/sr_service_helpers.c"', read_text("components/service/CMakeLists.txt"))
 
     def test_sr_service_uses_mrmn_full_duplex_afe(self) -> None:
         header = read_text("components/service/include/sr_service.h")
-        source = read_text("components/service/src/sr/sr_service.c")
+        source = read_sr_private_sources()
         audio_header = read_text("components/service/include/audio_service.h")
         audio_source = read_text("components/service/src/audio/audio_service.c")
 

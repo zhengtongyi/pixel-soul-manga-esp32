@@ -19,6 +19,7 @@ static audio_output_token_t s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
 
 static esp_err_t consume_pending_control(void);
 static esp_err_t handle_cancel(void);
+static bool handle_cancel_on_vad_start(void);
 static void handle_end_with_reason(const char *reason);
 static void handle_worker_disabled(void);
 static void handle_sr_event(sr_service_event_t event);
@@ -176,6 +177,9 @@ static esp_err_t apply_audio_chunk_if_current(const ws_client_result_t *result,
     ai_service_publish_audio_reply();
 
     esp_err_t ret = play_audio_chunk(result);
+    if (ret == AI_SERVICE_FLOW_DONE) {
+        return ret;
+    }
     if (ret != ESP_OK) {
         ai_service_set_error("AI Error", ret);
         return ret;
@@ -254,6 +258,16 @@ static esp_err_t consume_pending_control(void)
         handle_end_with_reason(NULL);
         ai_service_free_command(&cmd);
         return AI_SERVICE_FLOW_DONE;
+    }
+
+    if (cmd.type == AI_CMD_SR_EVENT) {
+        bool cancelled = false;
+
+        if (cmd.sr_event == SR_SERVICE_EVENT_SPEECH_START) {
+            cancelled = handle_cancel_on_vad_start();
+        }
+        ai_service_free_command(&cmd);
+        return cancelled ? AI_SERVICE_FLOW_DONE : ESP_OK;
     }
 
     /* Cloud 等待期间丢弃普通命令，避免并发 turn 破坏串行语义。 */
@@ -451,6 +465,7 @@ static esp_err_t reconnect_to_listening(void)
     ai_service_set_connecting_state();
     esp_err_t ret = connect_hello_with_retries(generation, false, false);
     if (ret == ESP_OK) {
+        ai_service_drain_pending_sr_events();
         ai_service_set_listening_state();
         return ESP_OK;
     }
@@ -510,6 +525,7 @@ static void handle_start_session(void)
     }
 
     if (ai_service_is_current_active(generation) && s_ai.client != NULL) {
+        ai_service_drain_pending_sr_events();
         ai_service_set_listening_state();
     }
 }
@@ -665,6 +681,7 @@ static void handle_sr_event(sr_service_event_t event)
         break;
     case SR_SERVICE_EVENT_SPEECH_START:
         ESP_LOGI(TAG, "SR speech start");
+        (void)handle_cancel_on_vad_start();
         break;
     case SR_SERVICE_EVENT_SPEECH_END:
     case SR_SERVICE_EVENT_TIMEOUT:
@@ -681,11 +698,23 @@ static void handle_sr_event(sr_service_event_t event)
     }
 }
 
+static esp_err_t send_cancel_for_current_turn(const char *reason)
+{
+    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+
+    ai_service_copy_session_id(session_id, sizeof(session_id));
+    ai_service_copy_turn_id(turn_id, sizeof(turn_id));
+    if (s_ai.client == NULL || session_id[0] == '\0' || turn_id[0] == '\0') {
+        return ESP_OK;
+    }
+
+    return ws_client_cancel_turn(s_ai.client, session_id, turn_id, reason);
+}
+
 static esp_err_t handle_cancel(void)
 {
     esp_err_t ret = ESP_OK;
-    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
-    char turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
 
     if (!ai_service_session_is_open()) {
         ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
@@ -695,14 +724,7 @@ static esp_err_t handle_cancel(void)
     ai_service_begin_cancel();
     drain_pending_commands();
     stop_audio_playback_best_effort();
-    ai_service_copy_session_id(session_id, sizeof(session_id));
-    ai_service_copy_turn_id(turn_id, sizeof(turn_id));
-    if (s_ai.client != NULL && turn_id[0] != '\0') {
-        ret = ws_client_cancel_turn(s_ai.client,
-                                    session_id,
-                                    turn_id,
-                                    "user_cancel");
-    }
+    ret = send_cancel_for_current_turn("user_cancel");
 
     ai_service_clear_turn_reply();
 
@@ -712,6 +734,46 @@ static esp_err_t handle_cancel(void)
 
     ai_service_set_listening_state();
     return ESP_OK;
+}
+
+static bool handle_cancel_on_vad_start(void)
+{
+    ai_service_snapshot_t snap;
+    esp_err_t ret;
+
+    ai_service_get_snapshot(&snap);
+    if (!snap.session_open || s_ai.client == NULL) {
+        return false;
+    }
+    if (snap.state != AI_SERVICE_STATE_THINKING &&
+        snap.state != AI_SERVICE_STATE_SPEAKING) {
+        return false;
+    }
+
+    ESP_LOGI(TAG,
+             "cancel current turn on VAD start state=%d turn=%s",
+             (int)snap.state,
+             snap.turn_id);
+
+    /*
+     * VAD-start 打断只取消当前 cloud turn / 播放，不清 SR 队列。
+     * 同一段用户语音的 SPEECH_END 仍需随后进入 LISTENING 后上传。
+     */
+    ai_service_begin_cancel();
+    stop_audio_playback_best_effort();
+    ret = send_cancel_for_current_turn("vad_start");
+    ai_service_clear_turn_reply();
+
+    if (ret != ESP_OK && is_reconnect_error(ret)) {
+        (void)reconnect_to_listening();
+        return true;
+    }
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "send VAD-start cancel failed: %s", esp_err_to_name(ret));
+    }
+
+    ai_service_set_listening_state();
+    return true;
 }
 
 static void handle_end_with_reason(const char *reason)
@@ -766,6 +828,7 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
         }
         if (session_event_matches_optional(result, "wake_done")) {
             ESP_LOGI(TAG, "wake greeting done session=%s", result->session_id);
+            ai_service_drain_pending_sr_events();
             ai_service_set_listening_state();
             return ESP_OK;
         }
@@ -774,6 +837,7 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
                      "audio turn done session=%s turn=%s",
                      result->session_id,
                      result->turn_id);
+            ai_service_drain_pending_sr_events();
             ai_service_set_listening_state();
             return ESP_OK;
         }
@@ -784,7 +848,7 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
                                            current_generation(),
                                            result->turn_id[0] != '\0',
                                            NULL);
-        if (ret != ESP_OK) {
+        if (ret != ESP_OK && ret != AI_SERVICE_FLOW_DONE) {
             handle_cloud_failure("AI Error", ret);
         }
         return ret;

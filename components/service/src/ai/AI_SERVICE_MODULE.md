@@ -143,7 +143,7 @@ session_open + client exists:
 - `WsClient` 只在 worker 内串行使用，避免 App/SR 侧并发 send/recv。
 - SR callback 只投递 `AI_CMD_SR_EVENT`，不做网络、播放或长耗时逻辑。
 - `SUBMIT_PCM_TURN` 在 worker 内发送后立即回到短轮询 recv，cloud 主动 `disconnect` 能被及时消费。
-- 播放长 TTS 时分片写入 AudioService，片间消费 cancel/end，BOOT 退出不会被整段音频阻塞。
+- 播放长 TTS 时分片写入 AudioService，片间消费 cancel/end 和 `SR_SERVICE_EVENT_SPEECH_START`，BOOT 退出或 VAD-start 打断不会被整段音频阻塞。
 
 ## 6. SR 事件消费规则
 
@@ -153,7 +153,12 @@ WAKE_WORD:
   otherwise drop
 
 SPEECH_START:
-  log only
+  state == THINKING || state == SPEAKING
+    -> cancel current turn(reason="vad_start")
+    -> stop playback if any
+    -> state -> LISTENING
+    -> keep pending SR speech_end for upload
+  otherwise log/drop
 
 SPEECH_END / TIMEOUT:
   session_open && state == LISTENING && client != NULL
@@ -165,13 +170,19 @@ SPEECH_END / TIMEOUT:
     -> drop
 
 INTERRUPT:
-  drop; SPEAKING 抢话本轮未启用
+  drop; 本轮打断入口收敛到 VAD SPEECH_START
 
 ERROR:
   AI_SERVICE_EVENT_ERROR
 ```
 
-session 开启、关闭和进入 `LISTENING` 前会清空 pending SR event command，避免旧 speech_end 跨状态生效。
+清 SR event 队列必须由 worker 边界显式执行，不放进 `ai_service_set_listening_state()` 这类 setter。session 开启、wake_done、turn_done、session end、watchdog、disable/end 收口会清旧 SR event；VAD-start cancel 回到 `LISTENING` 时不清队列，因为同一段用户语音的 `SPEECH_END/TIMEOUT` 还要继续上传。
+
+状态 helper 约束：
+
+- `ai_service_set_listening_state()` 只更新 snapshot 并通知 `AI_SERVICE_EVENT_LISTENING`。
+- 需要丢弃旧 SR event 的调用点必须直接写 `ai_service_drain_pending_sr_events()`，让副作用在业务主线上可见。
+- `ai_service_cancel()` 保留为公开兼容入口，但主打断路径使用 worker 私有 `handle_cancel_on_vad_start()`，不复用会清队列的用户 cancel 路径。
 
 ## 7. 状态语义
 
@@ -230,8 +241,9 @@ Host/static：
 - AppFlow/AppCore 不包含 `sr_service.h`，不调用 `sr_service_*`。
 - `ai_service.c` 注册 SR callback，并在 `ai_service_set_enabled()` 内调用 `sr_service_set_active(true/false)`。
 - `ai_service_worker.c` 是唯一 WebSocket I/O owner。
-- SR speech 事件只有 `LISTENING` 状态会上传，其他状态会丢弃并释放 PCM。
-- session 开启、关闭、进入 `LISTENING` 前会清空 pending SR event command。
+- SR `SPEECH_END/TIMEOUT` 只有 `LISTENING` 状态会上传，其他状态会丢弃并释放 PCM。
+- SR `SPEECH_START` 在 `THINKING/SPEAKING` 会触发 `vad_start` cancel，并回到 `LISTENING`。
+- `ai_service_set_listening_state()` 不清 SR 队列；需要清队列的 worker 边界必须显式调用 `ai_service_drain_pending_sr_events()`。
 
 实机 smoke：
 
@@ -239,5 +251,5 @@ Host/static：
 - BOOT 长按后 Footer 等待唤醒词，cloud_new 仍无连接。
 - BOOT 长按后说唤醒词，AIService 启动 session，播放 greeting，进入 `LISTENING`。
 - `LISTENING` 说话后出现 `SR SPEECH_END -> ws send audio start -> THINKING`。
-- `THINKING/SPEAKING` 阶段 SR speech 事件被丢弃，不上传。
+- `THINKING/SPEAKING` 阶段说话，先取消当前 turn / 停止播放，随后本段 `SPEECH_END` 作为新 turn 上传。
 - BOOT 长按退出后 SR active=false、播放停止、WebSocket 关闭、Footer 回页面提示。

@@ -116,7 +116,6 @@ void ai_service_set_connecting_state(void)
 
 void ai_service_set_listening_state(void)
 {
-    ai_service_drain_pending_sr_events();
     ai_service_set_state(AI_SERVICE_STATE_LISTENING,
                          true,
                          ESP_OK,

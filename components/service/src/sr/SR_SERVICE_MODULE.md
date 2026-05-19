@@ -102,7 +102,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
 esp_err_t sr_service_set_active(bool active);
 ```
 
-唯一运行门控：
+唯一运行门控。它不是普通 setter，而是 SR task 的运行开关；因此 active 切换会附带 runtime 清理、状态更新和 task notify。SR 不暴露 `set_ai_state()`、`set_playback_active()` 这类业务门控，播放期和 AI 状态过滤由 AIService 消费 SR 事件时处理。
 
 ```text
 active=false:
@@ -117,6 +117,12 @@ active=true:
 ```
 
 detect task 在 `fetch_with_delay(..., 2000ms)` 返回后会二次检查 active。这样 BOOT 退出如果发生在 fetch 等待期间，旧帧最多只会被丢弃，不会继续向外投递事件。
+
+和 AIService 的边界：
+
+- SR 只产出 `WAKE_WORD / SPEECH_START / SPEECH_END / TIMEOUT / ERROR`。
+- `SPEECH_START` 是否用于打断 `THINKING/SPEAKING` 由 AIService 决定，SR 不知道 cloud turn、TTS 播放或 UI 状态。
+- `SPEECH_END/TIMEOUT` 只表示 SR 已完成一段 speech PCM，是否上传、丢弃或作为新 turn 处理由消费者决定。
 
 ### `sr_service_take_speech_end_audio()`
 
@@ -446,6 +452,7 @@ Host/static：
 - SR private sources 不包含 playback guard、AI state 或 cloud 语义。
 - `fetch_with_delay(..., 2000ms)` 返回后仍检查 active。
 - `SR_SERVICE_EVENT_TIMEOUT` 不被当成 AI/cloud timeout。
+- `SPEECH_START` 只作为 SR 事件产出，不在 SR 内部实现打断或播放状态判断。
 - `sr_service_take_speech_end_audio()` 调用后必须释放返回 PCM。
 
 实机 smoke：

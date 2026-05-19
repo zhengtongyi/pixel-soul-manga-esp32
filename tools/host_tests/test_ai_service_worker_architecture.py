@@ -143,6 +143,53 @@ class AiServiceWorkerArchitectureTests(unittest.TestCase):
         self.assertIn('ws_client_end_session(s_ai.client, session_id, "app_disabled")', disabled_body)
         self.assertIn("ai_service_cleanup_runtime();", disabled_body)
 
+    def test_listening_setter_is_atomic_and_drains_are_explicit(self) -> None:
+        controller = read_text("components/service/src/ai/ai_service.c")
+        worker = read_text("components/service/src/ai/ai_service_worker.c")
+
+        listening_body = function_body(controller, "ai_service_set_listening_state")
+        self.assertNotIn("ai_service_drain_pending_sr_events", listening_body)
+        self.assertIn("AI_SERVICE_STATE_LISTENING", listening_body)
+        self.assertIn("AI_SERVICE_EVENT_LISTENING", listening_body)
+
+        for function in (
+            "finish_remote_session_end",
+            "reconnect_to_listening",
+            "handle_start_session",
+            "handle_end_with_reason",
+            "handle_recv_watchdog_timeout",
+        ):
+            body = function_body(worker, function)
+            self.assertIn("ai_service_drain_pending_sr_events", body)
+
+        process_body = function_body(worker, "process_cloud_result")
+        self.assertIn('session_event_matches_optional(result, "wake_done")', process_body)
+        self.assertIn('current_turn_event_matches(result, "turn_done")', process_body)
+        self.assertGreaterEqual(process_body.count("ai_service_drain_pending_sr_events();"), 2)
+
+    def test_vad_start_cancel_keeps_sr_speech_end_available(self) -> None:
+        worker = read_text("components/service/src/ai/ai_service_worker.c")
+
+        self.assertIn("static bool handle_cancel_on_vad_start(void)", worker)
+        self.assertIn('send_cancel_for_current_turn("vad_start")', worker)
+        self.assertIn("SR_SERVICE_EVENT_SPEECH_START", worker)
+
+        vad_cancel_body = function_body(worker, "handle_cancel_on_vad_start")
+        self.assertIn("AI_SERVICE_STATE_THINKING", vad_cancel_body)
+        self.assertIn("AI_SERVICE_STATE_SPEAKING", vad_cancel_body)
+        self.assertIn("ai_service_begin_cancel();", vad_cancel_body)
+        self.assertIn("stop_audio_playback_best_effort();", vad_cancel_body)
+        self.assertIn("ai_service_set_listening_state();", vad_cancel_body)
+        self.assertNotIn("ai_service_drain_pending_sr_events", vad_cancel_body)
+
+        consume_body = function_body(worker, "consume_pending_control")
+        self.assertIn("cmd.type == AI_CMD_SR_EVENT", consume_body)
+        self.assertIn("cmd.sr_event == SR_SERVICE_EVENT_SPEECH_START", consume_body)
+        self.assertIn("cancelled ? AI_SERVICE_FLOW_DONE : ESP_OK", consume_body)
+
+        audio_body = function_body(worker, "apply_audio_chunk_if_current")
+        self.assertIn("ret == AI_SERVICE_FLOW_DONE", audio_body)
+
 
 if __name__ == "__main__":
     unittest.main()
