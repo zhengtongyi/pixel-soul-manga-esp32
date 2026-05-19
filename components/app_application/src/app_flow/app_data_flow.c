@@ -123,21 +123,14 @@ static void build_mic_text(const audio_snapshot_t *audio,
         return;
     }
 
-    const char *owner = "None";
-    if (audio->input_owner == AUDIO_INPUT_OWNER_SR) {
-        owner = "SR";
-    } else if (audio->input_owner == AUDIO_INPUT_OWNER_TEST) {
-        owner = "Test";
-    }
-
-    if (audio->input_owner == AUDIO_INPUT_OWNER_NONE) {
+    if (!audio->input_active) {
         snprintf(out, out_size, "None");
         return;
     }
 
     uint32_t rms = audio->input_rms != 0 ? audio->input_rms :
         (sr != NULL ? sr->rms : 0);
-    snprintf(out, out_size, "%s RMS%u", owner, (unsigned)rms);
+    snprintf(out, out_size, "Active RMS%u", (unsigned)rms);
 }
 
 static app_home_pet_slot_t home_pet_slot_from_time(const time_snapshot_t *time)

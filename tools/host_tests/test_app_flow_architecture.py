@@ -1,4 +1,5 @@
 import pathlib
+import re
 import unittest
 
 
@@ -7,6 +8,24 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 def read_text(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+
+def function_body(source: str, name: str) -> str:
+    match = re.search(rf"(?:static\s+)?[\w\s\*]+ {name}\([^)]*\)\s*\{{", source)
+    if match is None:
+        raise AssertionError(f"missing function {name}")
+
+    depth = 0
+    for index in range(match.end() - 1, len(source)):
+        char = source[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[match.start():index + 1]
+
+    raise AssertionError(f"unterminated function {name}")
 
 
 class AppFlowArchitectureTests(unittest.TestCase):
@@ -62,6 +81,29 @@ class AppFlowArchitectureTests(unittest.TestCase):
         self.assertIn("app_page_manager_next_page", nav_flow)
         self.assertIn("app_page_manager_go_home", nav_flow)
         self.assertIn("app_game_flow_handle_key_button", nav_flow)
+
+    def test_boot_long_press_toggles_ai_via_ai_flow_only(self) -> None:
+        input_policy = read_text("components/app_application/src/app_flow/app_input_policy.c")
+        boot_body = function_body(input_policy, "handle_boot_button")
+
+        self.assertIn("ai_service_get_snapshot(&snap)", boot_body)
+        self.assertIn("snap.active || snap.state != AI_SERVICE_STATE_IDLE", boot_body)
+        self.assertIn("app_ai_flow_deactivate()", boot_body)
+        self.assertIn("app_ai_flow_activate()", boot_body)
+        self.assertNotIn("ai_service_deactivate", input_policy)
+        self.assertNotIn("audio_service_stop_output", input_policy)
+        self.assertNotIn('#include "audio_service.h"', input_policy)
+
+    def test_ai_deactivate_flow_does_not_own_audio_output(self) -> None:
+        ai_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")
+        deactivate_body = function_body(ai_flow, "app_ai_flow_deactivate")
+
+        self.assertIn("ai_service_deactivate()", deactivate_body)
+        self.assertIn("sr_service_set_playback_active(false)", deactivate_body)
+        self.assertIn("sr_service_set_ai_state(AI_SERVICE_STATE_IDLE)", deactivate_body)
+        self.assertIn("show_footer_page_hints()", deactivate_body)
+        self.assertNotIn("audio_service_stop_output", ai_flow)
+        self.assertNotIn("ws_client_", ai_flow)
 
 
 if __name__ == "__main__":

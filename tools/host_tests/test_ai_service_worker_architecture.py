@@ -71,14 +71,40 @@ class AiServiceWorkerArchitectureTests(unittest.TestCase):
         self.assertIn("extern ai_service_ctx_t s_ai", private_header)
         self.assertIn("ai_service_worker_handle_command", private_header)
 
-    def test_thinking_timeout_has_product_upper_bound(self) -> None:
+    def test_recv_watchdog_timeout_has_product_upper_bound(self) -> None:
         public_header = read_text("components/service/include/ai_service.h")
         controller = read_text("components/service/src/ai/ai_service.c")
+        worker = read_text("components/service/src/ai/ai_service_worker.c")
 
-        self.assertIn("#define AI_SERVICE_MAX_THINKING_TIMEOUT_MS     120000U", public_header)
-        self.assertIn("resolve_thinking_timeout_ms", controller)
-        self.assertIn("configured_ms > AI_SERVICE_MAX_THINKING_TIMEOUT_MS", controller)
-        self.assertIn("return AI_SERVICE_MAX_THINKING_TIMEOUT_MS;", controller)
+        self.assertIn("#define AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS 45000U", public_header)
+        self.assertIn("#define AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS     120000U", public_header)
+        self.assertIn("resolve_recv_watchdog_timeout_ms", controller)
+        self.assertIn("configured_ms > AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS", controller)
+        self.assertIn("return AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS;", controller)
+        self.assertIn("ws_client_recv_next_timeout", worker)
+        self.assertIn("AI_SERVICE_RECV_POLL_TIMEOUT_MS", worker)
+        self.assertIn("AI_SERVICE_RECV_WATCHDOG_REASON", worker)
+        self.assertNotIn("send_current_audio_turn_and_wait", worker)
+
+    def test_deactivate_is_local_idle_and_worker_owned_cleanup(self) -> None:
+        controller = read_text("components/service/src/ai/ai_service.c")
+        worker = read_text("components/service/src/ai/ai_service_worker.c")
+
+        self.assertIn("esp_err_t ai_service_deactivate(void)", controller)
+        self.assertIn("esp_err_t ret = ai_service_end();", controller)
+        self.assertIn("ai_service_begin_cancel();", controller)
+        self.assertIn("ai_service_clear_turn_reply();", controller)
+        self.assertIn(
+            'ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);',
+            controller,
+        )
+
+        self.assertIn("static void stop_audio_playback_best_effort(void)", worker)
+        self.assertIn("audio_service_stop_output(&s_playback_token)", worker)
+        self.assertIn("static void handle_end_with_reason(const char *reason)", worker)
+        self.assertIn("stop_audio_playback_best_effort();", worker)
+        self.assertIn("ws_client_end_session(s_ai.client, session_id, reason)", worker)
+        self.assertIn("ai_service_cleanup_runtime();", worker)
 
 
 if __name__ == "__main__":

@@ -37,9 +37,9 @@ Info
 
 | 操作 | 默认状态行为 | AI Footer 激活时行为 |
 |---|---|---|
-| 单击 | 下一页 | 关闭 / 取消 AI Footer |
-| 双击 | 返回 Home | 停止 AI 会话并返回 Home |
-| 长按 | 打开 AI Footer，进入 LISTENING | 重新开始 LISTENING |
+| 单击 | 下一页 | 下一页，保留 AI Footer |
+| 双击 | 返回 Home | 返回 Home，保留 AI Footer |
+| 长按 | 打开 AI Footer，进入 AI 会话 | 退出 AI，会话收口并回默认 Footer |
 
 默认页面循环：
 
@@ -55,7 +55,7 @@ Home -> Game -> Info -> Home
 你好，小智
 ```
 
-唤醒词触发后行为等同于 BOOT 长按：
+AI 未激活时，唤醒词触发后行为等同于 BOOT 长按激活：
 
 ```text
 Wake Word Detected -> AI Footer Open -> LISTENING...
@@ -80,26 +80,28 @@ AI Footer 是底部交互栏的特殊模式。正常情况下 Footer 显示操�
 
 | 状态 | 显示内容 |
 |---|---|
+| Idle | 非 active 时显示默认 Footer；active 初始态显示 AI 对话框 |
 | Listening | `LISTENING...` |
-| Uploading | `UPLOADING...` |
 | Thinking | `THINKING...` |
-| Speaking | `SPEAKING...` 或 AI 回复文本 |
-| Result | `AI: <display_text>` |
+| Speaking | AI 回复文本 |
 | Error | `AI ERROR` / `NET ERROR` |
+
+AI 生命周期状态只保留 `IDLE / LISTENING / THINKING / SPEAKING`。音频上传和等待云端处理统一归入 `THINKING`，不单独显示 `UPLOADING...`。
 
 ### 5.2 AI 会话流程
 
 ```text
 BOOT 长按 / 唤醒词
   -> AI Footer 显示 LISTENING...
-  -> AudioService 开始采集音频
-  -> 用户说完
-  -> 上传音频到 Pixel Soul Cloud
+  -> 设备持续感知用户语音输入
+  -> 用户开始说话后采集本轮语音
+  -> 用户说完后结束本轮采集
+  -> 上传语音到 Pixel Soul Cloud
   -> Footer 显示 THINKING...
-  -> 云端返回 display_text / speak_text / audio
+  -> 云端返回 text + audio
   -> Footer 显示 AI 回复文本
   -> AudioService 播放 TTS
-  -> 结束后保持结果或自动收起
+  -> 用户可继续说话、打断、取消或等待自动收起
 ```
 
 ### 5.3 长文本显示策略
@@ -113,19 +115,19 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 | P2 | 水平滚动 |
 | P3 | 根据性能保留滚动或轮播 |
 
-云端应返回两个字段：
+云端返回单一文本字段：
 
 ```json
 {
-  "display_text": "适合底部显示的短文本",
-  "speak_text": "适合语音播报的完整文本"
+  "text": "适合底部显示和语音播报的回复文本"
 }
 ```
 
 推荐限制：
 
-- `display_text`：不超过 40 个中文字符。
-- `speak_text`：不超过 100 个中文字符。
+- `text`：不超过 100 个中文字符。
+
+设备侧不区分 `display_text / speak_text`，Footer 直接显示云端返回的 `text`。
 
 ## 6. 页面需求
 
@@ -211,7 +213,7 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 
 ### 7.2 P0 不包含
 
-- 真实唤醒词检测。
+- 真实唤醒词检测与 VAD 语音采集。
 - 真实云端 AI。
 - 真实音频流 ASR/LLM/TTS。
 - Footer 平滑滚动。
@@ -224,6 +226,5 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 |---|---|
 | P0 | 固件产品壳闭环，AI Footer Mock |
 | P1 | 真实 RTC / SHTC3 / Info 状态，Footer 分段轮播 |
-| P2 | 音频播放、Mic RMS、WakeWordService、Footer 滚动 |
-| P3 | 自研云端 AI 音频流对话 |
-
+| P2 | 音频播放、Mic RMS、WakeWordService / VAD 语音采集、Footer 滚动 |
+| P3 | 自研云端 AI 16000Hz PCM 对话 |

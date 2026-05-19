@@ -30,6 +30,15 @@ class PreAgentRouterTests(unittest.TestCase):
                 self.assertEqual(result.intent_type, "stop")
                 self.assertEqual(result.reason, "cancel_text")
 
+    def test_goodbye_texts_end_session(self) -> None:
+        for text in ["拜拜", "拜拜了", "拜拜啦", "拜拜咯", "拜拜喽", "再见", "结束对话", "退出", "bye", "Goodbye"]:
+            with self.subTest(text=text):
+                result = route_pre_agent_text(text)
+
+                self.assertIs(result.should_call_agent, False)
+                self.assertEqual(result.intent_type, "end_session")
+                self.assertEqual(result.reason, "goodbye_text")
+
     def test_device_action_texts_are_control_only(self) -> None:
         expected = {
             "下一首": "next",
@@ -66,6 +75,7 @@ class PreAgentRouterTests(unittest.TestCase):
         expected = {
             "停下。": ("stop", None),
             "够了！": ("stop", None),
+            "再见。": ("end_session", None),
             "下一首。": ("device_action", "next"),
             "暂停。": ("device_action", "pause"),
         }

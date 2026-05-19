@@ -280,6 +280,7 @@ void app_footer_bar_set_page(app_page_t page)
 {
     s_footer.current_page = page;
 
+    /* 页面切换只更新默认 Footer；AI Footer active 时保留当前对话文本/状态。 */
     if (!s_footer.ready || s_footer.mode != FOOTER_MODE_DEFAULT) {
         return;
     }
@@ -313,7 +314,7 @@ static void footer_set_ai_reply(const char *display_text)
     const char *text = display_text != NULL ? display_text : "";
     const size_t prefix_len = utf8_prefix_len(text, FOOTER_AI_DISPLAY_MAX_BYTES);
 
-    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "AI: %.*s", (int)prefix_len, text);
+    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%.*s", (int)prefix_len, text);
     s_footer.mode = FOOTER_MODE_AI_TEXT_SCROLL;
 
     if (!display_lock(DISPLAY_LOCK_TIMEOUT_MS)) {

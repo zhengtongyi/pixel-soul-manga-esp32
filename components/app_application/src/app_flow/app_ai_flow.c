@@ -4,10 +4,19 @@
 #include "app_event_bus.h"
 #include "app_ui.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static const char *TAG = "app_ai_flow";
+
+#define APP_AI_MIN_UPLOAD_DURATION_MS 500U
+
+static int64_t app_ai_now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
 
 static void post_app_event(app_event_type_t type)
 {
@@ -87,6 +96,11 @@ static void submit_sr_turn_audio(const char *source)
     uint8_t *pcm = NULL;
     size_t pcm_len = 0;
     uint32_t duration_ms = 0;
+    int64_t submit_started_ms = app_ai_now_ms();
+
+    ESP_LOGI(TAG,
+             "submit SR turn begin source=%s",
+             source != NULL ? source : "unknown");
 
     /* SRService 是唯一麦克风 owner；App 侧只取完整 turn 并交给 AIService。 */
     esp_err_t ret = sr_service_take_turn_audio(&pcm, &pcm_len, &duration_ms);
@@ -94,10 +108,31 @@ static void submit_sr_turn_audio(const char *source)
         ESP_LOGW(TAG, "take SR turn audio failed source=%s err=%s",
                  source != NULL ? source : "unknown",
                  esp_err_to_name(ret));
+        if (source != NULL && strcmp(source, "timeout") == 0) {
+            (void)ai_service_deactivate();
+        }
+        return;
+    }
+
+    /* 上传前丢弃极短 turn，优先挡住键盘声这类瞬态误触发。 */
+    if (duration_ms < APP_AI_MIN_UPLOAD_DURATION_MS) {
+        ESP_LOGI(TAG,
+                 "drop short SR turn source=%s duration_ms=%u bytes=%u",
+                 source != NULL ? source : "unknown",
+                 (unsigned)duration_ms,
+                 (unsigned)pcm_len);
+        sr_service_release_turn_audio(pcm);
         return;
     }
 
     ret = ai_service_submit_pcm_turn(pcm, pcm_len, duration_ms);
+    ESP_LOGI(TAG,
+             "submit SR turn source=%s duration_ms=%u bytes=%u ret=%s elapsed_ms=%lld",
+             source != NULL ? source : "unknown",
+             (unsigned)duration_ms,
+             (unsigned)pcm_len,
+             esp_err_to_name(ret),
+             (long long)(app_ai_now_ms() - submit_started_ms));
     sr_service_release_turn_audio(pcm);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "submit SR turn failed source=%s err=%s",
@@ -116,6 +151,21 @@ void app_ai_flow_activate(void)
     if (ai_service_activate() != ESP_OK) {
         show_footer_error("AI Busy");
     }
+}
+
+void app_ai_flow_deactivate(void)
+{
+    /* BOOT 退出要先本地收口 UI/SR，远端 end 由 AIService worker 异步完成。 */
+    (void)sr_service_set_playback_active(false);
+    (void)sr_service_set_ai_state(AI_SERVICE_STATE_IDLE);
+
+    esp_err_t ret = ai_service_deactivate();
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "deactivate AI failed: %s", esp_err_to_name(ret));
+    }
+
+    show_footer_page_hints();
+    app_data_flow_refresh_runtime_status();
 }
 
 void app_ai_flow_on_ai_service_event(ai_service_event_t ai_event)
@@ -218,10 +268,13 @@ void app_ai_flow_handle_event(app_event_type_t type)
         break;
     }
 
-    case APP_EVENT_AI_SPEAKING:
-        show_footer_status("Speaking...", "Speaking...");
+    case APP_EVENT_AI_SPEAKING: {
+        ai_service_snapshot_t snap;
+        ai_service_get_snapshot(&snap);
+        show_footer_reply(snap.last_message);
         app_data_flow_refresh_runtime_status();
         break;
+    }
 
     case APP_EVENT_AI_REPLY_TEXT: {
         ai_service_snapshot_t snap;
@@ -245,6 +298,7 @@ void app_ai_flow_handle_event(app_event_type_t type)
     }
 
     case APP_EVENT_AI_SPEECH_END:
+        ESP_LOGI(TAG, "speech_end event: submit SR turn");
         submit_sr_turn_audio("speech_end");
         break;
 
@@ -264,4 +318,8 @@ void app_ai_flow_handle_event(app_event_type_t type)
     default:
         break;
     }
+}
+
+void app_ai_flow_poll(void)
+{
 }

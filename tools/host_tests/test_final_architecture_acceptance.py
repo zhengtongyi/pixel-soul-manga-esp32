@@ -42,6 +42,9 @@ class FinalArchitectureAcceptanceTests(unittest.TestCase):
             "components/bsp/include/shtc3.h",
             "components/bsp/include/pcf85063.h",
             "components/bsp/include/audio_codec.h",
+            "components/bsp/src/audio",
+            "components/bsp/src/sensor",
+            "components/bsp/src/time",
         ):
             self.assertFalse((REPO_ROOT / path).exists(), path)
 

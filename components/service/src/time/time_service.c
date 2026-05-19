@@ -146,10 +146,7 @@ static void try_restore_time_from_rtc(void)
     const bsp_board_config_t *board_config = bsp_board_get_config();
     i2c_master_bus_handle_t i2c_bus = NULL;
 
-    esp_err_t ret = bsp_i2c_bus_init();
-    if (ret == ESP_OK) {
-        ret = bsp_i2c_bus_get(&i2c_bus);
-    }
+    esp_err_t ret = bsp_i2c_bus_get(&i2c_bus);
     if (ret != ESP_OK || board_config == NULL) {
         ESP_LOGW(TAG, "RTC bus unavailable: %s", esp_err_to_name(ret));
         build_snapshot_from_system_time(TIME_SYNC_SOURCE_NONE);
@@ -158,10 +155,10 @@ static void try_restore_time_from_rtc(void)
 
     const pcf85063_config_t rtc_config = {
         .bus = i2c_bus,
-        .device_address = board_config->pcf85063_addr,
+        .device_address = SERVICE_TIME_PCF85063_I2C_ADDR,
         .scl_speed_hz = board_config->i2c_freq_hz,
         .timeout_ms = board_config->i2c_timeout_ms,
-        .valid_min_year = board_config->time_valid_min_year,
+        .valid_min_year = SERVICE_TIME_VALID_MIN_YEAR,
     };
 
     ret = pcf85063_init(&s_rtc, &rtc_config);

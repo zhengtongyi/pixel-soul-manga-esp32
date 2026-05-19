@@ -29,6 +29,21 @@ _STOP_TEXTS = {
     "stop",
 }
 
+_END_SESSION_TEXTS = {
+    "拜拜",
+    "拜拜了",
+    "拜拜啦",
+    "拜拜咯",
+    "拜拜喽",
+    "再见",
+    "结束对话",
+    "退出",
+    "先这样",
+    "下次聊",
+    "bye",
+    "goodbye",
+}
+
 _DEVICE_ACTION_TEXTS = {
     "上一首": "previous",
     "下一首": "next",
@@ -61,6 +76,14 @@ def route_pre_agent_text(user_text: str) -> PreAgentRouteResult:
 
     normalized_key = route_text.casefold()
     # 英文控制词忽略大小写，中文仍保持原文精确匹配。
+    if normalized_key in _END_SESSION_TEXTS:
+        return PreAgentRouteResult(
+            should_call_agent=False,
+            intent_type="end_session",
+            user_text=normalized,
+            reason="goodbye_text",
+        )
+
     if normalized_key in _STOP_TEXTS:
         return PreAgentRouteResult(
             should_call_agent=False,

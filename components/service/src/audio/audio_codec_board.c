@@ -15,6 +15,7 @@
 #include "esp_log.h"
 #include "es7210_adc.h"
 #include "es8311_codec.h"
+#include "service_config.h"
 
 static const char *TAG = "audio_codec_board";
 
@@ -41,18 +42,9 @@ static void audio_board_load_config(void)
 
     const bsp_board_config_t *board = bsp_board_get_config();
     s_codec_config = (audio_board_codec_config_t){
-        .i2c_port = board->i2c_port,
-        .i2c_scl_io = board->i2c_scl_io,
-        .i2c_sda_io = board->i2c_sda_io,
-        .i2c_freq_hz = board->i2c_freq_hz,
-        .i2s_bclk_io = board->i2s_bclk_io,
-        .i2s_ws_io = board->i2s_ws_io,
-        .i2s_dout_io = board->i2s_dout_io,
-        .i2s_din_io = board->i2s_din_io,
-        .i2s_mclk_io = board->i2s_mclk_io,
         .pa_en_io = board->pa_en_io,
-        .es8311_addr = board->es8311_addr,
-        .es7210_addr = board->es7210_addr,
+        .es8311_addr = SERVICE_AUDIO_ES8311_ADDR,
+        .es7210_addr = SERVICE_AUDIO_ES7210_ADDR,
     };
     s_config_ready = true;
 }
@@ -94,22 +86,10 @@ esp_err_t audio_board_bus_init(audio_board_bus_t *bus)
     audio_board_load_config();
     *bus = (audio_board_bus_t){0};
 
-    ESP_RETURN_ON_ERROR(bsp_i2c_bus_init(), TAG, "shared I2C init failed");
     ESP_RETURN_ON_ERROR(bsp_i2c_bus_get(&bus->i2c_bus), TAG, "shared I2C not ready");
-
-    esp_err_t ret = bsp_i2s_bus_init();
-    if (ret != ESP_OK) {
-        bus->i2c_bus = NULL;
-        return ret;
-    }
     ESP_RETURN_ON_ERROR(bsp_i2s_bus_get(&bus->i2s), TAG, "shared I2S not ready");
 
-    ESP_LOGI(TAG, "audio bus ready i2c_port=%d i2s_bclk=%d ws=%d dout=%d din=%d",
-             s_codec_config.i2c_port,
-             s_codec_config.i2s_bclk_io,
-             s_codec_config.i2s_ws_io,
-             s_codec_config.i2s_dout_io,
-             s_codec_config.i2s_din_io);
+    ESP_LOGI(TAG, "audio bus ready");
     return ESP_OK;
 }
 
@@ -232,12 +212,14 @@ esp_err_t audio_board_dac_init(const audio_board_bus_t *bus,
         goto fail;
     }
 
+    /* MCLK 是板级布线信息，Service 只在挂载 codec 时读取 BSP 配置。 */
+    const bsp_board_config_t *board = bsp_board_get_config();
     es8311_codec_cfg_t es8311_config = {
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
         .ctrl_if = s_dac_ctrl_if,
         .gpio_if = s_audio_gpio_if,
         .pa_pin = s_codec_config.pa_en_io,
-        .use_mclk = (s_codec_config.i2s_mclk_io != GPIO_NUM_NC),
+        .use_mclk = (board->i2s_mclk_io != GPIO_NUM_NC),
     };
 
     s_dac_codec_if = es8311_codec_new(&es8311_config);

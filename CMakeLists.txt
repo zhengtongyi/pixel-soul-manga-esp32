@@ -20,6 +20,34 @@ if(TEST_SR_SERVICE_SMOKE_ENABLED)
     add_compile_definitions(TEST_SR_SERVICE_SMOKE_ENABLED=1)
 endif()
 
+if(TEST_SENSOR_SERVICE_SMOKE_ENABLED)
+    add_compile_definitions(TEST_SENSOR_SERVICE_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_TIME_SERVICE_SMOKE_ENABLED)
+    add_compile_definitions(TEST_TIME_SERVICE_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_AUDIO_SERVICE_SMOKE_ENABLED)
+    add_compile_definitions(TEST_AUDIO_SERVICE_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_AUDIO_AEC_TDM_SMOKE_ENABLED)
+    add_compile_definitions(TEST_AUDIO_AEC_TDM_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_BUTTON_SERVICE_SMOKE_ENABLED)
+    add_compile_definitions(TEST_BUTTON_SERVICE_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_NETWORK_SERVICE_SMOKE_ENABLED)
+    add_compile_definitions(TEST_NETWORK_SERVICE_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_CLOUD_PROTOCOL_ENABLED)
+    add_compile_definitions(TEST_CLOUD_PROTOCOL_ENABLED=1)
+endif()
+
 if(DEFINED TEST_WS_CLIENT_SMOKE_URI)
     add_compile_definitions(TEST_WS_CLIENT_SMOKE_URI="${TEST_WS_CLIENT_SMOKE_URI}")
 endif()

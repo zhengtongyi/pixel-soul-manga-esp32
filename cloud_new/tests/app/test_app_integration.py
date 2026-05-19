@@ -20,7 +20,7 @@ TURN_ID = "turn_app_1"
 class AppIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_cold_start_warmup_sends_wake_greeting_chunk(self) -> None:
         asr = FakeAsrClient(transcript="unused")
-        agent = FakeAgentClient(deltas=["hello."])
+        agent = FakeAgentClient(deltas=["你好设备。"])
         tts = FakeTtsClient()
         ws = FakeGatewayWebSocket([connect_payload()])
         gateway = create_gateway(asr_client=asr, agent_client=agent, tts_client=tts)
@@ -34,7 +34,7 @@ class AppIntegrationTests(unittest.IsolatedAsyncioTestCase):
         chunks = [payload for payload in ws.sent_json if payload.get("type") == "audio_chunk"]
         self.assertEqual(len(chunks), 1)
         self.assertEqual(chunks[0]["kind"], "wake_greeting")
-        self.assertEqual(tts.requests[0].text, "hello.")
+        self.assertEqual(tts.requests[0].text, "你好设备")
         self.assertEqual(asr.requests, [])
         self.assertNotIn("agent_session_key", repr(ws.sent_json))
 

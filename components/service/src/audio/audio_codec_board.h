@@ -14,15 +14,6 @@ extern "C" {
 #endif
 
 typedef struct {
-    i2c_port_num_t i2c_port;
-    gpio_num_t i2c_scl_io;
-    gpio_num_t i2c_sda_io;
-    uint32_t i2c_freq_hz;
-    gpio_num_t i2s_bclk_io;
-    gpio_num_t i2s_ws_io;
-    gpio_num_t i2s_dout_io;
-    gpio_num_t i2s_din_io;
-    gpio_num_t i2s_mclk_io;
     gpio_num_t pa_en_io;
     uint8_t es8311_addr;
     uint8_t es7210_addr;

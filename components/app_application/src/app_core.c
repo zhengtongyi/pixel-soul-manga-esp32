@@ -153,10 +153,12 @@ esp_err_t app_core_start(void)
         app_event_t event;
 
         if (!app_event_bus_receive(&event, 1000)) {
+            app_ai_flow_poll();
             continue;
         }
 
         dispatch_event(&event);
+        app_ai_flow_poll();
     }
 
     return ESP_OK;

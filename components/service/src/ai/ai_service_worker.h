@@ -24,6 +24,8 @@ extern "C" {
 #define AI_SERVICE_WORKER_PRIORITY        5U
 #define AI_SERVICE_RECONNECT_MAX_ATTEMPTS 3U
 #define AI_SERVICE_WAKE_TAIL_GUARD_MS     200U
+#define AI_SERVICE_RECV_POLL_TIMEOUT_MS   250U
+#define AI_SERVICE_RECV_WATCHDOG_REASON   "device_recv_watchdog_timeout"
 
 #define AI_SERVICE_FLOW_DONE          ((esp_err_t)0x7101)
 #define AI_SERVICE_RECONNECT_REQUIRED ((esp_err_t)0x7102)
@@ -52,7 +54,7 @@ typedef struct {
     TaskHandle_t worker;
     SemaphoreHandle_t lock;
     ws_client_t *client;
-    uint32_t thinking_timeout_ms;
+    uint32_t recv_watchdog_timeout_ms;
     uint32_t session_counter;
     uint32_t turn_counter;
     uint32_t generation;
@@ -92,6 +94,7 @@ bool ai_service_turn_matches_required(const char *turn_id);
 bool ai_service_is_current_active(uint32_t generation);
 bool ai_service_can_submit_turn(ai_service_state_t *state, bool *active);
 bool ai_service_can_report_flow_error(void);
+uint32_t ai_service_current_generation(void);
 bool ai_service_update_audio_chunk(uint32_t generation,
                                    const char *session_id,
                                    const char *turn_id,

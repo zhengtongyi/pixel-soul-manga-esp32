@@ -6,7 +6,7 @@ import json
 import os
 import socket
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from cloud_new.app.server import WebSocketTransport
 from cloud_new.tests.recording import ScenarioRecorder, now_ms
@@ -95,6 +95,28 @@ class WebSocketTransportTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(connection.sent, [b"\x00\x01"])
 
+    async def test_recv_json_closed_websocket_raises_eof(self) -> None:
+        class ClosedWebSocket(Exception):
+            pass
+
+        connection = ClosedRecvConnection(ClosedWebSocket("closed"))
+        transport = WebSocketTransport(connection)
+
+        with patch("cloud_new.app.server.WebSocketConnectionClosed", ClosedWebSocket):
+            with self.assertRaises(EOFError):
+                await transport.recv_json()
+
+    async def test_send_json_closed_websocket_raises_connection_error(self) -> None:
+        class ClosedWebSocket(Exception):
+            pass
+
+        connection = ClosedSendConnection(ClosedWebSocket("closed"))
+        transport = WebSocketTransport(connection)
+
+        with patch("cloud_new.app.server.WebSocketConnectionClosed", ClosedWebSocket):
+            with self.assertRaises(ConnectionError):
+                await transport.send_json({"type": "event"})
+
 
 @unittest.skipUnless(websockets is not None, "websockets is required for server E2E tests")
 class WebSocketServerE2ETests(unittest.IsolatedAsyncioTestCase):
@@ -177,6 +199,12 @@ class WebSocketServerE2ETests(unittest.IsolatedAsyncioTestCase):
 
 
 class ServerMainTests(unittest.TestCase):
+    def test_default_idle_timeout_is_60_seconds(self) -> None:
+        from cloud_new.app.server import _idle_timeout_from_env
+
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(_idle_timeout_from_env(), 60.0)
+
     def test_main_does_not_start_server_when_gateway_creation_fails(self) -> None:
         from cloud_new.app.server import main
 
@@ -188,6 +216,20 @@ class ServerMainTests(unittest.TestCase):
                 main()
 
         run_server.assert_not_called()
+
+    def test_main_passes_idle_timeout_env_to_gateway_factory(self) -> None:
+        from cloud_new.app.server import main
+
+        gateway = object()
+        with (
+            patch.dict(os.environ, {"CLOUD_NEW_IDLE_TIMEOUT_S": "12.5"}, clear=False),
+            patch("cloud_new.app.server.create_gateway_from_config_files", return_value=gateway) as create_gateway,
+            patch("cloud_new.app.server.run_server", new_callable=AsyncMock, side_effect=RuntimeError("stop")),
+        ):
+            with self.assertRaises(RuntimeError):
+                main()
+
+        create_gateway.assert_called_once_with(idle_timeout_s=12.5)
 
 
 class FakeConnection:
@@ -206,6 +248,24 @@ class FakeConnection:
 
     async def close(self) -> None:
         self.closed = True
+
+
+class ClosedRecvConnection(FakeConnection):
+    def __init__(self, exc: Exception) -> None:
+        super().__init__([])
+        self.exc = exc
+
+    async def recv(self) -> object:
+        raise self.exc
+
+
+class ClosedSendConnection(FakeConnection):
+    def __init__(self, exc: Exception) -> None:
+        super().__init__([])
+        self.exc = exc
+
+    async def send(self, payload: object) -> None:
+        raise self.exc
 
 
 def error_codes(connection: FakeConnection) -> list[object]:

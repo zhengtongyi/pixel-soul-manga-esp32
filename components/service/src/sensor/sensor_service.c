@@ -133,10 +133,7 @@ esp_err_t sensor_service_init(sensor_service_update_cb_t update_cb, void *ctx)
     const bsp_board_config_t *board_config = bsp_board_get_config();
     i2c_master_bus_handle_t i2c_bus = NULL;
 
-    esp_err_t ret = bsp_i2c_bus_init();
-    if (ret == ESP_OK) {
-        ret = bsp_i2c_bus_get(&i2c_bus);
-    }
+    esp_err_t ret = bsp_i2c_bus_get(&i2c_bus);
     if (ret != ESP_OK || board_config == NULL) {
         ESP_LOGW(TAG, "SHTC3 bus unavailable: %s", esp_err_to_name(ret));
         sensor_set_unavailable(SENSOR_STATUS_NOT_FOUND);
@@ -147,10 +144,10 @@ esp_err_t sensor_service_init(sensor_service_update_cb_t update_cb, void *ctx)
 
     const shtc3_config_t shtc3_config = {
         .bus = i2c_bus,
-        .device_address = board_config->shtc3_addr,
+        .device_address = SERVICE_SENSOR_SHTC3_I2C_ADDR,
         .scl_speed_hz = board_config->i2c_freq_hz,
         .timeout_ms = board_config->i2c_timeout_ms,
-        .temperature_offset_c = board_config->shtc3_temp_offset_c,
+        .temperature_offset_c = SERVICE_SENSOR_SHTC3_TEMP_OFFSET_C,
     };
 
     ret = shtc3_init(&s_shtc3, &shtc3_config);

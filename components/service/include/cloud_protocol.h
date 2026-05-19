@@ -117,6 +117,7 @@ esp_err_t cloud_protocol_build_cancel(char *buf,
 esp_err_t cloud_protocol_build_end(char *buf,
                                    size_t buf_size,
                                    const char *session_id,
+                                   const char *reason,
                                    const char *trace_id,
                                    size_t *out_len);
 

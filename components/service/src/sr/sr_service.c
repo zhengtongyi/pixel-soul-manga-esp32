@@ -37,6 +37,10 @@ static const char *TAG = "sr_service";
 #define SR_SERVICE_DETECT_TASK_STACK_BYTES 4096U
 #define SR_SERVICE_TASK_PRIORITY           5U
 #define SR_SERVICE_READ_TIMEOUT_MS         100U
+#define SR_SERVICE_AFE_VAD_MIN_SPEECH_MS   256
+#define SR_SERVICE_AFE_VAD_MIN_NOISE_MS    800
+#define SR_SERVICE_AFE_VAD_DELAY_MS        256
+#define SR_SERVICE_MIC_GAIN_DB             27.0f
 
 typedef struct {
     sr_service_config_t config;
@@ -61,9 +65,11 @@ typedef struct {
     uint32_t speech_ms;
     uint32_t silence_ms;
     uint32_t interrupt_ms;
+    int64_t last_vad_log_ms;
     bool wake_suppress_wait_silence;
     bool playback_active;
     bool started;
+    audio_input_token_t input_token;
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
     srmodel_list_t *models;
@@ -254,22 +260,22 @@ static esp_err_t start_audio_input_if_needed_locked(void)
     }
 
     audio_input_config_t input = {
-        .owner = AUDIO_INPUT_OWNER_SR,
         .sample_rate_hz = SR_SERVICE_SAMPLE_RATE_HZ,
-        .channel_count = SR_SERVICE_CHANNEL_COUNT,
+        .channel_count = SR_SERVICE_INPUT_CHANNEL_COUNT,
         .bits_per_sample = SR_SERVICE_BITS_PER_SAMPLE,
         .frame_samples = SR_SERVICE_FRAME_SAMPLES,
-        .mic_select = AUDIO_SERVICE_DEFAULT_MIC_SELECT,
-        .mic_gain_db = AUDIO_SERVICE_DEFAULT_MIC_GAIN_DB,
+        .mic_select = AUDIO_SERVICE_SR_AEC_MIC_SELECT,
+        .mic_gain_db = SR_SERVICE_MIC_GAIN_DB,
     };
 
-    return audio_service_start_input(&input);
+    return audio_service_start_input(&input, &s_sr.input_token);
 }
 
 static void stop_audio_input_if_needed(void)
 {
-    if (s_sr.config.enable_wake_word || s_sr.config.enable_vad) {
-        (void)audio_service_stop_input(AUDIO_INPUT_OWNER_SR);
+    if ((s_sr.config.enable_wake_word || s_sr.config.enable_vad) &&
+        s_sr.input_token != AUDIO_SERVICE_TOKEN_NONE) {
+        (void)audio_service_stop_input(&s_sr.input_token);
     }
 }
 
@@ -430,12 +436,18 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
 
 static bool should_use_interrupt_path_locked(void)
 {
+    /*
+     * 现阶段先关闭播放中抢话路径：实测 wake greeting/TTS 播放会被官方 VAD
+     * 报成 speech，若在 guard 内触发 interrupt，会把 AIService 带入 cancel/error。
+     * 后续确认 AEC/ref 稳定后，再单独打开 barge-in 策略。
+     */
     return false;
 }
 
 static bool should_accept_vad_turn_locked(void)
 {
-    return s_sr.ai_state == AI_SERVICE_STATE_LISTENING;
+    return s_sr.ai_state == AI_SERVICE_STATE_LISTENING ||
+           should_use_interrupt_path_locked();
 }
 
 static esp_err_t finish_on_limits_locked(int64_t now_ms, sr_service_event_t *event)
@@ -459,6 +471,35 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY process_vad_locked(bool speech,
                                                               size_t bytes,
                                                               uint32_t frame_ms,
                                                               sr_service_event_t *event);
+
+static void log_vad_trace_locked(bool speech, uint32_t frame_ms, const char *stage)
+{
+    int64_t now_ms = sr_now_ms();
+
+    if (!should_accept_vad_turn_locked() && !s_sr.snapshot.speech_active) {
+        return;
+    }
+    if (!speech && !s_sr.snapshot.speech_active &&
+        now_ms - s_sr.last_vad_log_ms < 1000) {
+        return;
+    }
+    if (speech || s_sr.snapshot.speech_active ||
+        now_ms - s_sr.last_vad_log_ms >= 1000) {
+        s_sr.last_vad_log_ms = now_ms;
+        ESP_LOGI(TAG,
+                 "vad trace stage=%s speech=%d frame_ms=%u rms=%lu peak=%d speech_ms=%u silence_ms=%u active=%d ai=%d guard=%d",
+                 stage,
+                 speech ? 1 : 0,
+                 (unsigned)frame_ms,
+                 (unsigned long)s_sr.snapshot.rms,
+                 (int)s_sr.snapshot.peak,
+                 (unsigned)s_sr.speech_ms,
+                 (unsigned)s_sr.silence_ms,
+                 s_sr.snapshot.speech_active ? 1 : 0,
+                 (int)s_sr.ai_state,
+                 s_sr.snapshot.playback_guard ? 1 : 0);
+    }
+}
 
 static void SR_SERVICE_ESP_SR_ONLY process_detect_event(sr_service_event_t event)
 {
@@ -504,16 +545,38 @@ static esp_err_t sr_backend_init_locked(void)
         return ESP_ERR_NOT_FOUND;
     }
 
-    afe_cfg = afe_config_init("M", s_sr.models, AFE_TYPE_SR, AFE_MODE_HIGH_PERF);
+    afe_cfg = afe_config_init(SR_SERVICE_AFE_INPUT_FORMAT,
+                              s_sr.models,
+                              AFE_TYPE_FD,
+                              AFE_MODE_HIGH_PERF);
     if (afe_cfg == NULL) {
         ESP_LOGE(TAG, "afe_config_init failed");
         return ESP_FAIL;
     }
 
+    afe_cfg->aec_init = true;
+    afe_cfg->aec_mode = AEC_MODE_FD_LOW_COST;
+    afe_cfg->aec_filter_length = 4;
+    afe_cfg->aec_nlp_level = AEC_NLP_LEVEL_AGGR;
+    afe_cfg->se_init = true;
+    afe_cfg->ns_init = true;
     afe_cfg->wakenet_init = s_sr.config.enable_wake_word;
     afe_cfg->wakenet_model_name = s_sr.config.enable_wake_word ?
         (char *)s_sr.config.wakenet_model_name : NULL;
+    afe_cfg->wakenet_mode = DET_MODE_2CH_90;
     afe_cfg->vad_init = s_sr.config.enable_vad;
+    /*
+     * VAD 的主要去抖交给 ESP-SR。SRService 只保留很薄的状态确认层，
+     * 避免键盘声/短噪声直接触发上传，同时用 pre-roll 补回句首。
+     */
+    afe_cfg->vad_mode = VAD_MODE_2;
+    afe_cfg->vad_min_speech_ms = SR_SERVICE_AFE_VAD_MIN_SPEECH_MS;
+    afe_cfg->vad_min_noise_ms = SR_SERVICE_AFE_VAD_MIN_NOISE_MS;
+    afe_cfg->vad_delay_ms = SR_SERVICE_AFE_VAD_DELAY_MS;
+    afe_cfg->agc_init = false;
+    afe_cfg->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
+    afe_cfg->fixed_output_channel = false;
+    afe_cfg->output_playback_channel = false;
     afe_cfg = afe_config_check(afe_cfg);
     if (afe_cfg == NULL) {
         ESP_LOGE(TAG, "afe_config_check failed");
@@ -543,12 +606,25 @@ static esp_err_t sr_backend_init_locked(void)
         return ESP_FAIL;
     }
 
+    if ((uint32_t)feed_channels != SR_SERVICE_INPUT_CHANNEL_COUNT) {
+        ESP_LOGE(TAG, "unexpected AFE feed channels=%d expected=%u",
+                 feed_channels,
+                 (unsigned)SR_SERVICE_INPUT_CHANNEL_COUNT);
+        return ESP_FAIL;
+    }
+
     s_sr.feed_bytes = (size_t)feed_chunksize * (size_t)feed_channels * sizeof(int16_t);
     s_sr.feed_buf = malloc(s_sr.feed_bytes);
     if (s_sr.feed_buf == NULL) {
         return ESP_ERR_NO_MEM;
     }
 
+    ESP_LOGI(TAG,
+             "ESP-SR AFE input=%s type=FD aec=FD_LOW_COST chunk=%d channels=%d bytes=%u",
+             SR_SERVICE_AFE_INPUT_FORMAT,
+             feed_chunksize,
+             feed_channels,
+             (unsigned)s_sr.feed_bytes);
     s_sr.afe_handle->print_pipeline(s_sr.afe_data);
     return ESP_OK;
 }
@@ -576,7 +652,8 @@ static void sr_feed_task(void *arg)
     (void)arg;
 
     while (!s_sr.stop_requested) {
-        int read_ret = audio_service_read_input(s_sr.feed_buf,
+        int read_ret = audio_service_read_input(s_sr.input_token,
+                                                s_sr.feed_buf,
                                                 s_sr.feed_bytes,
                                                 SR_SERVICE_READ_TIMEOUT_MS);
         if (read_ret < 0) {
@@ -780,23 +857,17 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY process_vad_locked(bool speech,
         s_sr.snapshot.current_duration_ms = 0;
         return ESP_OK;
     }
-    if (s_sr.ai_state == AI_SERVICE_STATE_SPEAKING ||
-        s_sr.playback_active ||
-        s_sr.snapshot.playback_guard) {
-        /* 单麦克风阶段先压掉播放回声，避免设备自己的 TTS 被当成用户抢话。 */
-        s_sr.speech_ms = 0;
-        s_sr.silence_ms = 0;
-        s_sr.interrupt_ms = 0;
-        s_sr.turn_size = 0;
-        s_sr.snapshot.speech_active = false;
-        s_sr.snapshot.current_bytes = 0;
-        s_sr.snapshot.current_duration_ms = 0;
-        return ESP_OK;
-    }
-
     write_pre_roll_locked(pcm, bytes);
+    log_vad_trace_locked(speech, frame_ms, "raw");
 
     was_active = s_sr.snapshot.speech_active;
+    if (speech && !was_active &&
+        s_sr.config.speech_start_min_rms > 0 &&
+        s_sr.snapshot.rms < s_sr.config.speech_start_min_rms) {
+        /* VAD 偶尔会把键盘等瞬态噪声判成人声；起始阶段先用 RMS 做轻量门限。 */
+        speech = false;
+        log_vad_trace_locked(speech, frame_ms, "rms_gate");
+    }
 
     if (speech) {
         s_sr.silence_ms = 0;
@@ -871,6 +942,7 @@ void sr_service_config_init_defaults(sr_service_config_t *config)
         .speech_start_window_ms = SR_SERVICE_SPEECH_START_WINDOW_MS,
         .silence_end_window_ms = SR_SERVICE_SILENCE_END_WINDOW_MS,
         .interrupt_confirm_ms = SR_SERVICE_INTERRUPT_CONFIRM_MS,
+        .speech_start_min_rms = SR_SERVICE_SPEECH_START_MIN_RMS,
         .max_record_ms = SR_SERVICE_MAX_RECORD_MS,
         .max_bytes = SR_SERVICE_MAX_AUDIO_BYTES,
         .pre_roll_ms = SR_SERVICE_PRE_ROLL_MS,
@@ -898,6 +970,8 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
         resolve_u32(resolved.silence_end_window_ms, SR_SERVICE_SILENCE_END_WINDOW_MS);
     resolved.interrupt_confirm_ms =
         resolve_u32(resolved.interrupt_confirm_ms, SR_SERVICE_INTERRUPT_CONFIRM_MS);
+    resolved.speech_start_min_rms =
+        resolve_u32(resolved.speech_start_min_rms, SR_SERVICE_SPEECH_START_MIN_RMS);
     resolved.max_record_ms = resolve_u32(resolved.max_record_ms, SR_SERVICE_MAX_RECORD_MS);
     resolved.max_bytes = resolve_u32(resolved.max_bytes, SR_SERVICE_MAX_AUDIO_BYTES);
     resolved.pre_roll_ms = resolve_u32(resolved.pre_roll_ms, SR_SERVICE_PRE_ROLL_MS);
@@ -1049,6 +1123,12 @@ esp_err_t sr_service_set_ai_state(ai_service_state_t state)
                state == AI_SERVICE_STATE_LISTENING ||
                state == AI_SERVICE_STATE_ERROR) {
         s_sr.playback_active = false;
+        if (state == AI_SERVICE_STATE_LISTENING) {
+            /* 进入可对话状态后清掉唤醒尾音抑制，避免 hello 播放结束后继续挡住首轮 VAD。 */
+            s_sr.wake_suppress_until_ms = 0;
+            s_sr.wake_suppress_silence_ms = 0;
+            s_sr.wake_suppress_wait_silence = false;
+        }
         if (s_sr.guard_until_ms <= 0 || now_ms >= s_sr.guard_until_ms) {
             s_sr.snapshot.playback_guard = false;
             s_sr.guard_until_ms = 0;

@@ -264,6 +264,16 @@ bool ai_service_can_report_flow_error(void)
     return can_report;
 }
 
+uint32_t ai_service_current_generation(void)
+{
+    uint32_t generation;
+
+    ai_service_lock();
+    generation = s_ai.generation;
+    ai_service_unlock();
+    return generation;
+}
+
 void ai_service_begin_activate(uint32_t *generation)
 {
     ai_service_lock();
@@ -395,7 +405,15 @@ static esp_err_t post_command(ai_command_t *cmd)
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (xQueueSend(s_ai.queue, cmd, pdMS_TO_TICKS(50)) != pdTRUE) {
+    /* 取消/结束必须抢在普通 turn 前面，保证按键退出优先响应。 */
+    BaseType_t sent;
+    if (cmd->type == AI_CMD_CANCEL || cmd->type == AI_CMD_END) {
+        sent = xQueueSendToFront(s_ai.queue, cmd, pdMS_TO_TICKS(50));
+    } else {
+        sent = xQueueSend(s_ai.queue, cmd, pdMS_TO_TICKS(50));
+    }
+
+    if (sent != pdTRUE) {
         ai_service_free_command(cmd);
         return ESP_ERR_TIMEOUT;
     }
@@ -403,13 +421,13 @@ static esp_err_t post_command(ai_command_t *cmd)
     return ESP_OK;
 }
 
-static uint32_t resolve_thinking_timeout_ms(uint32_t configured_ms)
+static uint32_t resolve_recv_watchdog_timeout_ms(uint32_t configured_ms)
 {
     if (configured_ms == 0) {
-        return AI_SERVICE_DEFAULT_THINKING_TIMEOUT_MS;
+        return AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS;
     }
-    if (configured_ms > AI_SERVICE_MAX_THINKING_TIMEOUT_MS) {
-        return AI_SERVICE_MAX_THINKING_TIMEOUT_MS;
+    if (configured_ms > AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS) {
+        return AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS;
     }
     return configured_ms;
 }
@@ -423,7 +441,7 @@ void ai_service_config_init_defaults(ai_service_config_t *config)
     *config = (ai_service_config_t){
         .cloud_uri = AI_SERVICE_CLOUD_URI,
         .device_id = AI_SERVICE_DEVICE_ID,
-        .thinking_timeout_ms = AI_SERVICE_DEFAULT_THINKING_TIMEOUT_MS,
+        .recv_watchdog_timeout_ms = AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS,
     };
 }
 
@@ -443,7 +461,7 @@ esp_err_t ai_service_init(const ai_service_config_t *config)
     memset(&s_ai, 0, sizeof(s_ai));
     ai_service_copy_text(s_ai.cloud_uri, sizeof(s_ai.cloud_uri), config->cloud_uri);
     make_device_id(s_ai.device_id, sizeof(s_ai.device_id), config->device_id);
-    s_ai.thinking_timeout_ms = resolve_thinking_timeout_ms(config->thinking_timeout_ms);
+    s_ai.recv_watchdog_timeout_ms = resolve_recv_watchdog_timeout_ms(config->recv_watchdog_timeout_ms);
     s_ai.event_cb = config->event_cb;
     s_ai.event_ctx = config->event_ctx;
 
@@ -501,7 +519,16 @@ esp_err_t ai_service_activate(void)
 
 esp_err_t ai_service_deactivate(void)
 {
-    return ai_service_end();
+    esp_err_t ret = ai_service_end();
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    /* 本地先进入 inactive IDLE，旧 generation 的云端迟到结果会被丢弃。 */
+    ai_service_begin_cancel();
+    ai_service_clear_turn_reply();
+    ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
+    return ESP_OK;
 }
 
 esp_err_t ai_service_cancel(void)
@@ -532,6 +559,9 @@ esp_err_t ai_service_submit_pcm_turn(const void *pcm, size_t pcm_len, uint32_t d
 
     if (pcm == NULL || pcm_len == 0) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (pcm_len > AI_SERVICE_MAX_UPLOAD_PCM_BYTES) {
+        return ESP_ERR_INVALID_SIZE;
     }
 
     cmd.pcm = malloc(pcm_len);

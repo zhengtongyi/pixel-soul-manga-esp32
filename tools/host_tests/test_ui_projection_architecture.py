@@ -1,4 +1,5 @@
 import pathlib
+import re
 import unittest
 
 
@@ -7,6 +8,24 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 def read_text(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+
+def function_body(source: str, name: str) -> str:
+    match = re.search(rf"(?:static\s+)?[\w\s\*]+ {name}\([^)]*\)\s*\{{", source)
+    if match is None:
+        raise AssertionError(f"missing function {name}")
+
+    depth = 0
+    for index in range(match.end() - 1, len(source)):
+        char = source[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return source[match.start():index + 1]
+
+    raise AssertionError(f"unterminated function {name}")
 
 
 class UiProjectionArchitectureTests(unittest.TestCase):
@@ -83,12 +102,33 @@ class UiProjectionArchitectureTests(unittest.TestCase):
 
     def test_ai_flow_projects_footer_model(self) -> None:
         ai_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")
+        footer_bar = read_text("components/app_application/src/app_ui/app_footer_bar.c")
         app_cmake = read_text("components/app_application/CMakeLists.txt")
 
         self.assertIn("app_footer_model_t", ai_flow)
         self.assertIn("app_ui_set_footer_model", ai_flow)
         self.assertNotIn("app_chat_overlay_controller_", ai_flow)
         self.assertNotIn("app_chat_overlay_event.c", app_cmake)
+        self.assertNotIn('show_footer_status("Speaking..."', ai_flow)
+        self.assertNotIn('"AI: %.*s"', footer_bar)
+
+    def test_page_switch_does_not_override_active_ai_footer(self) -> None:
+        page_manager = read_text("components/app_application/src/app_page_manager.c")
+        footer_bar = read_text("components/app_application/src/app_ui/app_footer_bar.c")
+
+        switch_body = function_body(page_manager, "switch_to_page")
+        refresh_body = function_body(page_manager, "app_page_manager_refresh")
+        footer_set_page_body = function_body(footer_bar, "app_footer_bar_set_page")
+
+        self.assertIn("app_ui_show_page(page)", switch_body)
+        self.assertIn("app_footer_bar_set_page(page)", switch_body)
+        self.assertIn("app_ui_show_page(s_current_page)", refresh_body)
+        self.assertNotIn("app_footer_bar_set_page", refresh_body)
+
+        self.assertIn("s_footer.current_page = page", footer_set_page_body)
+        self.assertIn("s_footer.mode != FOOTER_MODE_DEFAULT", footer_set_page_body)
+        self.assertIn("return;", footer_set_page_body)
+        self.assertIn("footer_render_default_locked", footer_set_page_body)
 
     def test_info_model_includes_runtime_ai_sr_mic_status(self) -> None:
         view_models = read_text("components/app_application/include/app_view_models.h")

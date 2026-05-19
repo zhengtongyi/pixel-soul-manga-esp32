@@ -142,6 +142,8 @@ static bool audio_codec_input_config_valid(const audio_codec_input_config_t *con
     return config != NULL &&
            config->sample_rate > 0 &&
            config->channels > 0 &&
+           config->channels <= 4 &&
+           ((config->channels % 2) == 0 || config->channels == 1) &&
            config->bits_per_sample > 0 &&
            config->frame_samples > 0 &&
            (config->mic_select == 0 || (config->mic_select & ~((uint8_t)0x0f)) == 0);

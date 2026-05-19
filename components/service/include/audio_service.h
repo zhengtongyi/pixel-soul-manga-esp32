@@ -14,8 +14,9 @@ extern "C" {
 #define AUDIO_SERVICE_DEFAULT_CHANNEL_COUNT       1U
 #define AUDIO_SERVICE_DEFAULT_BITS_PER_SAMPLE     16U
 #define AUDIO_SERVICE_DEFAULT_FRAME_SAMPLES       512U
-#define AUDIO_SERVICE_DEFAULT_VOLUME              70
+#define AUDIO_SERVICE_DEFAULT_VOLUME              60
 #define AUDIO_SERVICE_DEFAULT_MIC_SELECT          0x01U
+#define AUDIO_SERVICE_SR_AEC_MIC_SELECT           0x07U
 #define AUDIO_SERVICE_DEFAULT_MIC_GAIN_DB         24.0f
 
 typedef enum {
@@ -26,18 +27,10 @@ typedef enum {
     AUDIO_STATE_ERROR,
 } audio_state_t;
 
-typedef enum {
-    AUDIO_INPUT_OWNER_NONE = 0,
-    AUDIO_INPUT_OWNER_SR,
-    AUDIO_INPUT_OWNER_TEST,
-} audio_input_owner_t;
+typedef uint32_t audio_input_token_t;
+typedef uint32_t audio_output_token_t;
 
-typedef enum {
-    AUDIO_OUTPUT_OWNER_NONE = 0,
-    AUDIO_OUTPUT_OWNER_AI,
-    AUDIO_OUTPUT_OWNER_APP,
-    AUDIO_OUTPUT_OWNER_TEST,
-} audio_output_owner_t;
+#define AUDIO_SERVICE_TOKEN_NONE 0U
 
 typedef enum {
     AUDIO_EVENT_NONE = 0,
@@ -50,7 +43,6 @@ typedef enum {
 } audio_event_t;
 
 typedef struct {
-    audio_input_owner_t owner;
     uint32_t sample_rate_hz;
     uint8_t channel_count;
     uint8_t bits_per_sample;
@@ -60,7 +52,6 @@ typedef struct {
 } audio_input_config_t;
 
 typedef struct {
-    audio_output_owner_t owner;
     uint32_t sample_rate_hz;
     uint8_t channel_count;
     uint8_t bits_per_sample;
@@ -72,8 +63,8 @@ typedef struct {
     audio_event_t last_event;
     esp_err_t last_error;
 
-    audio_input_owner_t input_owner;
-    audio_output_owner_t output_owner;
+    bool input_active;
+    bool output_active;
 
     size_t input_bytes;
     size_t output_bytes;
@@ -94,14 +85,22 @@ bool audio_service_is_output_active(void);
 bool audio_service_is_full_duplex(void);
 bool audio_service_is_busy(void);
 
-esp_err_t audio_service_start_input(const audio_input_config_t *config);
-int audio_service_read_input(void *buffer, size_t size, uint32_t timeout_ms);
-esp_err_t audio_service_stop_input(audio_input_owner_t owner);
+esp_err_t audio_service_start_input(const audio_input_config_t *config,
+                                    audio_input_token_t *out_token);
+int audio_service_read_input(audio_input_token_t token,
+                             void *buffer,
+                             size_t size,
+                             uint32_t timeout_ms);
+esp_err_t audio_service_stop_input(audio_input_token_t *token);
 
-esp_err_t audio_service_start_output(const audio_output_config_t *config);
-int audio_service_write_output(const void *data, size_t size, uint32_t timeout_ms);
-esp_err_t audio_service_stop_output(audio_output_owner_t owner);
-esp_err_t audio_service_set_volume(int volume);
+esp_err_t audio_service_start_output(const audio_output_config_t *config,
+                                     audio_output_token_t *out_token);
+int audio_service_write_output(audio_output_token_t token,
+                               const void *data,
+                               size_t size,
+                               uint32_t timeout_ms);
+esp_err_t audio_service_stop_output(audio_output_token_t *token);
+esp_err_t audio_service_set_volume(audio_output_token_t token, int volume);
 
 #ifdef __cplusplus
 }

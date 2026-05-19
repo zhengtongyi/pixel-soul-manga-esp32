@@ -2,7 +2,7 @@
 
 import asyncio
 import unittest
-from typing import Callable
+from collections.abc import Callable
 
 from cloud_new.app import DeviceAudioConfig, DeviceAudioStreamConfig, DeviceSession
 from cloud_new.pipeline import AudioTurnInput, PipelineAudioChunk, PipelineError, derive_agent_session_key
@@ -154,6 +154,29 @@ class DeviceSessionAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(control["data"]["intent_type"], "stop")
         self.assertEqual(transport.binary, [])
         self.assertEqual(transport.json[-1]["event"], "turn_done")
+        await close_session(session, running)
+
+    async def test_goodbye_audio_ends_session_without_tts(self) -> None:
+        transport = FakeTransport()
+        pipeline = FakePipeline(transcript="再见", text_chunks=[audio_chunk(kind="reply", text="unused")])
+        session = DeviceSession(device_id="dev", pipeline=pipeline, transport=transport)
+        running = asyncio.create_task(session.run(connect_payload()))
+        await wait_until(lambda: len(transport.json) >= 1)
+
+        transport.push_json(hello_payload(cold_start_warmup=False))
+        await wait_until(lambda: len(transport.json) >= 3)
+        transport.push_json(audio_metadata())
+        transport.push_binary(b"\x00\x00")
+        await wait_until(lambda: transport.json[-1].get("event") == "session_ended")
+
+        self.assertEqual(pipeline.transcribe_calls, 1)
+        self.assertEqual(pipeline.text_calls, 0)
+        control = next(payload for payload in transport.json if payload.get("event") == "device_control")
+        self.assertEqual(control["data"]["intent_type"], "end_session")
+        self.assertEqual(control["data"]["reason"], "goodbye_text")
+        self.assertNotIn("turn_done", [payload.get("event") for payload in transport.json])
+        self.assertIsNone(session.snapshot().active_session_id)
+        self.assertIsNone(session.snapshot().current_turn_id)
         await close_session(session, running)
 
     async def test_audio_before_hello_returns_error_without_pipeline_call(self) -> None:
@@ -346,6 +369,28 @@ class DeviceSessionAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(session.snapshot().current_turn_id)
         await close_session(session, running)
 
+    async def test_noise_transcript_is_ignored_and_turn_done(self) -> None:
+        transport = FakeTransport()
+        pipeline = FakePipeline(transcribe_error=PipelineError("audio_noise_transcript", "ASR returned only noise transcript"))
+        session = DeviceSession(device_id="dev", pipeline=pipeline, transport=transport)
+        running = asyncio.create_task(session.run(connect_payload()))
+        await wait_until(lambda: len(transport.json) >= 1)
+
+        transport.push_json(hello_payload(cold_start_warmup=False))
+        await wait_until(lambda: len(transport.json) >= 3)
+        transport.push_json(audio_metadata())
+        transport.push_binary(b"\x00\x00")
+        await wait_until(lambda: any(payload.get("event") == "turn_done" for payload in transport.json))
+
+        self.assertEqual(error_codes(transport), [])
+        self.assertEqual(pipeline.transcribe_calls, 1)
+        self.assertEqual(pipeline.text_calls, 0)
+        self.assertEqual(transport.json[-1]["event"], "turn_done")
+        self.assertEqual(transport.json[-1]["turn_id"], TURN_ID)
+        self.assertEqual(session.snapshot().active_session_id, SESSION_ID)
+        self.assertIsNone(session.snapshot().current_turn_id)
+        await close_session(session, running)
+
     async def test_internal_error_message_is_sanitized(self) -> None:
         transport = FakeTransport()
         pipeline = FakePipeline(transcript="hello", text_error=RuntimeError("secret provider detail"))  # type: ignore[arg-type]
@@ -399,7 +444,7 @@ class DeviceSessionAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(pipeline.cancel_requested)
         await close_session(session, running)
 
-    async def test_end_clears_session(self) -> None:
+    async def test_end_with_device_watchdog_reason_clears_session(self) -> None:
         transport = FakeTransport()
         session = DeviceSession(device_id="dev", pipeline=FakePipeline(), transport=transport)
         running = asyncio.create_task(session.run(connect_payload()))
@@ -407,8 +452,34 @@ class DeviceSessionAppTests(unittest.IsolatedAsyncioTestCase):
 
         transport.push_json(hello_payload(cold_start_warmup=False))
         await wait_until(lambda: len(transport.json) >= 3)
-        transport.push_json({"type": "end", "session_id": SESSION_ID, "trace_id": "bye"})
+        transport.push_json({
+            "type": "end",
+            "session_id": SESSION_ID,
+            "reason": "device_recv_watchdog_timeout",
+            "trace_id": "bye",
+        })
         await wait_until(lambda: transport.json[-1].get("event") == "session_ended")
+        await wait_until(lambda: running.done())
+
+        self.assertIsNone(session.snapshot().active_session_id)
+        self.assertIsNone(session.snapshot().current_turn_id)
+        self.assertTrue(transport.closed)
+
+    async def test_end_cleanup_is_best_effort_if_device_closes_before_ack(self) -> None:
+        transport = FailingCleanupTransport()
+        session = DeviceSession(device_id="dev", pipeline=FakePipeline(), transport=transport)
+        running = asyncio.create_task(session.run(connect_payload()))
+        await wait_until(lambda: len(transport.json) >= 1)
+
+        transport.push_json(hello_payload(cold_start_warmup=False))
+        await wait_until(lambda: len(transport.json) >= 3)
+        transport.fail_send = True
+        transport.push_json({
+            "type": "end",
+            "session_id": SESSION_ID,
+            "reason": "device_recv_watchdog_timeout",
+            "trace_id": "bye",
+        })
         await wait_until(lambda: running.done())
 
         self.assertIsNone(session.snapshot().active_session_id)
@@ -587,6 +658,23 @@ class DeviceSessionAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(transport.json[-1]["reason"], "idle_timeout")
         self.assertTrue(transport.closed)
 
+    async def test_active_idle_timeout_sends_session_ended_before_disconnect(self) -> None:
+        transport = FakeTransport()
+        session = DeviceSession(device_id="dev", pipeline=FakePipeline(), transport=transport, idle_timeout_s=0.01)
+        running = asyncio.create_task(session.run(connect_payload()))
+        await wait_until(lambda: len(transport.json) >= 1)
+
+        transport.push_json(hello_payload(cold_start_warmup=False))
+        await wait_until(lambda: len(transport.json) >= 3)
+        await wait_until(lambda: running.done())
+
+        self.assertEqual(transport.json[-2]["event"], "session_ended")
+        self.assertEqual(transport.json[-2]["session_id"], SESSION_ID)
+        self.assertEqual(transport.json[-1]["type"], "disconnect")
+        self.assertEqual(transport.json[-1]["reason"], "idle_timeout")
+        self.assertEqual(transport.json[-1]["session_id"], SESSION_ID)
+        self.assertTrue(transport.closed)
+
     async def test_idle_timeout_pauses_while_voice_worker_busy(self) -> None:
         transport = FakeTransport()
         pipeline = BlockingTextPipeline(transcript="hello")
@@ -604,6 +692,25 @@ class DeviceSessionAppTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("device_idle_timeout", error_codes(transport))
         self.assertFalse(running.done())
         await close_session(session, running)
+
+    async def test_idle_timeout_resumes_after_voice_worker_finishes(self) -> None:
+        transport = FakeTransport()
+        pipeline = BlockingTextPipeline(transcript="hello")
+        session = DeviceSession(device_id="dev", pipeline=pipeline, transport=transport, idle_timeout_s=0.01)
+        running = asyncio.create_task(session.run(connect_payload()))
+        await wait_until(lambda: len(transport.json) >= 1)
+
+        transport.push_json(hello_payload(cold_start_warmup=False))
+        await wait_until(lambda: len(transport.json) >= 3)
+        transport.push_json(audio_metadata())
+        transport.push_binary(b"\x00\x00")
+        await wait_until(lambda: pipeline.text_started.is_set())
+        pipeline.release.set()
+        await wait_until(lambda: running.done())
+
+        self.assertIn("idle_timeout", [payload.get("reason") for payload in transport.json])
+        self.assertTrue(transport.closed)
+        await running
 
     async def test_audio_binary_timeout_returns_missing_binary_error(self) -> None:
         transport = FakeTransport()
@@ -766,6 +873,27 @@ class BlockingTextPipeline(FakePipeline):
         self.text_started.set()
         await self.release.wait()
         await kwargs["send_chunk"](audio_chunk(kind="reply", text="late"))  # type: ignore[misc]
+
+
+class BlockingSynthesisPipeline(BlockingTextPipeline):
+    async def run_text_turn(self, **kwargs: object) -> None:
+        self.text_calls += 1
+        self.text_started.set()
+        await self.release.wait()
+        await kwargs["send_chunk"](audio_chunk(kind="reply", text="late"))  # type: ignore[misc]
+
+
+class BlockingWakePipeline(FakePipeline):
+    def __init__(self) -> None:
+        super().__init__()
+        self.wake_started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def run_wake_turn(self, **kwargs: object) -> None:
+        self.wake_calls += 1
+        self.wake_started.set()
+        await self.release.wait()
+        await kwargs["send_chunk"](audio_chunk(kind="wake_greeting", text="late"))  # type: ignore[misc]
 
 
 async def close_session(session: DeviceSession, running: asyncio.Task[None]) -> None:

@@ -22,6 +22,9 @@ typedef struct {
     audio_codec_output_t output;
     audio_link_state_t input_state;
     audio_link_state_t output_state;
+    audio_input_token_t input_token;
+    audio_output_token_t output_token;
+    uint32_t next_token;
     uint32_t sample_rate_hz;
     uint8_t channel_count;
     uint8_t bits_per_sample;
@@ -158,29 +161,37 @@ static audio_state_t state_from_links_locked(void)
     return AUDIO_STATE_IDLE;
 }
 
+static audio_input_token_t make_token_locked(void)
+{
+    ++s_audio.next_token;
+    if (s_audio.next_token == AUDIO_SERVICE_TOKEN_NONE) {
+        ++s_audio.next_token;
+    }
+    return s_audio.next_token;
+}
+
 static void update_snapshot_locked(audio_event_t event, esp_err_t err)
 {
     s_audio.snapshot.state = state_from_links_locked();
     s_audio.snapshot.last_event = event;
     s_audio.snapshot.last_error = err;
-    s_audio.snapshot.input_owner = s_audio.input_state == AUDIO_LINK_OPENED ?
-        s_audio.snapshot.input_owner : AUDIO_INPUT_OWNER_NONE;
-    s_audio.snapshot.output_owner = s_audio.output_state == AUDIO_LINK_OPENED ?
-        s_audio.snapshot.output_owner : AUDIO_OUTPUT_OWNER_NONE;
+    s_audio.snapshot.input_active = s_audio.input_state == AUDIO_LINK_OPENED;
+    s_audio.snapshot.output_active = s_audio.output_state == AUDIO_LINK_OPENED;
 }
 
 static bool input_config_valid(const audio_input_config_t *config)
 {
     return config != NULL &&
-           config->owner != AUDIO_INPUT_OWNER_NONE &&
-           config->channel_count <= 2 &&
+           (config->channel_count == 0 ||
+            config->channel_count == 1 ||
+            config->channel_count == 2 ||
+            config->channel_count == 4) &&
            config->bits_per_sample <= 32;
 }
 
 static bool output_config_valid(const audio_output_config_t *config)
 {
     return config != NULL &&
-           config->owner != AUDIO_OUTPUT_OWNER_NONE &&
            config->channel_count <= 2 &&
            config->bits_per_sample <= 32;
 }
@@ -189,8 +200,10 @@ static bool format_matches(uint32_t sample_rate_hz,
                            uint8_t channel_count,
                            uint8_t bits_per_sample)
 {
+    (void)channel_count;
+
+    /* ES7210 AEC 录音是 4ch TDM，ES8311 播放仍是 mono/stereo；全双工只要求时钟和位宽一致。 */
     return s_audio.sample_rate_hz == sample_rate_hz &&
-           s_audio.channel_count == channel_count &&
            s_audio.bits_per_sample == bits_per_sample;
 }
 
@@ -222,14 +235,16 @@ static void close_input_locked(void)
 {
     (void)audio_codec_input_close(&s_audio.input);
     s_audio.input_state = AUDIO_LINK_CLOSED;
-    s_audio.snapshot.input_owner = AUDIO_INPUT_OWNER_NONE;
+    s_audio.input_token = AUDIO_SERVICE_TOKEN_NONE;
+    s_audio.snapshot.input_active = false;
 }
 
 static void close_output_locked(void)
 {
     (void)audio_codec_output_close(&s_audio.output);
     s_audio.output_state = AUDIO_LINK_CLOSED;
-    s_audio.snapshot.output_owner = AUDIO_OUTPUT_OWNER_NONE;
+    s_audio.output_token = AUDIO_SERVICE_TOKEN_NONE;
+    s_audio.snapshot.output_active = false;
 }
 
 static void account_input_locked(const void *buffer, size_t bytes)
@@ -302,6 +317,7 @@ esp_err_t audio_service_init(void)
     memset(&s_audio, 0, sizeof(s_audio));
     s_audio.input_state = AUDIO_LINK_CLOSED;
     s_audio.output_state = AUDIO_LINK_CLOSED;
+    s_audio.next_token = AUDIO_SERVICE_TOKEN_NONE;
     s_audio.sample_rate_hz = AUDIO_SERVICE_DEFAULT_SAMPLE_RATE_HZ;
     s_audio.channel_count = AUDIO_SERVICE_DEFAULT_CHANNEL_COUNT;
     s_audio.bits_per_sample = AUDIO_SERVICE_DEFAULT_BITS_PER_SAMPLE;
@@ -385,18 +401,22 @@ bool audio_service_is_busy(void)
     return audio_service_is_input_active() || audio_service_is_output_active();
 }
 
-esp_err_t audio_service_start_input(const audio_input_config_t *config)
+esp_err_t audio_service_start_input(const audio_input_config_t *config,
+                                    audio_input_token_t *out_token)
 {
     uint32_t log_sample_rate;
     uint8_t log_channels;
     uint8_t log_bits;
+    audio_input_token_t token;
 
     if (!s_audio.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (!input_config_valid(config)) {
+    if (!input_config_valid(config) || out_token == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+
+    *out_token = AUDIO_SERVICE_TOKEN_NONE;
 
     audio_codec_input_config_t codec_config;
     make_input_codec_config(config, &codec_config);
@@ -412,14 +432,10 @@ esp_err_t audio_service_start_input(const audio_input_config_t *config)
     }
 
     if (s_audio.input_state == AUDIO_LINK_OPENED) {
-        esp_err_t ret = s_audio.snapshot.input_owner == config->owner ?
-            ESP_OK : ESP_ERR_INVALID_STATE;
-        if (ret != ESP_OK) {
-            update_snapshot_locked(AUDIO_EVENT_INPUT_FAILED, ret);
-        }
+        update_snapshot_locked(AUDIO_EVENT_INPUT_FAILED, ESP_ERR_INVALID_STATE);
         audio_unlock();
         input_io_unlock();
-        return ret;
+        return ESP_ERR_INVALID_STATE;
     }
 
     if (s_audio.output_state == AUDIO_LINK_OPENED &&
@@ -436,14 +452,16 @@ esp_err_t audio_service_start_input(const audio_input_config_t *config)
     if (audio_ret != AUDIO_CODEC_OK) {
         esp_err_t ret = audio_codec_err_to_esp(audio_ret);
         s_audio.input_state = AUDIO_LINK_ERROR;
+        s_audio.input_token = AUDIO_SERVICE_TOKEN_NONE;
         update_snapshot_locked(AUDIO_EVENT_INPUT_FAILED, ret);
         audio_unlock();
         input_io_unlock();
         return ret;
     }
 
+    token = make_token_locked();
     s_audio.input_state = AUDIO_LINK_OPENED;
-    s_audio.snapshot.input_owner = config->owner;
+    s_audio.input_token = token;
     s_audio.sample_rate_hz = (uint32_t)codec_config.sample_rate;
     s_audio.channel_count = (uint8_t)codec_config.channels;
     s_audio.bits_per_sample = (uint8_t)codec_config.bits_per_sample;
@@ -457,27 +475,31 @@ esp_err_t audio_service_start_input(const audio_input_config_t *config)
     audio_unlock();
     input_io_unlock();
 
+    *out_token = token;
     ESP_LOGI(TAG,
-             "input started owner=%d sr=%lu ch=%u bits=%u",
-             (int)config->owner,
+             "input started token=%lu sr=%lu ch=%u bits=%u",
+             (unsigned long)token,
              (unsigned long)log_sample_rate,
              log_channels,
              log_bits);
     return ESP_OK;
 }
 
-int audio_service_read_input(void *buffer, size_t size, uint32_t timeout_ms)
+int audio_service_read_input(audio_input_token_t token,
+                             void *buffer,
+                             size_t size,
+                             uint32_t timeout_ms)
 {
     if (!s_audio.initialized) {
         return AUDIO_CODEC_ERR_INVALID_STATE;
     }
-    if (buffer == NULL || size == 0) {
+    if (token == AUDIO_SERVICE_TOKEN_NONE || buffer == NULL || size == 0) {
         return AUDIO_CODEC_ERR_INVALID_ARG;
     }
 
     input_io_lock();
     audio_lock();
-    if (s_audio.input_state != AUDIO_LINK_OPENED) {
+    if (s_audio.input_state != AUDIO_LINK_OPENED || s_audio.input_token != token) {
         audio_unlock();
         input_io_unlock();
         return AUDIO_CODEC_ERR_INVALID_STATE;
@@ -490,7 +512,7 @@ int audio_service_read_input(void *buffer, size_t size, uint32_t timeout_ms)
         esp_err_t ret = audio_codec_err_to_esp((audio_codec_err_t)read_ret);
         (void)audio_codec_input_close(&s_audio.input);
         s_audio.input_state = AUDIO_LINK_ERROR;
-        s_audio.snapshot.input_owner = AUDIO_INPUT_OWNER_NONE;
+        s_audio.input_token = AUDIO_SERVICE_TOKEN_NONE;
         update_snapshot_locked(AUDIO_EVENT_INPUT_FAILED, ret);
         audio_unlock();
         input_io_unlock();
@@ -503,36 +525,40 @@ int audio_service_read_input(void *buffer, size_t size, uint32_t timeout_ms)
     return read_ret;
 }
 
-esp_err_t audio_service_stop_input(audio_input_owner_t owner)
+esp_err_t audio_service_stop_input(audio_input_token_t *token)
 {
     size_t log_bytes;
+    audio_input_token_t old_token;
 
     if (!s_audio.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (owner == AUDIO_INPUT_OWNER_NONE) {
+    if (token == NULL || *token == AUDIO_SERVICE_TOKEN_NONE) {
         return ESP_ERR_INVALID_ARG;
     }
 
     input_io_lock();
     audio_lock();
     if (s_audio.input_state != AUDIO_LINK_OPENED) {
+        *token = AUDIO_SERVICE_TOKEN_NONE;
         audio_unlock();
         input_io_unlock();
         return ESP_OK;
     }
-    if (s_audio.snapshot.input_owner != owner) {
+    if (s_audio.input_token != *token) {
         update_snapshot_locked(AUDIO_EVENT_INPUT_FAILED, ESP_ERR_INVALID_STATE);
         audio_unlock();
         input_io_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
+    old_token = s_audio.input_token;
     audio_codec_err_t audio_ret = audio_codec_input_close(&s_audio.input);
     if (audio_ret != AUDIO_CODEC_OK) {
         esp_err_t ret = audio_codec_err_to_esp(audio_ret);
         s_audio.input_state = AUDIO_LINK_ERROR;
-        s_audio.snapshot.input_owner = AUDIO_INPUT_OWNER_NONE;
+        s_audio.input_token = AUDIO_SERVICE_TOKEN_NONE;
+        *token = AUDIO_SERVICE_TOKEN_NONE;
         update_snapshot_locked(AUDIO_EVENT_INPUT_FAILED, ret);
         audio_unlock();
         input_io_unlock();
@@ -540,31 +566,36 @@ esp_err_t audio_service_stop_input(audio_input_owner_t owner)
     }
 
     s_audio.input_state = AUDIO_LINK_CLOSED;
-    s_audio.snapshot.input_owner = AUDIO_INPUT_OWNER_NONE;
+    s_audio.input_token = AUDIO_SERVICE_TOKEN_NONE;
+    *token = AUDIO_SERVICE_TOKEN_NONE;
     update_snapshot_locked(AUDIO_EVENT_INPUT_STOPPED, ESP_OK);
     log_bytes = s_audio.snapshot.input_bytes;
     audio_unlock();
     input_io_unlock();
 
-    ESP_LOGI(TAG, "input stopped owner=%d bytes=%u",
-             (int)owner,
+    ESP_LOGI(TAG, "input stopped token=%lu bytes=%u",
+             (unsigned long)old_token,
              (unsigned)log_bytes);
     return ESP_OK;
 }
 
-esp_err_t audio_service_start_output(const audio_output_config_t *config)
+esp_err_t audio_service_start_output(const audio_output_config_t *config,
+                                     audio_output_token_t *out_token)
 {
     uint32_t log_sample_rate;
     uint8_t log_channels;
     uint8_t log_bits;
     int log_volume;
+    audio_output_token_t token;
 
     if (!s_audio.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (!output_config_valid(config)) {
+    if (!output_config_valid(config) || out_token == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+
+    *out_token = AUDIO_SERVICE_TOKEN_NONE;
 
     audio_codec_output_config_t codec_config;
     make_output_codec_config(config, &codec_config);
@@ -580,14 +611,10 @@ esp_err_t audio_service_start_output(const audio_output_config_t *config)
     }
 
     if (s_audio.output_state == AUDIO_LINK_OPENED) {
-        esp_err_t ret = s_audio.snapshot.output_owner == config->owner ?
-            ESP_OK : ESP_ERR_INVALID_STATE;
-        if (ret != ESP_OK) {
-            update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, ret);
-        }
+        update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, ESP_ERR_INVALID_STATE);
         audio_unlock();
         output_io_unlock();
-        return ret;
+        return ESP_ERR_INVALID_STATE;
     }
 
     if (s_audio.input_state == AUDIO_LINK_OPENED &&
@@ -604,14 +631,16 @@ esp_err_t audio_service_start_output(const audio_output_config_t *config)
     if (audio_ret != AUDIO_CODEC_OK) {
         esp_err_t ret = audio_codec_err_to_esp(audio_ret);
         s_audio.output_state = AUDIO_LINK_ERROR;
+        s_audio.output_token = AUDIO_SERVICE_TOKEN_NONE;
         update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, ret);
         audio_unlock();
         output_io_unlock();
         return ret;
     }
 
+    token = make_token_locked();
     s_audio.output_state = AUDIO_LINK_OPENED;
-    s_audio.snapshot.output_owner = config->owner;
+    s_audio.output_token = token;
     s_audio.sample_rate_hz = (uint32_t)codec_config.sample_rate;
     s_audio.channel_count = (uint8_t)codec_config.channels;
     s_audio.bits_per_sample = (uint8_t)codec_config.bits_per_sample;
@@ -625,9 +654,10 @@ esp_err_t audio_service_start_output(const audio_output_config_t *config)
     audio_unlock();
     output_io_unlock();
 
+    *out_token = token;
     ESP_LOGI(TAG,
-             "output started owner=%d sr=%lu ch=%u bits=%u vol=%d",
-             (int)config->owner,
+             "output started token=%lu sr=%lu ch=%u bits=%u vol=%d",
+             (unsigned long)token,
              (unsigned long)log_sample_rate,
              log_channels,
              log_bits,
@@ -635,18 +665,21 @@ esp_err_t audio_service_start_output(const audio_output_config_t *config)
     return ESP_OK;
 }
 
-int audio_service_write_output(const void *data, size_t size, uint32_t timeout_ms)
+int audio_service_write_output(audio_output_token_t token,
+                               const void *data,
+                               size_t size,
+                               uint32_t timeout_ms)
 {
     if (!s_audio.initialized) {
         return AUDIO_CODEC_ERR_INVALID_STATE;
     }
-    if (data == NULL || size == 0) {
+    if (token == AUDIO_SERVICE_TOKEN_NONE || data == NULL || size == 0) {
         return AUDIO_CODEC_ERR_INVALID_ARG;
     }
 
     output_io_lock();
     audio_lock();
-    if (s_audio.output_state != AUDIO_LINK_OPENED) {
+    if (s_audio.output_state != AUDIO_LINK_OPENED || s_audio.output_token != token) {
         audio_unlock();
         output_io_unlock();
         return AUDIO_CODEC_ERR_INVALID_STATE;
@@ -659,7 +692,7 @@ int audio_service_write_output(const void *data, size_t size, uint32_t timeout_m
         esp_err_t ret = audio_codec_err_to_esp((audio_codec_err_t)write_ret);
         (void)audio_codec_output_close(&s_audio.output);
         s_audio.output_state = AUDIO_LINK_ERROR;
-        s_audio.snapshot.output_owner = AUDIO_OUTPUT_OWNER_NONE;
+        s_audio.output_token = AUDIO_SERVICE_TOKEN_NONE;
         update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, ret);
         audio_unlock();
         output_io_unlock();
@@ -672,36 +705,40 @@ int audio_service_write_output(const void *data, size_t size, uint32_t timeout_m
     return write_ret;
 }
 
-esp_err_t audio_service_stop_output(audio_output_owner_t owner)
+esp_err_t audio_service_stop_output(audio_output_token_t *token)
 {
     size_t log_bytes;
+    audio_output_token_t old_token;
 
     if (!s_audio.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    if (owner == AUDIO_OUTPUT_OWNER_NONE) {
+    if (token == NULL || *token == AUDIO_SERVICE_TOKEN_NONE) {
         return ESP_ERR_INVALID_ARG;
     }
 
     output_io_lock();
     audio_lock();
     if (s_audio.output_state != AUDIO_LINK_OPENED) {
+        *token = AUDIO_SERVICE_TOKEN_NONE;
         audio_unlock();
         output_io_unlock();
         return ESP_OK;
     }
-    if (s_audio.snapshot.output_owner != owner) {
+    if (s_audio.output_token != *token) {
         update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, ESP_ERR_INVALID_STATE);
         audio_unlock();
         output_io_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
+    old_token = s_audio.output_token;
     audio_codec_err_t audio_ret = audio_codec_output_close(&s_audio.output);
     if (audio_ret != AUDIO_CODEC_OK) {
         esp_err_t ret = audio_codec_err_to_esp(audio_ret);
         s_audio.output_state = AUDIO_LINK_ERROR;
-        s_audio.snapshot.output_owner = AUDIO_OUTPUT_OWNER_NONE;
+        s_audio.output_token = AUDIO_SERVICE_TOKEN_NONE;
+        *token = AUDIO_SERVICE_TOKEN_NONE;
         update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, ret);
         audio_unlock();
         output_io_unlock();
@@ -709,33 +746,37 @@ esp_err_t audio_service_stop_output(audio_output_owner_t owner)
     }
 
     s_audio.output_state = AUDIO_LINK_CLOSED;
-    s_audio.snapshot.output_owner = AUDIO_OUTPUT_OWNER_NONE;
+    s_audio.output_token = AUDIO_SERVICE_TOKEN_NONE;
+    *token = AUDIO_SERVICE_TOKEN_NONE;
     update_snapshot_locked(AUDIO_EVENT_OUTPUT_STOPPED, ESP_OK);
     log_bytes = s_audio.snapshot.output_bytes;
     audio_unlock();
     output_io_unlock();
 
-    ESP_LOGI(TAG, "output stopped owner=%d bytes=%u",
-             (int)owner,
+    ESP_LOGI(TAG, "output stopped token=%lu bytes=%u",
+             (unsigned long)old_token,
              (unsigned)log_bytes);
     return ESP_OK;
 }
 
-esp_err_t audio_service_set_volume(int volume)
+esp_err_t audio_service_set_volume(audio_output_token_t token, int volume)
 {
     if (!s_audio.initialized) {
         return ESP_ERR_INVALID_STATE;
+    }
+    if (token == AUDIO_SERVICE_TOKEN_NONE) {
+        return ESP_ERR_INVALID_ARG;
     }
 
     int resolved = resolve_volume(volume);
     output_io_lock();
     audio_lock();
 
-    if (s_audio.output_state != AUDIO_LINK_OPENED) {
-        s_audio.snapshot.volume = resolved;
+    if (s_audio.output_state != AUDIO_LINK_OPENED || s_audio.output_token != token) {
+        update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, ESP_ERR_INVALID_STATE);
         audio_unlock();
         output_io_unlock();
-        return ESP_OK;
+        return ESP_ERR_INVALID_STATE;
     }
 
     audio_codec_err_t audio_ret = audio_codec_output_set_volume(&s_audio.output, resolved);
@@ -743,6 +784,7 @@ esp_err_t audio_service_set_volume(int volume)
         s_audio.snapshot.volume = s_audio.output.volume;
     } else {
         s_audio.output_state = AUDIO_LINK_ERROR;
+        s_audio.output_token = AUDIO_SERVICE_TOKEN_NONE;
         update_snapshot_locked(AUDIO_EVENT_OUTPUT_FAILED, audio_codec_err_to_esp(audio_ret));
     }
 

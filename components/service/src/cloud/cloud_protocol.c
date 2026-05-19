@@ -276,6 +276,7 @@ esp_err_t cloud_protocol_build_cancel(char *buf,
 esp_err_t cloud_protocol_build_end(char *buf,
                                    size_t buf_size,
                                    const char *session_id,
+                                   const char *reason,
                                    const char *trace_id,
                                    size_t *out_len)
 {
@@ -292,6 +293,7 @@ esp_err_t cloud_protocol_build_end(char *buf,
 
     if (cJSON_AddStringToObject(root, "type", "end") == NULL ||
         cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
+        !add_optional_string(root, "reason", reason) ||
         !add_optional_string(root, "trace_id", trace_id)) {
         cJSON_Delete(root);
         return ESP_ERR_NO_MEM;

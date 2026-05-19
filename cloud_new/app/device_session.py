@@ -20,6 +20,7 @@ from cloud_new.pipeline.voice_pipeline import PipelineAudioChunk, PipelineError,
 
 _LOG = logging.getLogger(__name__)
 _REJECTED_AUDIO_DRAIN_TIMEOUT_S = 0.05
+_BUSY_RECV_POLL_TIMEOUT_S = 0.5
 _PUBLIC_ERROR_MESSAGES = {
     "internal_error": "internal error",
     "asr_failed": "ASR failed",
@@ -117,15 +118,22 @@ class DeviceSession:
 
             # 阶段 1：持续读取同一设备消息；语音耗时任务交给常驻 voice_worker。
             while not self._closed:
+                idle_timeout_paused = self._is_voice_busy()
                 try:
-                    payload = await self._transport.recv_json(timeout_s=self._recv_timeout_s())
+                    payload = await self._transport.recv_json(timeout_s=self._recv_timeout_s(idle_timeout_paused))
                 except asyncio.TimeoutError:
+                    if idle_timeout_paused:
+                        continue
                     await self.close(reason="idle_timeout")
                     return
                 except (EOFError, ConnectionError):
                     break
 
-                if not await self._handle_json(payload):
+                try:
+                    keep_running = await self._handle_json(payload)
+                except (EOFError, ConnectionError):
+                    break
+                if not keep_running:
                     break
         finally:
             await self.close()
@@ -254,6 +262,14 @@ class DeviceSession:
             await self._send_error("invalid_audio_metadata", str(exc), turn_id=turn_id, trace_id=_trace_id(metadata))
             return
 
+        _LOG.info(
+            "audio received session=%s turn_id=%s bytes_len=%s duration_ms=%s trace_id=%s",
+            self._active_session_id,
+            turn_id,
+            len(audio_bytes),
+            upload.duration_ms,
+            _trace_id(metadata),
+        )
         self._current_turn_id = turn_id
         audio = AudioTurnInput(audio=audio_bytes, upload=upload, trace_id=_trace_id(metadata))
         self._voice_jobs.put_nowait(_VoiceJob(kind="audio", turn_id=turn_id, trace_id=audio.trace_id, audio=audio))
@@ -285,12 +301,20 @@ class DeviceSession:
             await self._send_error("session_id_mismatch", "end session_id does not match active session", session_id=session_id, trace_id=trace_id)
             return True
 
-        await self._end_active_session(trace_id=trace_id, best_effort=False)
+        _LOG.info(
+            "device requested session end session=%s reason=%s trace_id=%s",
+            session_id,
+            _optional_valid_str(payload, "reason") or "",
+            trace_id,
+        )
+        # 设备 watchdog 发送 end 后会立即收口连接，session_ended 只能尽力回写。
+        await self._end_active_session(trace_id=trace_id, best_effort=True)
         return False
 
-    async def _end_active_session(self, *, trace_id: str | None = None, best_effort: bool) -> None:
+    async def _end_active_session(self, *, trace_id: str | None = None, best_effort: bool, cancel_worker: bool = True) -> None:
         ended_session_id = self._active_session_id
-        self._cancel_voice_worker()
+        if cancel_worker:
+            self._cancel_voice_worker()
 
         self._active_session_id = None
         self._agent_session_key = None
@@ -366,10 +390,13 @@ class DeviceSession:
     def _is_voice_busy(self) -> bool:
         return self._voice_busy or not self._voice_jobs.empty()
 
-    def _recv_timeout_s(self) -> float | None:
+    def _recv_timeout_s(self, idle_timeout_paused: bool | None = None) -> float | None:
         """语音任务执行中暂停连接 idle timeout，避免长 ASR/Agent/TTS 被误杀。"""
-        if self._is_voice_busy():
+        if self._idle_timeout_s is None:
             return None
+        paused = self._is_voice_busy() if idle_timeout_paused is None else idle_timeout_paused
+        if paused:
+            return min(self._idle_timeout_s, _BUSY_RECV_POLL_TIMEOUT_S)
         return self._idle_timeout_s
 
     async def _voice_worker(self) -> None:
@@ -422,6 +449,10 @@ class DeviceSession:
                         "user_text": route.user_text,
                     },
                 )
+                if route.intent_type == "end_session":
+                    # 语音“拜拜/再见”由当前 worker 自己收口，不能取消正在运行的 worker。
+                    await self._end_active_session(trace_id=audio.trace_id, best_effort=False, cancel_worker=False)
+                    return
                 await self._send_turn_done_if_active(turn_id, audio.trace_id, turn_started)
                 return
 
@@ -449,7 +480,7 @@ class DeviceSession:
         except PipelineError as exc:
             if exc.code == "turn_cancelled" and (self._closed or not self._is_current_turn(turn_id)):
                 return
-            if exc.code == "audio_empty_transcript":
+            if exc.code in ("audio_empty_transcript", "audio_noise_transcript"):
                 _LOG.info("voice pipeline turn ignored: code=%s message=%s", exc.code, exc.message)
                 await self._send_turn_done_if_active(turn_id, audio.trace_id, turn_started)
                 return
@@ -499,17 +530,18 @@ class DeviceSession:
         turn_id: str | None,
         trace_id: str | None,
         turn_elapsed_ms: int | None = None,
-    ) -> None:
+    ) -> bool:
         if self._closed or not self.is_active:
-            return
+            return False
         if turn_id is not None and self._current_turn_id != turn_id:
-            return
+            return False
         await self._send_audio_chunk(
             chunk,
             turn_id=turn_id,
             trace_id=trace_id,
             turn_elapsed_ms=turn_elapsed_ms,
         )
+        return True
 
     async def _send_turn_done_if_active(self, turn_id: str, trace_id: str | None, turn_started: float) -> None:
         if not self._is_current_turn(turn_id):

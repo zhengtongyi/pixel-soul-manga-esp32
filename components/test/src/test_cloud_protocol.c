@@ -1,0 +1,99 @@
+#include "test.h"
+
+#if TEST_CLOUD_PROTOCOL_ENABLED
+
+#include <string.h>
+
+#include "cloud_protocol.h"
+#include "esp_err.h"
+#include "esp_log.h"
+
+static const char *TAG = "test_cloud_protocol";
+
+static bool expect_ok(const char *label, esp_err_t ret)
+{
+    if (ret == ESP_OK) {
+        ESP_LOGW(TAG, "%s: PASS", label);
+        return true;
+    }
+    ESP_LOGE(TAG, "%s: FAIL err=%s", label, esp_err_to_name(ret));
+    return false;
+}
+
+void test_run_cloud_protocol(void)
+{
+    ESP_LOGW(TAG, "TEST_CLOUD_PROTOCOL: START");
+
+    char buf[1024];
+    size_t len = 0;
+    cloud_audio_stream_config_t input;
+    cloud_audio_stream_config_t output;
+    cloud_protocol_message_t msg;
+
+    cloud_protocol_default_audio_config(&input);
+    cloud_protocol_default_audio_config(&output);
+    output.gain_db = 6;
+
+    bool ok = true;
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_CONNECT",
+                   cloud_protocol_build_connect(buf,
+                                                sizeof(buf),
+                                                "device_test",
+                                                &input,
+                                                &output,
+                                                "trace_connect",
+                                                &len)) && ok;
+    ok = ok && strstr(buf, "\"type\":\"connect\"") != NULL;
+
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_HELLO",
+                   cloud_protocol_build_hello(buf,
+                                              sizeof(buf),
+                                              "sess_test",
+                                              true,
+                                              "trace_hello",
+                                              &len)) && ok;
+
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_AUDIO",
+                   cloud_protocol_build_audio(buf,
+                                              sizeof(buf),
+                                              "sess_test",
+                                              "turn_test",
+                                              &input,
+                                              3200,
+                                              100,
+                                              "trace_audio",
+                                              &len)) && ok;
+
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_END_REASON",
+                   cloud_protocol_build_end(buf,
+                                            sizeof(buf),
+                                            "sess_test",
+                                            "device_recv_watchdog_timeout",
+                                            "trace_end",
+                                            &len)) && ok;
+    ok = ok && strstr(buf, "\"reason\":\"device_recv_watchdog_timeout\"") != NULL;
+
+    const char *connect_ack =
+        "{\"type\":\"connect_ack\",\"device_id\":\"device_test\",\"accepted\":true,"
+        "\"input_audio_config\":{\"format\":\"pcm_s16le\",\"sample_rate\":16000,\"channels\":1,\"bits_per_sample\":16,\"gain_db\":0},"
+        "\"output_audio_config\":{\"format\":\"pcm_s16le\",\"sample_rate\":16000,\"channels\":1,\"bits_per_sample\":16,\"gain_db\":6}}";
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_PARSE_CONNECT_ACK",
+                   cloud_protocol_parse_text(connect_ack, strlen(connect_ack), &msg)) && ok;
+    ok = ok && msg.type == CLOUD_PROTOCOL_MSG_CONNECT_ACK && msg.accepted;
+
+    const char *audio_chunk =
+        "{\"type\":\"audio_chunk\",\"session_id\":\"sess_test\",\"turn_id\":\"turn_test\",\"kind\":\"tts\","
+        "\"text\":\"hello\",\"chunk_index\":1,\"audio_format\":\"pcm_s16le\",\"sample_rate\":16000,"
+        "\"channels\":1,\"bits_per_sample\":16,\"duration_ms\":100,\"bytes_len\":3200}";
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_PARSE_AUDIO_CHUNK",
+                   cloud_protocol_parse_text(audio_chunk, strlen(audio_chunk), &msg)) && ok;
+    ok = ok && msg.type == CLOUD_PROTOCOL_MSG_AUDIO_CHUNK && msg.bytes_len == 3200;
+
+    if (ok) {
+        ESP_LOGW(TAG, "TEST_CLOUD_PROTOCOL: PASS");
+    } else {
+        ESP_LOGE(TAG, "TEST_CLOUD_PROTOCOL: FAIL");
+    }
+}
+
+#endif

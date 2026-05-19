@@ -9,6 +9,13 @@ from typing import Any
 from cloud_new.app.factory import create_gateway_from_config_files
 from cloud_new.app.gateway import Gateway
 
+try:
+    from websockets.exceptions import ConnectionClosed as WebSocketConnectionClosed
+except ImportError:  # pragma: no cover - local unit tests may run without websockets
+    WebSocketConnectionClosed = None  # type: ignore[assignment]
+
+_DEFAULT_IDLE_TIMEOUT_S = 60.0
+
 
 class WebSocketTransport:
     """把真实 WebSocket connection 适配成 Gateway 需要的最小收发接口。"""
@@ -40,21 +47,41 @@ class WebSocketTransport:
         return frame
 
     async def send_json(self, payload: dict[str, object]) -> None:
-        await self._connection.send(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+        try:
+            await self._connection.send(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+        except Exception as exc:
+            if _is_websocket_closed(exc):
+                raise ConnectionError("websocket closed") from exc
+            raise
 
     async def send_binary(self, payload: bytes) -> None:
-        await self._connection.send(payload)
+        try:
+            await self._connection.send(payload)
+        except Exception as exc:
+            if _is_websocket_closed(exc):
+                raise ConnectionError("websocket closed") from exc
+            raise
 
     async def close(self) -> None:
         if self._closed:
             return
         self._closed = True
-        await self._connection.close()
+        try:
+            await self._connection.close()
+        except Exception as exc:
+            if _is_websocket_closed(exc):
+                return
+            raise
 
     async def _recv_frame(self, *, timeout_s: float | None) -> object:
-        if timeout_s is None:
-            return await self._connection.recv()
-        return await asyncio.wait_for(self._connection.recv(), timeout=timeout_s)
+        try:
+            if timeout_s is None:
+                return await self._connection.recv()
+            return await asyncio.wait_for(self._connection.recv(), timeout=timeout_s)
+        except Exception as exc:
+            if _is_websocket_closed(exc):
+                raise EOFError("websocket closed") from exc
+            raise
 
     async def _fail(self, code: str, message: str) -> None:
         await self.send_json({"type": "error", "code": code, "message": message})
@@ -83,10 +110,23 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
     )
-    gateway = create_gateway_from_config_files()
+    gateway = create_gateway_from_config_files(idle_timeout_s=_idle_timeout_from_env())
     host = os.environ.get("CLOUD_NEW_HOST", "0.0.0.0")
     port = int(os.environ.get("CLOUD_NEW_PORT", "8765"))
     asyncio.run(run_server(gateway, host=host, port=port))
+
+
+def _idle_timeout_from_env() -> float | None:
+    value = os.environ.get("CLOUD_NEW_IDLE_TIMEOUT_S")
+    if value is None or value.strip() == "":
+        return _DEFAULT_IDLE_TIMEOUT_S
+    if value.strip().lower() in {"0", "none", "off", "false"}:
+        return None
+    return float(value)
+
+
+def _is_websocket_closed(exc: Exception) -> bool:
+    return WebSocketConnectionClosed is not None and isinstance(exc, WebSocketConnectionClosed)
 
 
 if __name__ == "__main__":

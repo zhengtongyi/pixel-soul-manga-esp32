@@ -1,6 +1,11 @@
 #include "bsp_board.h"
 
 #include "bsp_config.h"
+#include "bsp_i2c.h"
+#include "bsp_i2s.h"
+#include "esp_check.h"
+
+static const char *TAG = "bsp_board";
 
 static const bsp_board_config_t s_board_config = {
     .i2c_port = BSP_I2C_MASTER_PORT,
@@ -25,14 +30,6 @@ static const bsp_board_config_t s_board_config = {
     .display_cs_io = BSP_DISPLAY_CS_GPIO,
     .display_rst_io = BSP_DISPLAY_RST_GPIO,
 
-    .es8311_addr = BSP_AUDIO_ES8311_ADDR,
-    .es7210_addr = BSP_AUDIO_ES7210_ADDR,
-    .shtc3_addr = BSP_SHTC3_I2C_ADDR,
-    .pcf85063_addr = BSP_PCF85063_I2C_ADDR,
-
-    .shtc3_temp_offset_c = BSP_SHTC3_TEMP_OFFSET_C,
-    .time_valid_min_year = BSP_TIME_VALID_MIN_YEAR,
-
     .audio_sample_rate_hz = BSP_AUDIO_SAMPLE_RATE_HZ,
     .audio_channels = BSP_AUDIO_CHANNELS,
     .audio_bits_per_sample = BSP_AUDIO_BITS_PER_SAMPLE,
@@ -41,4 +38,38 @@ static const bsp_board_config_t s_board_config = {
 const bsp_board_config_t *bsp_board_get_config(void)
 {
     return &s_board_config;
+}
+
+void bsp_board_init_config_defaults(bsp_board_init_config_t *config)
+{
+    if (config == NULL) {
+        return;
+    }
+
+    *config = (bsp_board_init_config_t){
+        .buses = {
+            .i2c = true,
+            .i2s = true,
+        },
+    };
+}
+
+esp_err_t bsp_board_init(const bsp_board_init_config_t *config)
+{
+    bsp_board_init_config_t defaults;
+
+    if (config == NULL) {
+        bsp_board_init_config_defaults(&defaults);
+        config = &defaults;
+    }
+
+    /* BSP 统一初始化共享 bus；Service 只获取 handle 并挂载自己的外设。 */
+    if (config->buses.i2c) {
+        ESP_RETURN_ON_ERROR(bsp_i2c_bus_init(), TAG, "I2C bus init failed");
+    }
+    if (config->buses.i2s) {
+        ESP_RETURN_ON_ERROR(bsp_i2s_bus_init(), TAG, "I2S bus init failed");
+    }
+
+    return ESP_OK;
 }

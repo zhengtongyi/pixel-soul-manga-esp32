@@ -24,6 +24,58 @@
     "intent_type": "normal",
     "should_call_agent": true
   },
+  "audio_t4.wav": {
+    "text": "明天天气怎么样",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_t5.wav": {
+    "text": "我住在深圳",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_long_story.wav": {
+    "text": "请用三句话讲一个小故事",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_weather1.wav": {
+    "text": "明天深圳会下雨吗",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_weather2.wav": {
+    "text": "那后天呢",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_weather3.wav": {
+    "text": "需要带伞吗",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_interrupt1.wav": {
+    "text": "等一下我换个问题",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_interrupt2.wav": {
+    "text": "别说了讲短一点",
+    "intent_type": "normal",
+    "should_call_agent": true
+  },
+  "audio_noise_keyboard.wav": {
+    "text": "",
+    "intent_type": "empty",
+    "should_call_agent": false,
+    "reason": "empty_text"
+  },
+  "audio_brownian_noise.wav": {
+    "text": "",
+    "intent_type": "empty",
+    "should_call_agent": false,
+    "reason": "empty_text"
+  },
   "audio_control1.wav": {
     "text": "停下",
     "intent_type": "stop",
@@ -55,5 +107,17 @@
     "intent_type": "normal",
     "should_call_agent": true,
     "agent_hint": "用户反馈声音或表达太打扰，请降低打扰感。"
+  },
+  "audio_control6.wav": {
+    "text": "拜拜",
+    "intent_type": "end_session",
+    "should_call_agent": false,
+    "reason": "goodbye_text"
+  },
+  "audio_control7.wav": {
+    "text": "再见",
+    "intent_type": "end_session",
+    "should_call_agent": false,
+    "reason": "goodbye_text"
   }
 }

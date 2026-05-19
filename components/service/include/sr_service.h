@@ -14,16 +14,20 @@ extern "C" {
 #define SR_SERVICE_MODEL_PARTITION_LABEL  "model"
 #define SR_SERVICE_WAKENET_MODEL_NAME     "wn9s_nihaoxiaozhi"
 #define SR_SERVICE_SAMPLE_RATE_HZ         16000U
+/* AFE fetch 输出给云端的是单通道；实测 ES7210 TDM slot 为 M/R/M/N。 */
 #define SR_SERVICE_CHANNEL_COUNT          1U
+#define SR_SERVICE_INPUT_CHANNEL_COUNT    4U
+#define SR_SERVICE_AFE_INPUT_FORMAT       "MRMN"
 #define SR_SERVICE_BITS_PER_SAMPLE        16U
 #define SR_SERVICE_FRAME_SAMPLES          512U
 #define SR_SERVICE_WAKE_DEDUP_US          200000LL
-#define SR_SERVICE_SPEECH_START_WINDOW_MS 240U
-#define SR_SERVICE_SILENCE_END_WINDOW_MS  800U
+#define SR_SERVICE_SPEECH_START_WINDOW_MS 96U
+#define SR_SERVICE_SILENCE_END_WINDOW_MS  128U
 #define SR_SERVICE_INTERRUPT_CONFIRM_MS   600U
+#define SR_SERVICE_SPEECH_START_MIN_RMS   0U
 #define SR_SERVICE_MAX_RECORD_MS          10000U
 #define SR_SERVICE_MAX_AUDIO_BYTES        (32000U * 10U)
-#define SR_SERVICE_PRE_ROLL_MS            300U
+#define SR_SERVICE_PRE_ROLL_MS            500U
 #define SR_SERVICE_PLAYBACK_IGNORE_MS     500U
 #define SR_SERVICE_WAKE_SUPPRESS_MS       6000U
 
@@ -55,6 +59,7 @@ typedef struct {
     uint32_t speech_start_window_ms;
     uint32_t silence_end_window_ms;
     uint32_t interrupt_confirm_ms;
+    uint32_t speech_start_min_rms;
     uint32_t max_record_ms;
     uint32_t max_bytes;
     uint32_t pre_roll_ms;

@@ -14,7 +14,8 @@ extern "C" {
 #define WS_CLIENT_URI_MAX_LEN                 160
 #define WS_CLIENT_DEFAULT_CONNECT_TIMEOUT_MS  5000U
 #define WS_CLIENT_DEFAULT_IO_TIMEOUT_MS       5000U
-#define WS_CLIENT_DEFAULT_JSON_BUFFER_SIZE    1024U
+#define WS_CLIENT_DEFAULT_SEND_JSON_BUFFER_SIZE 1024U
+#define WS_CLIENT_DEFAULT_RECV_JSON_BUFFER_SIZE 1024U
 #define WS_CLIENT_DEFAULT_PCM_BUFFER_SIZE     (1024U * 1024U)
 
 typedef struct ws_client ws_client_t;
@@ -46,7 +47,8 @@ typedef struct {
     const char *device_id;
     uint32_t connect_timeout_ms;
     uint32_t io_timeout_ms;
-    size_t json_buffer_size;
+    size_t send_json_buffer_size;
+    size_t recv_json_buffer_size;
     size_t pcm_buffer_size;
     cloud_audio_stream_config_t input_audio_config;
     cloud_audio_stream_config_t output_audio_config;
@@ -109,13 +111,14 @@ esp_err_t ws_client_cancel_turn(ws_client_t *client,
                                 const char *session_id,
                                 const char *turn_id,
                                 const char *reason);
-esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id);
+esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id, const char *reason);
 
 /*
  * 读取下一条 Cloud 下行结果。
  * audio_chunk 会同步读取紧随其后的 binary PCM，并校验 bytes_len。
  */
 esp_err_t ws_client_recv_next(ws_client_t *client, ws_client_result_t *out);
+esp_err_t ws_client_recv_next_timeout(ws_client_t *client, ws_client_result_t *out, uint32_t timeout_ms);
 
 ws_client_state_t ws_client_get_state(const ws_client_t *client);
 esp_err_t ws_client_get_last_error(const ws_client_t *client);

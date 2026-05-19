@@ -19,12 +19,14 @@ from cloud_new.clients.tts_client import (
 from cloud_new.pipeline.types import AudioTurnInput
 
 
-# 逗号也作为 TTS 切分点，优先降低首段语音返回延迟。
-_SENTENCE_ENDINGS = set("\u3002\uff01\uff1f!?\uff1b;\uff0c,\u3001\uff1a:.")
-# 让模型先自然断句；20 字兜底只处理 provider 没及时输出标点的情况。
+# 只按标点符号切 TTS；标点只做边界，不进入设备显示文本。
+_SENTENCE_PUNCTUATION = set("。！？!?；;，,、：:.")
+_NOISE_TRANSCRIPT_PUNCTUATION = _SENTENCE_PUNCTUATION | set(" \t\r\n\"'“”‘’（）()【】[]{}<>《》…~～")
+_NOISE_FILLER_CHARS = set("嗯啊呃哦喔唔咳哈哼")
+_NOISE_ASCII_TEXTS = {"ah", "uh", "um", "hmm", "hm", "mm", "er", "eh"}
 _SHORT_REPLY_HINT = (
-    "请用自然口语短句回答。优先使用，。！？；断句，每个短句不超过20个汉字。"
-    "不要输出长句，不要把连接词放在句尾。"
+    "请用自然口语回答。只使用常见标点符号断句。每句10到20个汉字。"
+    "仅使用3500常用汉字和常见标点。不要输出表情符号、英文、数字和生僻字。"
 )
 # 必须和 AI Footer 字库一致；不在集合内的 LLM 输出字符会被丢弃。
 _SENTENCE_CHARS = set(
@@ -76,7 +78,7 @@ class VoicePipelineConfig:
     target_sample_rate: int = 16000
     target_channels: int = 1
     target_gain_db: int = 0
-    min_sentence_chars: int = 2
+    min_sentence_chars: int = 10
     max_sentence_chars: int = 20
     warmup_user_text: str = "用户已唤醒，请给一句简短问候。"
 
@@ -104,6 +106,20 @@ class PipelineError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
+
+
+def _is_noise_transcript(transcript: str) -> bool:
+    """过滤 ASR 把咳嗽、语气声或单字符噪声误识别成文本的情况。"""
+    normalized = "".join(
+        ch for ch in transcript.casefold() if ch not in _NOISE_TRANSCRIPT_PUNCTUATION
+    )
+    if not normalized:
+        return False
+    if normalized in _NOISE_ASCII_TEXTS:
+        return True
+    if len(normalized) == 1 and normalized.isascii() and normalized.isalpha():
+        return True
+    return all(ch in _NOISE_FILLER_CHARS for ch in normalized)
 
 
 class VoicePipeline:
@@ -140,6 +156,8 @@ class VoicePipeline:
         transcript = asr_result.transcript.strip()
         if not transcript:
             raise PipelineError("audio_empty_transcript", "ASR returned empty transcript")
+        if _is_noise_transcript(transcript):
+            raise PipelineError("audio_noise_transcript", "ASR returned only noise transcript")
         return transcript
 
     async def run_text_turn(
@@ -274,7 +292,7 @@ class VoicePipeline:
     def _sentences_from_delta(self, delta: str, sentence_chars: list[str]) -> list[str]:
         sentences: list[str] = []
         for char in delta:
-            if char in _SENTENCE_CHARS:
+            if self._is_common_display_char(char):
                 sentence_chars.append(char)
             if self._is_sentence_ready(sentence_chars, char):
                 sentence = self._flush_sentence(sentence_chars)
@@ -284,14 +302,16 @@ class VoicePipeline:
 
     def _is_sentence_ready(self, sentence_chars: list[str], latest_char: str) -> bool:
         text_len = len("".join(sentence_chars).strip())
-        if text_len >= self._config.max_sentence_chars:
-            return True
-        return latest_char in _SENTENCE_ENDINGS and text_len >= self._config.min_sentence_chars
+        return latest_char in _SENTENCE_PUNCTUATION and text_len > 0
 
     def _flush_sentence(self, sentence_chars: list[str]) -> str | None:
         sentence = "".join(sentence_chars).strip()
         sentence_chars.clear()
         return sentence or None
+
+    @staticmethod
+    def _is_common_display_char(char: str) -> bool:
+        return char in _SENTENCE_CHARS and "\u4e00" <= char <= "\u9fff"
 
     def _raise_if_cancelled(self) -> None:
         if self._cancel_requested:

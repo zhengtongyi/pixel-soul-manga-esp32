@@ -13,14 +13,16 @@ struct ws_client {
     char device_id[CLOUD_PROTOCOL_DEVICE_ID_MAX_LEN];
     uint32_t connect_timeout_ms;
     uint32_t io_timeout_ms;
-    size_t json_buffer_size;
+    size_t send_json_buffer_size;
+    size_t recv_json_buffer_size;
     size_t pcm_buffer_size;
     cloud_audio_stream_config_t input_audio_config;
     cloud_audio_stream_config_t output_audio_config;
     cloud_transport_t *transport;
     ws_client_state_t state;
     esp_err_t last_error;
-    char *json_buffer;
+    char *send_json_buffer;
+    char *recv_json_buffer;
     uint8_t *pcm_buffer;
 };
 
@@ -181,16 +183,17 @@ static esp_err_t fill_protocol_error(ws_client_t *client,
 
 static esp_err_t recv_text_message(ws_client_t *client,
                                    cloud_protocol_message_t *msg,
-                                   ws_client_result_t *out)
+                                   ws_client_result_t *out,
+                                   uint32_t timeout_ms)
 {
     cloud_transport_frame_t frame;
     esp_err_t ret;
 
     ret = cloud_transport_recv(client->transport,
                                &frame,
-                               client->json_buffer,
-                               client->json_buffer_size,
-                               client->io_timeout_ms);
+                               client->recv_json_buffer,
+                               client->recv_json_buffer_size,
+                               timeout_ms);
     if (ret != ESP_OK) {
         return fill_transport_result(client, out, ret);
     }
@@ -203,7 +206,7 @@ static esp_err_t recv_text_message(ws_client_t *client,
         return fill_protocol_error(client, out, ESP_ERR_INVALID_RESPONSE);
     }
 
-    ret = cloud_protocol_parse_text(client->json_buffer, frame.bytes_read, msg);
+    ret = cloud_protocol_parse_text(client->recv_json_buffer, frame.bytes_read, msg);
     if (ret != ESP_OK || msg->type == CLOUD_PROTOCOL_MSG_UNKNOWN) {
         return fill_protocol_error(client, out, ret == ESP_OK ? ESP_ERR_INVALID_RESPONSE : ret);
     }
@@ -305,16 +308,23 @@ static esp_err_t message_to_result(ws_client_t *client,
     }
 }
 
-static esp_err_t ws_client_recv_message(ws_client_t *client, ws_client_result_t *out)
+static esp_err_t ws_client_recv_message_timeout(ws_client_t *client,
+                                                ws_client_result_t *out,
+                                                uint32_t timeout_ms)
 {
     cloud_protocol_message_t msg;
     esp_err_t ret;
 
-    ret = recv_text_message(client, &msg, out);
+    ret = recv_text_message(client, &msg, out, timeout_ms);
     if (ret != ESP_OK || out->type != WS_CLIENT_RESULT_NONE) {
         return ret;
     }
     return message_to_result(client, &msg, out);
+}
+
+static esp_err_t ws_client_recv_message(ws_client_t *client, ws_client_result_t *out)
+{
+    return ws_client_recv_message_timeout(client, out, client->io_timeout_ms);
 }
 
 static esp_err_t validate_connect_ack(ws_client_t *client, ws_client_result_t *out)
@@ -348,7 +358,8 @@ void ws_client_config_init_defaults(ws_client_config_t *config)
     memset(config, 0, sizeof(*config));
     config->connect_timeout_ms = WS_CLIENT_DEFAULT_CONNECT_TIMEOUT_MS;
     config->io_timeout_ms = WS_CLIENT_DEFAULT_IO_TIMEOUT_MS;
-    config->json_buffer_size = WS_CLIENT_DEFAULT_JSON_BUFFER_SIZE;
+    config->send_json_buffer_size = WS_CLIENT_DEFAULT_SEND_JSON_BUFFER_SIZE;
+    config->recv_json_buffer_size = WS_CLIENT_DEFAULT_RECV_JSON_BUFFER_SIZE;
     config->pcm_buffer_size = WS_CLIENT_DEFAULT_PCM_BUFFER_SIZE;
     cloud_protocol_default_audio_config(&config->input_audio_config);
     cloud_protocol_default_audio_config(&config->output_audio_config);
@@ -364,7 +375,9 @@ esp_err_t ws_client_create(ws_client_t **out_client, const ws_client_config_t *c
     }
     *out_client = NULL;
     if (!is_non_empty(config->uri) || !is_non_empty(config->device_id) ||
-        config->json_buffer_size == 0 || config->pcm_buffer_size == 0) {
+        config->send_json_buffer_size == 0 ||
+        config->recv_json_buffer_size == 0 ||
+        config->pcm_buffer_size == 0) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -384,16 +397,20 @@ esp_err_t ws_client_create(ws_client_t **out_client, const ws_client_config_t *c
 
     client->connect_timeout_ms = config->connect_timeout_ms;
     client->io_timeout_ms = config->io_timeout_ms;
-    client->json_buffer_size = config->json_buffer_size;
+    client->send_json_buffer_size = config->send_json_buffer_size;
+    client->recv_json_buffer_size = config->recv_json_buffer_size;
     client->pcm_buffer_size = config->pcm_buffer_size;
     client->input_audio_config = config->input_audio_config;
     client->output_audio_config = config->output_audio_config;
     client->state = WS_CLIENT_STATE_IDLE;
     client->last_error = ESP_OK;
 
-    client->json_buffer = malloc(client->json_buffer_size);
+    client->send_json_buffer = malloc(client->send_json_buffer_size);
+    client->recv_json_buffer = malloc(client->recv_json_buffer_size);
     client->pcm_buffer = malloc(client->pcm_buffer_size);
-    if (client->json_buffer == NULL || client->pcm_buffer == NULL) {
+    if (client->send_json_buffer == NULL ||
+        client->recv_json_buffer == NULL ||
+        client->pcm_buffer == NULL) {
         ws_client_destroy(client);
         return ESP_ERR_NO_MEM;
     }
@@ -408,7 +425,8 @@ void ws_client_destroy(ws_client_t *client)
         return;
     }
     ws_client_destroy_transport(client);
-    free(client->json_buffer);
+    free(client->send_json_buffer);
+    free(client->recv_json_buffer);
     free(client->pcm_buffer);
     free(client);
 }
@@ -448,8 +466,8 @@ esp_err_t ws_client_connect(ws_client_t *client, ws_client_result_t *out)
     }
 
     client->state = WS_CLIENT_STATE_CONNECTED;
-    ret = cloud_protocol_build_connect(client->json_buffer,
-                                       client->json_buffer_size,
+    ret = cloud_protocol_build_connect(client->send_json_buffer,
+                                       client->send_json_buffer_size,
                                        client->device_id,
                                        &client->input_audio_config,
                                        &client->output_audio_config,
@@ -459,7 +477,7 @@ esp_err_t ws_client_connect(ws_client_t *client, ws_client_result_t *out)
         return fill_protocol_error(client, out, ret);
     }
 
-    ret = cloud_transport_send_text(client->transport, client->json_buffer, json_len, client->io_timeout_ms);
+    ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
         result_set_simple(out, WS_CLIENT_RESULT_TRANSPORT_ERROR, ret);
@@ -491,8 +509,8 @@ esp_err_t ws_client_send_hello(ws_client_t *client, const char *session_id, bool
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cloud_protocol_build_hello(client->json_buffer,
-                                     client->json_buffer_size,
+    ret = cloud_protocol_build_hello(client->send_json_buffer,
+                                     client->send_json_buffer_size,
                                      session_id,
                                      cold_start_warmup,
                                      NULL,
@@ -500,7 +518,7 @@ esp_err_t ws_client_send_hello(ws_client_t *client, const char *session_id, bool
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cloud_transport_send_text(client->transport, client->json_buffer, json_len, client->io_timeout_ms);
+    ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
     }
@@ -526,8 +544,8 @@ esp_err_t ws_client_send_audio_turn(ws_client_t *client,
         return ESP_ERR_INVALID_ARG;
     }
 
-    ret = cloud_protocol_build_audio(client->json_buffer,
-                                     client->json_buffer_size,
+    ret = cloud_protocol_build_audio(client->send_json_buffer,
+                                     client->send_json_buffer_size,
                                      session_id,
                                      turn_id,
                                      cfg,
@@ -540,7 +558,7 @@ esp_err_t ws_client_send_audio_turn(ws_client_t *client,
     }
 
     /* 阶段 1：先发 JSON metadata；阶段 2：紧随 binary PCM，避免 Cloud 读流错位。 */
-    ret = cloud_transport_send_text(client->transport, client->json_buffer, json_len, client->io_timeout_ms);
+    ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret == ESP_OK) {
         ret = cloud_transport_send_binary(client->transport, pcm, pcm_len, client->io_timeout_ms);
     }
@@ -562,8 +580,8 @@ esp_err_t ws_client_cancel_turn(ws_client_t *client,
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cloud_protocol_build_cancel(client->json_buffer,
-                                      client->json_buffer_size,
+    ret = cloud_protocol_build_cancel(client->send_json_buffer,
+                                      client->send_json_buffer_size,
                                       session_id,
                                       turn_id,
                                       reason,
@@ -572,14 +590,14 @@ esp_err_t ws_client_cancel_turn(ws_client_t *client,
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cloud_transport_send_text(client->transport, client->json_buffer, json_len, client->io_timeout_ms);
+    ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
     }
     return ret;
 }
 
-esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id)
+esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id, const char *reason)
 {
     size_t json_len;
     esp_err_t ret;
@@ -588,15 +606,16 @@ esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id)
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cloud_protocol_build_end(client->json_buffer,
-                                   client->json_buffer_size,
+    ret = cloud_protocol_build_end(client->send_json_buffer,
+                                   client->send_json_buffer_size,
                                    session_id,
+                                   reason,
                                    NULL,
                                    &json_len);
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = cloud_transport_send_text(client->transport, client->json_buffer, json_len, client->io_timeout_ms);
+    ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
         return ret;
@@ -606,6 +625,14 @@ esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id)
 }
 
 esp_err_t ws_client_recv_next(ws_client_t *client, ws_client_result_t *out)
+{
+    if (client == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ws_client_recv_next_timeout(client, out, client->io_timeout_ms);
+}
+
+esp_err_t ws_client_recv_next_timeout(ws_client_t *client, ws_client_result_t *out, uint32_t timeout_ms)
 {
     esp_err_t ret;
 
@@ -617,7 +644,7 @@ esp_err_t ws_client_recv_next(ws_client_t *client, ws_client_result_t *out)
     if (ret != ESP_OK) {
         return ret;
     }
-    return ws_client_recv_message(client, out);
+    return ws_client_recv_message_timeout(client, out, timeout_ms);
 }
 
 ws_client_state_t ws_client_get_state(const ws_client_t *client)

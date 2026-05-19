@@ -46,6 +46,7 @@ FooterBar 是全局固定底栏，不归单个页面直接管理。
 - `BOOT` / `KEY` chip 为黑底白字。
 - 多组操作之间使用竖向虚线分隔。
 - AI Footer 激活时隐藏默认操作容器，只显示 AI 文本。
+- 页面切换只更新主 content；AI Footer 激活时，Footer 不随 BOOT 单击/双击页面切换而回到默认提示。
 
 ## 4. AI Footer 长文本策略
 
@@ -60,12 +61,13 @@ AI 状态文本：
 | 状态 | 显示 |
 |---|---|
 | Listening | `LISTENING...` |
-| Uploading | `UPLOADING...` |
 | Thinking | `THINKING...` |
-| Speaking | `SPEAKING...` |
-| Result | `AI: <display_text>` |
+| Speaking | 云端回复文本 |
+| Result | `<text>` |
 | Done | `DONE` |
 | Error | `AI ERROR`，随后自动回默认 Footer |
+
+音频上传和等待云端处理统一显示 `THINKING...`，不单独显示 `UPLOADING...`；设备侧不区分 `display_text / speak_text`，Footer 直接显示云端返回的 `text`。
 
 ## 5. 字体规范
 

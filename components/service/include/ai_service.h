@@ -12,8 +12,9 @@ extern "C" {
 #endif
 
 #define AI_SERVICE_MESSAGE_MAX_LEN             CLOUD_PROTOCOL_TEXT_MAX_LEN
-#define AI_SERVICE_DEFAULT_THINKING_TIMEOUT_MS 60000U
-#define AI_SERVICE_MAX_THINKING_TIMEOUT_MS     120000U
+#define AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS 45000U
+#define AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS     120000U
+#define AI_SERVICE_MAX_UPLOAD_PCM_BYTES             (32000U * 11U)
 
 typedef enum {
     AI_SERVICE_STATE_IDLE = 0,
@@ -49,7 +50,7 @@ typedef void (*ai_service_event_cb_t)(ai_service_event_t event, void *ctx);
 typedef struct {
     const char *cloud_uri;
     const char *device_id;
-    uint32_t thinking_timeout_ms;
+    uint32_t recv_watchdog_timeout_ms;
     ai_service_event_cb_t event_cb;
     void *event_ctx;
 } ai_service_config_t;

@@ -1,9 +1,11 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
+#include "esp_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,20 +34,23 @@ typedef struct {
     gpio_num_t display_cs_io;
     gpio_num_t display_rst_io;
 
-    uint8_t es8311_addr;
-    uint8_t es7210_addr;
-    uint8_t shtc3_addr;
-    uint8_t pcf85063_addr;
-
-    float shtc3_temp_offset_c;
-    int time_valid_min_year;
-
     int audio_sample_rate_hz;
     int audio_channels;
     int audio_bits_per_sample;
 } bsp_board_config_t;
 
+typedef struct {
+    bool i2c;
+    bool i2s;
+} bsp_board_bus_init_t;
+
+typedef struct {
+    bsp_board_bus_init_t buses;
+} bsp_board_init_config_t;
+
 const bsp_board_config_t *bsp_board_get_config(void);
+void bsp_board_init_config_defaults(bsp_board_init_config_t *config);
+esp_err_t bsp_board_init(const bsp_board_init_config_t *config);
 
 #ifdef __cplusplus
 }
