@@ -23,7 +23,7 @@ height_(height)
     buscfg.sclk_io_num                   = scl;
     buscfg.quadwp_io_num                 = -1;
     buscfg.quadhd_io_num                 = -1;
-    buscfg.max_transfer_sz               = transfer;
+    buscfg.max_transfer_sz               = transfer >> 3;
     ret                                  = spi_bus_initialize(spihost, &buscfg, SPI_DMA_CH_AUTO);
     ESP_ERROR_CHECK(ret);
 
@@ -49,7 +49,12 @@ height_(height)
     Set_ResetIOLevel(1);
 
     DisplayLen                = transfer >> 3; //(1byte 8ipex)
-    DispBuffer                = (uint8_t *) heap_caps_malloc(DisplayLen, MALLOC_CAP_SPIRAM);
+    /*
+     * RLCD_Display() 会把 DispBuffer 直接交给 esp_lcd_panel_io_tx_color()。
+     * 该 buffer 必须常驻内部 DMA 内存；如果放在 PSRAM，SPI driver 会在每次刷屏时
+     * 临时申请内部 DMA bounce buffer，AI/SR/Wi-Fi 高峰期容易因 no-mem 触发 panic。
+     */
+    DispBuffer                = (uint8_t *) heap_caps_malloc(DisplayLen, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
     assert(DispBuffer);
 
 #if (AlgorithmOptimization == 3)
