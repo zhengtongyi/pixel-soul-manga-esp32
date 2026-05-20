@@ -54,9 +54,22 @@ dkms.conf
 # ESP-IDF build output
 /build/
 build/
+/build_*/
+
+# ESP-IDF Component Manager output
+/managed_components/
 
 # Python cache
 __pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.cache/
+
+# Local runtime / smoke logs
+*.log
+*.err
 
 # Local editor / agent state
 .claude/
@@ -71,6 +84,8 @@ firmware/
 # Legacy cloud module was removed from the active codebase. Keep any local
 # leftovers, exported configs, or old smoke records out of git.
 cloud/
+/cloud_new/
+cloud_new_runtime.*
 cloud_new/configs/agent.env
 cloud_new/clients/asr_client/asr_client.config.json
 cloud_new/clients/models/

@@ -1,52 +1,79 @@
-# Pixel Soul Manga
+# Pixel Soul Manga ESP32
 
-**Pixel Soul Manga** 是一个基于 ESP32-S3、400×300 横屏 1bit 黑白反射屏、双按键、音频外设与自研云端 AI 的桌面漫画风 AI 宠物终端项目。
+Pixel Soul Manga 是一个基于 ESP32-S3 的 400x300 横屏 1bit 黑白反射屏桌面 AI 宠物终端。设备侧负责 UI、按键、传感器、音频采集/播放、唤醒词/VAD、WebSocket 协议和 AI Footer 交互；云端 AI 服务已拆分到独立仓库。
 
-当前文档基线：**v0.6 cloud_new 设备接入准备**。
+云端仓库：<https://gitee.com/zhengtongyi/pixel-soul-cloud-new>
+
+## 当前状态
+
+- 三主页面：`Home / Game / Info`，通过 `PageManager` 切换。
+- 全局 AI Footer：支持 `LISTENING / THINKING / SPEAKING / ERROR` 等短状态展示。
+- 输入：`BOOT_KEY` 单击翻页、双击回 Home、长按进入或退出 AI；`KEY` 在 Game 页计分。
+- 设备基础服务：Button、Network、Sensor、Time、Audio、SR、AI、Cloud protocol。
+- AI 语音闭环：唤醒词进入会话，VAD 采集用户语音，云端返回文本和 PCM，设备播放 TTS。
+- 关键交互：多轮对话、等待/播放期间打断、主动退出、超时降级、`AI BUSY` 可恢复提示。
+- 显示稳定性：RLCD 1bit 发送缓冲改为内部 DMA 内存，避免 AI/SR/Wi-Fi 并发时刷屏 no-mem panic。
+
+## 仓库边界
+
+本仓库只提交 ESP32-S3 设备固件、设备侧协议和设备侧文档。
+
+不提交：
+
+- `cloud_new/`：本地可保留作联调备份，正式云端代码见独立仓库。
+- `managed_components/`：由 ESP-IDF Component Manager 根据 `main/idf_component.yml` 和 `dependencies.lock` 恢复。
+- 本地 build、日志、模型、真实 `.env`、测试 record、个人音色样本。
 
 ## 快速开始
 
+推荐环境：
+
+- Windows 10/11
+- ESP-IDF v5.5.3
+- 目标芯片：ESP32-S3
+- 终端：ESP-IDF PowerShell
+
 ```powershell
-& 'C:\Espressif\tools\Microsoft.v5.5.3.PowerShell_profile.ps1'
+. 'C:\Espressif\tools\Microsoft.v5.5.3.PowerShell_profile.ps1'
 idf.py build
 idf.py -p COMx flash monitor
 ```
 
-## 当前版本入口
+`COMx` 替换为实际串口，例如 `COM6`。monitor 中使用 `Ctrl + ]` 退出。
 
-- 产品目标：`docs/PRD.md`
-- 技术架构：`docs/TECHNICAL_DESIGN.md`
-- UI 规范：`docs/UI_SPEC.md`
-- 设备接入业务需求：`docs/设备接入--业务需求.md`
-- 设备接入设计开发要求：`docs/设备接入--设计开发要求.md`
-- 云端新模块：`cloud_new/cloud_new_设计开发说明.md`
-- 云端测试策略：`cloud_new/测试策略.md`
+默认 AI 云端地址是本地联调示例，正式运行可在构建时覆盖：
 
-## 设备侧模块现状
+```powershell
+idf.py -DAI_SERVICE_CLOUD_URI="ws://<cloud-host>:8765" build
+```
 
-- `AIService`：已接入 `ws_client`、下行播放、固定时长录音 turn。
-- `AudioService`：已作为音频输入/输出统一入口，代码位于 `components/service/src/audio_service.c` 和 `components/service/include/audio_service.h`。
-- `ws_client / cloud_transport / cloud_protocol`：已作为设备侧 cloud_new WebSocket 协议链路。
-- `SRService`：已落地服务入口和 `sr_ringbuf` 依赖；真实 ESP-SR/VAD 唤醒词、防抖、pre-roll 和播放防自激继续作为下一阶段接入任务。
-
-## 文档目录
+## 目录结构
 
 ```text
-README.md
-AGENTS.md
-CHANGELOG.md
-docs/
-  PRD.md
-  TECHNICAL_DESIGN.md
-  UI_SPEC.md
-  设备接入--业务需求.md
-  设备接入--设计开发要求.md
-  设备接入--AIService开发计划.md
-  设备接入--AIService录音接入开发计划.md
-  diagrams/
-  ui/
-cloud_new/
-  cloud_new_业务需求.md
-  cloud_new_设计开发说明.md
-  测试策略.md
+main/                  ESP-IDF app_main 入口
+components/
+  app_application/     页面流程、App 事件和 AI Footer 业务编排
+  display/             RLCD / LVGL 显示适配
+  service/             Button、Network、Audio、SR、AI、Cloud 等基础服务
+  test/                设备侧 smoke / component 测试入口
+docs/                  产品、架构、验收和展示文档
 ```
+
+## 文档入口
+
+- [项目展示说明](docs/项目展示说明.md)
+- [文档导航](docs/README.md)
+- [项目验收记录](docs/项目验收记录.md)
+- [端云协议摘要](docs/端云协议摘要.md)
+- [产品 PRD](docs/PRD.md)
+- [技术设计](docs/TECHNICAL_DESIGN.md)
+- [设备接入业务需求](docs/设备接入--业务需求.md)
+- [设备接入设计开发要求](docs/设备接入--设计开发要求.md)
+
+## 面试可讲重点
+
+- 在资源受限 ESP32-S3 上把 UI、音频、VAD、Wi-Fi 和 WebSocket AI 链路做成可运行闭环。
+- 用 `AudioService` token 模型统一管理录音和播放，避免多模块抢占 I2S/codec。
+- 用 `AIService` 统一处理 session、turn、打断、迟到结果丢弃、busy 恢复和 UI 状态投影。
+- 用 `SRService` 承接 ESP-SR 唤醒词/VAD，不让页面或按键层直接抢麦克风。
+- 端云拆仓后，设备侧仍保留窄协议边界，第三方 API key 和 `agent_session_key` 不落端。
