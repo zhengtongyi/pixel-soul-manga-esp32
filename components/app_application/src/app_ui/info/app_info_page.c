@@ -80,20 +80,23 @@ static void draw_info_cat_image(lv_obj_t *parent, int x, int y)
     app_ui_disable_scroll(image);
 }
 
-void app_info_page_render(lv_obj_t *parent, const app_info_view_model_t *view_model)
+void app_info_page_render(lv_obj_t *parent, const app_info_model_t *view_model)
 {
     const char *wifi_text = view_model != NULL ? view_model->wifi_text : "Disconnected";
     const char *ip_text = view_model != NULL ? view_model->ip_text : "--.--.--.--";
     const char *ai_text = view_model != NULL ? view_model->ai_text : "Offline";
+    const char *sr_text = view_model != NULL ? view_model->sr_text : "N/A";
+    const char *time_text = view_model != NULL ? view_model->time_text : "N/A";
+    const char *mic_text = view_model != NULL ? view_model->mic_text : "N/A";
     const char *sensor_text = view_model != NULL ? view_model->sensor_text : "N/A";
     lv_obj_t *list = create_info_list(parent);
 
     create_info_row_flex(list, LV_SYMBOL_WIFI, NULL, "Wi-Fi", wifi_text, 356);
     create_info_row_flex(list, INFO_SYMBOL_GLOBE, &pixel_soul_info_icon_26, "IP", ip_text, 356);
     create_info_row_flex(list, INFO_SYMBOL_AI, &pixel_soul_ai_icon_26, "AI", ai_text, 356);
+    create_info_row_flex(list, INFO_SYMBOL_AI, &pixel_soul_ai_icon_26, "SR", sr_text, 292);
     create_info_row_flex(list, INFO_SYMBOL_SENSOR, &pixel_soul_info_icon_26, "Sensor", sensor_text, 292);
-    create_info_row_flex(list, LV_SYMBOL_BATTERY_3, NULL, "Battery", "82%", 292);
-    create_info_row_flex(list, LV_SYMBOL_SD_CARD, NULL, "SD", "OK", 292);
-    create_info_row_flex(list, INFO_SYMBOL_MIC, &pixel_soul_info_icon_26, "Mic", "OK", 0);
+    create_info_row_flex(list, LV_SYMBOL_BELL, NULL, "Time", time_text, 292);
+    create_info_row_flex(list, INFO_SYMBOL_MIC, &pixel_soul_info_icon_26, "Mic", mic_text, 0);
     draw_info_cat_image(parent, 294, 134);
 }

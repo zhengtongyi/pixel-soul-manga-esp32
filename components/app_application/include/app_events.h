@@ -19,6 +19,7 @@ typedef enum {
 
     APP_EVENT_PAGE_CHANGED,
 
+    APP_EVENT_AI_IDLE,
     APP_EVENT_AI_LISTENING,
     APP_EVENT_AI_UPLOADING,
     APP_EVENT_AI_THINKING,
@@ -26,6 +27,12 @@ typedef enum {
     APP_EVENT_AI_REPLY_TEXT,
     APP_EVENT_AI_DONE,
     APP_EVENT_AI_ERROR,
+    APP_EVENT_AI_WAKE_WORD,
+    APP_EVENT_AI_SPEECH_START,
+    APP_EVENT_AI_SPEECH_END,
+    APP_EVENT_AI_INTERRUPT,
+    APP_EVENT_AI_SR_TIMEOUT,
+    APP_EVENT_AI_SR_ERROR,
 
     APP_EVENT_AUDIO_PLAY_DONE,
 
@@ -42,7 +49,7 @@ typedef struct {
     int64_t timestamp_ms;
 
     union {
-        button_event_t button;
+        button_service_event_t button;
     } payload;
 
     void *data;

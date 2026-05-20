@@ -13,7 +13,7 @@ AI Footer 至少需要以下状态原型：
 - Listening：`LISTENING...`。
 - Thinking：`THINKING...`。
 - Speaking：`SPEAKING...` 或 AI 文本。
-- Result：`AI: <display_text>`。
+- Result：`AI: <text>`。
 - Error：`AI ERROR`。
 
 长文本阶段策略：

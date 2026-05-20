@@ -1,21 +1,4 @@
-idf_component_register(
-    SRCS
-        "src/button_service.c"
-        "src/network_service.c"
-        "src/network_types.c"
-        "src/sensor_service.c"
-        "src/sensor_types.c"
-        "src/time_service.c"
-        "src/time_types.c"
-        "src/audio_service.c"
-        "src/network/network_storage.c"
-        "src/network/network_dns.c"
-        "src/network/network_portal.c"
-        "src/network/network_portal_page.c"
-    INCLUDE_DIRS
-        "include"
-        "src/network"
-    REQUIRES
+set(SERVICE_REQUIRES
         bsp
         esp_common
         esp_event
@@ -24,9 +7,46 @@ idf_component_register(
         esp_timer
         esp_wifi
         espressif__button
+        espressif__esp_codec_dev
         json
         log
         lwip
         nvs_flash
         freertos
+        tcp_transport
+        espressif__esp-sr
 )
+
+idf_component_register(
+    SRCS
+        "src/button/button_service.c"
+        "src/network/network_service.c"
+        "src/network/network_types.c"
+        "src/sensor/sensor_service.c"
+        "src/sensor/sensor_types.c"
+        "src/time/time_service.c"
+        "src/time/time_types.c"
+        "src/audio/audio_service.c"
+        "src/sensor/shtc3.c"
+        "src/time/pcf85063.c"
+        "src/audio/audio_codec.c"
+        "src/audio/audio_codec_board.c"
+        "src/ai/ai_service.c"
+        "src/ai/ai_service_worker.c"
+        "src/sr/sr_service.c"
+        "src/sr/sr_service_helpers.c"
+        "src/cloud/cloud_protocol.c"
+        "src/cloud/cloud_transport.c"
+        "src/cloud/ws_client.c"
+        "src/network/network_storage.c"
+        "src/network/network_dns.c"
+        "src/network/network_portal.c"
+        "src/network/network_portal_page.c"
+    INCLUDE_DIRS
+        "include"
+    REQUIRES
+        ${SERVICE_REQUIRES}
+)
+
+# 第二阶段普通固件默认接入 ESP-SR 后端，旧 CMakeCache 不再影响 SR 主链路。
+target_compile_definitions(${COMPONENT_LIB} PRIVATE SR_SERVICE_ESP_SR_ENABLED=1)

@@ -1,9 +1,0 @@
-stateDiagram-v2
-    [*] --> Released
-    Released --> Pressed: button down after debounce
-    Pressed --> LongPressed: held >= 800ms
-    LongPressed --> Released: button up / emit long
-    Pressed --> WaitSecondClick: button up < 800ms
-    WaitSecondClick --> PressedSecond: second down within 300ms
-    PressedSecond --> Released: second up / emit double
-    WaitSecondClick --> Released: timeout / emit short

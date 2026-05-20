@@ -59,26 +59,6 @@ void app_page_manager_go_home(void)
     switch_to_page(APP_PAGE_HOME);
 }
 
-void app_page_manager_handle_key_button(button_action_t action)
-{
-    switch (action) {
-    case BUTTON_ACTION_SINGLE_CLICK:
-    case BUTTON_ACTION_LONG_PRESS:
-    case BUTTON_ACTION_LONG_HOLD:
-        if (s_current_page == APP_PAGE_GAME) {
-            app_ui_game_add_merit();
-        } else {
-            ESP_LOGI(TAG, "KEY action reserved for page: %s",
-                     app_page_to_str(s_current_page));
-        }
-        break;
-
-    default:
-        ESP_LOGD(TAG, "ignore key action: %d", action);
-        break;
-    }
-}
-
 void app_page_manager_refresh(void)
 {
     app_ui_show_page(s_current_page);

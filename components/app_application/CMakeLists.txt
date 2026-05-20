@@ -4,6 +4,11 @@ idf_component_register(
         "src/app_event_bus.c"
         "src/app_page_manager.c"
         "src/app_types.c"
+        "src/app_flow/app_ai_flow.c"
+        "src/app_flow/app_data_flow.c"
+        "src/app_flow/app_game_flow.c"
+        "src/app_flow/app_input_policy.c"
+        "src/app_flow/app_nav_flow.c"
         "src/app_ui/app_ui.c"
         "src/app_ui/app_ui_common.c"
         "src/app_ui/app_footer_bar.c"
@@ -13,8 +18,8 @@ idf_component_register(
         "src/app_ui/info/app_info_event.c"
         "src/app_ui/game/app_game_page.c"
         "src/app_ui/game/app_game_event.c"
-        "src/app_ui/chat/app_chat_overlay_event.c"
         "src/app_ui/fonts/pixel_soul_cn_16.c"
+        "src/app_ui/fonts/pixel_soul_cn_chat_16.c"
         "src/app_ui/fonts/pixel_soul_cn_20.c"
         "src/app_ui/fonts/pixel_soul_cn_24.c"
         "src/app_ui/fonts/pixel_soul_ai_icon_26.c"
@@ -37,10 +42,10 @@ idf_component_register(
     INCLUDE_DIRS
         "include"
         "src/app_ui"
+        "src/app_flow"
         "src/app_ui/home"
         "src/app_ui/info"
         "src/app_ui/game"
-        "src/app_ui/chat"
     REQUIRES
         service
         display

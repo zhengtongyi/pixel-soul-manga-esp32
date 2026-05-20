@@ -1,0 +1,376 @@
+#include "audio_codec_board.h"
+
+#include <string.h>
+
+#include "bsp_board.h"
+#include "bsp_gpio.h"
+#include "bsp_i2c.h"
+#include "bsp_i2s.h"
+#include "audio_codec_ctrl_if.h"
+#include "audio_codec_data_if.h"
+#include "audio_codec_gpio_if.h"
+#include "driver/gpio.h"
+#include "esp_check.h"
+#include "esp_codec_dev_defaults.h"
+#include "esp_log.h"
+#include "es7210_adc.h"
+#include "es8311_codec.h"
+#include "service_config.h"
+
+static const char *TAG = "audio_codec_board";
+
+static audio_board_codec_config_t s_codec_config;
+static bool s_config_ready;
+
+static const audio_codec_data_if_t *s_audio_data_if;
+static const audio_codec_gpio_if_t *s_audio_gpio_if;
+
+static const audio_codec_ctrl_if_t *s_dac_ctrl_if;
+static const audio_codec_if_t *s_dac_codec_if;
+static esp_codec_dev_handle_t s_dac_dev;
+
+static const audio_codec_ctrl_if_t *s_adc_ctrl_if;
+static const audio_codec_if_t *s_adc_codec_if;
+static esp_codec_dev_handle_t s_adc_dev;
+static uint8_t s_adc_mic_selected = ES7210_SEL_MIC1;
+
+static void audio_board_load_config(void)
+{
+    if (s_config_ready) {
+        return;
+    }
+
+    const bsp_board_config_t *board = bsp_board_get_config();
+    s_codec_config = (audio_board_codec_config_t){
+        .pa_en_io = board->pa_en_io,
+        .es8311_addr = SERVICE_AUDIO_ES8311_ADDR,
+        .es7210_addr = SERVICE_AUDIO_ES7210_ADDR,
+    };
+    s_config_ready = true;
+}
+
+const audio_board_codec_config_t *audio_board_get_codec_config(void)
+{
+    audio_board_load_config();
+    return &s_codec_config;
+}
+
+esp_err_t audio_board_pa_init(void)
+{
+    audio_board_load_config();
+
+    if (s_codec_config.pa_en_io == GPIO_NUM_NC) {
+        return ESP_OK;
+    }
+
+    gpio_config_t io_conf = {
+        .pin_bit_mask = (1ULL << s_codec_config.pa_en_io),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = 0,
+        .pull_down_en = 0,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+
+    ESP_RETURN_ON_ERROR(gpio_config(&io_conf), TAG, "PA gpio config failed");
+    ESP_RETURN_ON_ERROR(bsp_gpio_set_level(s_codec_config.pa_en_io, 0), TAG, "PA off failed");
+    ESP_LOGI(TAG, "PA ready gpio=%d", s_codec_config.pa_en_io);
+    return ESP_OK;
+}
+
+esp_err_t audio_board_bus_init(audio_board_bus_t *bus)
+{
+    if (bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    audio_board_load_config();
+    *bus = (audio_board_bus_t){0};
+
+    ESP_RETURN_ON_ERROR(bsp_i2c_bus_get(&bus->i2c_bus), TAG, "shared I2C not ready");
+    ESP_RETURN_ON_ERROR(bsp_i2s_bus_get(&bus->i2s), TAG, "shared I2S not ready");
+
+    ESP_LOGI(TAG, "audio bus ready");
+    return ESP_OK;
+}
+
+esp_err_t audio_board_bus_deinit(audio_board_bus_t *bus)
+{
+    if (bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    bus->i2s = (bsp_i2s_bus_t){0};
+    bus->i2c_bus = NULL;
+    return ESP_OK;
+}
+
+esp_err_t audio_board_bus_probe_codec(audio_board_bus_t *bus,
+                                          uint8_t addr,
+                                          const char *name)
+{
+    if (bus == NULL || bus->i2c_bus == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t ret = i2c_master_probe(bus->i2c_bus, addr, 100);
+    if (ret == ESP_OK) {
+        ESP_LOGI(TAG, "probe ok %s addr=0x%02x", name == NULL ? "codec" : name, addr);
+        return ESP_OK;
+    }
+
+    ESP_LOGE(TAG, "probe failed %s addr=0x%02x ret=%s",
+             name == NULL ? "codec" : name,
+             addr,
+             esp_err_to_name(ret));
+    return ret;
+}
+
+esp_err_t audio_board_bus_set_enabled(audio_board_bus_t *bus, bool enabled)
+{
+    if (bus == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (bus->i2s.tx_handle == NULL || bus->i2s.rx_handle == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return bsp_i2s_bus_set_enabled(enabled);
+}
+
+static esp_err_t audio_board_links_init(const audio_board_bus_t *bus)
+{
+    if (bus == NULL || bus->i2s.tx_handle == NULL || bus->i2s.rx_handle == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (s_audio_data_if != NULL && s_audio_gpio_if != NULL) {
+        return ESP_OK;
+    }
+
+    audio_codec_i2s_cfg_t i2s_config = {
+        .tx_handle = bus->i2s.tx_handle,
+        .rx_handle = bus->i2s.rx_handle,
+    };
+
+    s_audio_data_if = audio_codec_new_i2s_data(&i2s_config);
+    if (s_audio_data_if == NULL) {
+        ESP_LOGE(TAG, "create data_if failed");
+        return ESP_FAIL;
+    }
+
+    s_audio_gpio_if = audio_codec_new_gpio();
+    if (s_audio_gpio_if == NULL) {
+        audio_codec_delete_data_if(s_audio_data_if);
+        s_audio_data_if = NULL;
+        ESP_LOGE(TAG, "create gpio_if failed");
+        return ESP_FAIL;
+    }
+
+    return ESP_OK;
+}
+
+static void audio_board_links_deinit_if_unused(void)
+{
+    if (s_dac_dev != NULL || s_adc_dev != NULL) {
+        return;
+    }
+
+    if (s_audio_gpio_if != NULL) {
+        audio_codec_delete_gpio_if(s_audio_gpio_if);
+        s_audio_gpio_if = NULL;
+    }
+
+    if (s_audio_data_if != NULL) {
+        audio_codec_delete_data_if(s_audio_data_if);
+        s_audio_data_if = NULL;
+    }
+}
+
+esp_err_t audio_board_dac_init(const audio_board_bus_t *bus,
+                                   esp_codec_dev_handle_t *out_dev)
+{
+    if (bus == NULL || bus->i2c_bus == NULL || out_dev == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    if (s_dac_dev != NULL) {
+        *out_dev = s_dac_dev;
+        return ESP_OK;
+    }
+
+    ESP_RETURN_ON_ERROR(audio_board_links_init(bus), TAG, "links init failed");
+
+    audio_codec_i2c_cfg_t i2c_config = {
+        .addr = (uint8_t)(s_codec_config.es8311_addr << 1),
+        .bus_handle = bus->i2c_bus,
+    };
+
+    s_dac_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_config);
+    if (s_dac_ctrl_if == NULL) {
+        ESP_LOGE(TAG, "create DAC ctrl_if failed");
+        goto fail;
+    }
+
+    /* MCLK 是板级布线信息，Service 只在挂载 codec 时读取 BSP 配置。 */
+    const bsp_board_config_t *board = bsp_board_get_config();
+    es8311_codec_cfg_t es8311_config = {
+        .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
+        .ctrl_if = s_dac_ctrl_if,
+        .gpio_if = s_audio_gpio_if,
+        .pa_pin = s_codec_config.pa_en_io,
+        .use_mclk = (board->i2s_mclk_io != GPIO_NUM_NC),
+    };
+
+    s_dac_codec_if = es8311_codec_new(&es8311_config);
+    if (s_dac_codec_if == NULL) {
+        ESP_LOGE(TAG, "create DAC codec_if failed");
+        goto fail;
+    }
+
+    esp_codec_dev_cfg_t dev_config = {
+        .codec_if = s_dac_codec_if,
+        .data_if = s_audio_data_if,
+        .dev_type = ESP_CODEC_DEV_TYPE_OUT,
+    };
+
+    s_dac_dev = esp_codec_dev_new(&dev_config);
+    if (s_dac_dev == NULL) {
+        ESP_LOGE(TAG, "create DAC device failed");
+        goto fail;
+    }
+
+    *out_dev = s_dac_dev;
+    ESP_LOGI(TAG, "DAC device ready");
+    return ESP_OK;
+
+fail:
+    if (s_dac_codec_if != NULL) {
+        audio_codec_delete_codec_if(s_dac_codec_if);
+        s_dac_codec_if = NULL;
+    }
+    if (s_dac_ctrl_if != NULL) {
+        audio_codec_delete_ctrl_if(s_dac_ctrl_if);
+        s_dac_ctrl_if = NULL;
+    }
+    audio_board_links_deinit_if_unused();
+    return ESP_FAIL;
+}
+
+static void audio_board_adc_release_device(void)
+{
+    if (s_adc_dev != NULL) {
+        (void)esp_codec_dev_close(s_adc_dev);
+        esp_codec_dev_delete(s_adc_dev);
+        s_adc_dev = NULL;
+    }
+
+    if (s_adc_codec_if != NULL) {
+        audio_codec_delete_codec_if(s_adc_codec_if);
+        s_adc_codec_if = NULL;
+    }
+
+    if (s_adc_ctrl_if != NULL) {
+        audio_codec_delete_ctrl_if(s_adc_ctrl_if);
+        s_adc_ctrl_if = NULL;
+    }
+}
+
+esp_err_t audio_board_adc_init_with_config(const audio_board_bus_t *bus,
+                                               esp_codec_dev_handle_t *out_dev,
+                                               const audio_board_adc_config_t *config)
+{
+    if (bus == NULL || bus->i2c_bus == NULL || out_dev == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    uint8_t mic_selected = ES7210_SEL_MIC1;
+    if (config != NULL && config->mic_selected != 0) {
+        mic_selected = config->mic_selected;
+    }
+
+    if (s_adc_dev != NULL) {
+        if (s_adc_mic_selected == mic_selected) {
+            *out_dev = s_adc_dev;
+            return ESP_OK;
+        }
+
+        audio_board_adc_release_device();
+    }
+
+    ESP_RETURN_ON_ERROR(audio_board_links_init(bus), TAG, "links init failed");
+
+    audio_codec_i2c_cfg_t i2c_config = {
+        .addr = (uint8_t)(s_codec_config.es7210_addr << 1),
+        .bus_handle = bus->i2c_bus,
+    };
+
+    s_adc_ctrl_if = audio_codec_new_i2c_ctrl(&i2c_config);
+    if (s_adc_ctrl_if == NULL) {
+        ESP_LOGE(TAG, "create ADC ctrl_if failed");
+        goto fail;
+    }
+
+    es7210_codec_cfg_t es7210_config = {
+        .ctrl_if = s_adc_ctrl_if,
+        .mic_selected = mic_selected,
+    };
+
+    s_adc_codec_if = es7210_codec_new(&es7210_config);
+    if (s_adc_codec_if == NULL) {
+        ESP_LOGE(TAG, "create ADC codec_if failed");
+        goto fail;
+    }
+
+    esp_codec_dev_cfg_t dev_config = {
+        .codec_if = s_adc_codec_if,
+        .data_if = s_audio_data_if,
+        .dev_type = ESP_CODEC_DEV_TYPE_IN,
+    };
+
+    s_adc_dev = esp_codec_dev_new(&dev_config);
+    if (s_adc_dev == NULL) {
+        ESP_LOGE(TAG, "create ADC device failed");
+        goto fail;
+    }
+
+    s_adc_mic_selected = mic_selected;
+    *out_dev = s_adc_dev;
+    ESP_LOGI(TAG, "ADC device ready mic=0x%x", (unsigned int)s_adc_mic_selected);
+    return ESP_OK;
+
+fail:
+    audio_board_adc_release_device();
+    audio_board_links_deinit_if_unused();
+    return ESP_FAIL;
+}
+
+esp_err_t audio_board_dac_deinit(void)
+{
+    if (s_dac_dev != NULL) {
+        (void)esp_codec_dev_close(s_dac_dev);
+        esp_codec_dev_delete(s_dac_dev);
+        s_dac_dev = NULL;
+    }
+
+    if (s_dac_codec_if != NULL) {
+        audio_codec_delete_codec_if(s_dac_codec_if);
+        s_dac_codec_if = NULL;
+    }
+
+    if (s_dac_ctrl_if != NULL) {
+        audio_codec_delete_ctrl_if(s_dac_ctrl_if);
+        s_dac_ctrl_if = NULL;
+    }
+
+    audio_board_links_deinit_if_unused();
+    return ESP_OK;
+}
+
+esp_err_t audio_board_adc_deinit(void)
+{
+    audio_board_adc_release_device();
+    s_adc_mic_selected = ES7210_SEL_MIC1;
+    audio_board_links_deinit_if_unused();
+    return ESP_OK;
+}

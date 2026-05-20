@@ -1,11 +1,9 @@
 idf_component_register(
     SRCS
-        "src/i2c_bus.c"
-        "src/audio/audio_board.c"
-        "src/audio/audio_codec.c"
-        "src/audio/audio_i2s.c"
-        "src/sensor/shtc3.c"
-        "src/time/pcf85063.c"
+        "src/bsp_board.c"
+        "src/bsp_gpio.c"
+        "src/bsp_i2c.c"
+        "src/bsp_i2s.c"
     INCLUDE_DIRS
         "include"
     REQUIRES
@@ -13,7 +11,6 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_i2c
         esp_driver_i2s
-        espressif__esp_codec_dev
         freertos
         log
 )

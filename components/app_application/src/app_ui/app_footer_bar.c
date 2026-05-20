@@ -7,6 +7,7 @@
 #include "esp_log.h"
 
 LV_FONT_DECLARE(pixel_soul_cn_16);
+LV_FONT_DECLARE(pixel_soul_cn_chat_16);
 
 #define FOOTER_BAR_X                 6
 #define FOOTER_BAR_W                 388
@@ -28,6 +29,13 @@ typedef struct {
     int chip_w;
     int action_w;
 } footer_action_t;
+
+typedef enum {
+    FOOTER_MODE_DEFAULT = 0,
+    FOOTER_MODE_AI_THINKING,
+    FOOTER_MODE_AI_TEXT_SCROLL,
+    FOOTER_MODE_AI_ERROR,
+} footer_mode_t;
 
 typedef struct {
     lv_obj_t *root;
@@ -83,6 +91,13 @@ static lv_obj_t *footer_create_plain(lv_obj_t *parent)
 static void footer_apply_font(lv_obj_t *label, lv_color_t color)
 {
     lv_obj_set_style_text_font(label, &pixel_soul_cn_16, 0);
+    lv_obj_set_style_text_color(label, color, 0);
+}
+
+static void footer_apply_ai_text_font(lv_obj_t *label, lv_color_t color)
+{
+    /* AI 回复是动态中文，使用独立常用字库，避免静态 UI 裁剪字库缺字。 */
+    lv_obj_set_style_text_font(label, &pixel_soul_cn_chat_16, 0);
     lv_obj_set_style_text_color(label, color, 0);
 }
 
@@ -210,7 +225,7 @@ static void footer_render_ai_text_unlocked(const char *text)
     lv_obj_set_pos(label, 10, 10);
     lv_obj_set_size(label, FOOTER_BAR_W - 20, 22);
     lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
-    footer_apply_font(label, lv_color_black());
+    footer_apply_ai_text_font(label, lv_color_black());
 }
 
 static void footer_render_default_locked(void)
@@ -265,6 +280,7 @@ void app_footer_bar_set_page(app_page_t page)
 {
     s_footer.current_page = page;
 
+    /* 页面切换只更新默认 Footer；AI Footer active 时保留当前对话文本/状态。 */
     if (!s_footer.ready || s_footer.mode != FOOTER_MODE_DEFAULT) {
         return;
     }
@@ -272,17 +288,7 @@ void app_footer_bar_set_page(app_page_t page)
     footer_with_lock(footer_render_default_locked);
 }
 
-void app_footer_bar_show_default(void)
-{
-    if (!s_footer.ready) {
-        return;
-    }
-
-    s_footer.mode = FOOTER_MODE_DEFAULT;
-    footer_with_lock(footer_render_default_locked);
-}
-
-void app_footer_bar_set_ai_state(footer_mode_t mode, const char *text)
+static void footer_set_ai_status(footer_mode_t mode, const char *text)
 {
     if (!s_footer.ready || mode == FOOTER_MODE_DEFAULT) {
         return;
@@ -299,7 +305,7 @@ void app_footer_bar_set_ai_state(footer_mode_t mode, const char *text)
     display_unlock();
 }
 
-void app_footer_bar_set_ai_text(const char *display_text)
+static void footer_set_ai_reply(const char *display_text)
 {
     if (!s_footer.ready) {
         return;
@@ -308,7 +314,7 @@ void app_footer_bar_set_ai_text(const char *display_text)
     const char *text = display_text != NULL ? display_text : "";
     const size_t prefix_len = utf8_prefix_len(text, FOOTER_AI_DISPLAY_MAX_BYTES);
 
-    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "AI: %.*s", (int)prefix_len, text);
+    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%.*s", (int)prefix_len, text);
     s_footer.mode = FOOTER_MODE_AI_TEXT_SCROLL;
 
     if (!display_lock(DISPLAY_LOCK_TIMEOUT_MS)) {
@@ -319,7 +325,7 @@ void app_footer_bar_set_ai_text(const char *display_text)
     display_unlock();
 }
 
-void app_footer_bar_set_error(const char *error_text)
+static void footer_set_error(const char *error_text)
 {
     if (!s_footer.ready) {
         return;
@@ -336,12 +342,28 @@ void app_footer_bar_set_error(const char *error_text)
     display_unlock();
 }
 
-bool app_footer_bar_is_ai_active(void)
+void app_footer_bar_set_model(const app_footer_model_t *model)
 {
-    return s_footer.ready && s_footer.mode != FOOTER_MODE_DEFAULT;
-}
+    if (model == NULL || !s_footer.ready) {
+        return;
+    }
 
-void app_footer_bar_tick(uint32_t now_ms)
-{
-    (void)now_ms;
+    switch (model->mode) {
+    case APP_FOOTER_MODE_PAGE_HINTS:
+        s_footer.mode = FOOTER_MODE_DEFAULT;
+        footer_with_lock(footer_render_default_locked);
+        break;
+    case APP_FOOTER_MODE_AI_STATUS:
+        footer_set_ai_status(FOOTER_MODE_AI_THINKING,
+                             model->text[0] != '\0' ? model->text : "AI");
+        break;
+    case APP_FOOTER_MODE_AI_REPLY:
+        footer_set_ai_reply(model->text);
+        break;
+    case APP_FOOTER_MODE_AI_ERROR:
+        footer_set_error(model->text[0] != '\0' ? model->text : "AI ERROR");
+        break;
+    default:
+        break;
+    }
 }

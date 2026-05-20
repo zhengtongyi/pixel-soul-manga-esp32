@@ -28,34 +28,53 @@ typedef struct {
 
 static const char *TAG = "ui";
 static app_ui_ctx_t s_ui;
-static network_snapshot_t s_net_snapshot;
-static sensor_snapshot_t s_sensor_snapshot;
-static time_snapshot_t s_time_snapshot;
+static app_status_model_t s_status_model = {
+    .time_text = "--:--",
+};
+static app_home_model_t s_home_model = {
+    .date_text = "DATE N/A",
+    .hour_text = "--",
+    .minute_text = "--",
+    .temp_text = "--.-C",
+    .humidity_text = "--%",
+    .pet_slot = APP_HOME_PET_SLOT_STUDY_AM,
+};
+static app_info_model_t s_info_model = {
+    .wifi_text = "Disconnected",
+    .ip_text = "--.--.--.--",
+    .ai_text = "N/A",
+    .sr_text = "N/A",
+    .time_text = "N/A",
+    .mic_text = "N/A",
+    .sensor_text = "N/A",
+};
+static app_game_model_t s_game_model;
+static app_footer_model_t s_footer_model = {
+    .mode = APP_FOOTER_MODE_PAGE_HINTS,
+};
 
 static void ui_update_status(app_page_t page)
 {
-    const char *time_text = s_time_snapshot.valid ? s_time_snapshot.time_text : "--:--";
+    const char *time_text = s_status_model.time_text[0] ? s_status_model.time_text : "--:--";
 
     lv_label_set_text(s_ui.status_time_label, time_text);
     lv_label_set_text(s_ui.status_page_label, app_page_to_str(page));
     lv_label_set_text(s_ui.status_battery_label, LV_SYMBOL_BATTERY_FULL);
 
-    bool show_wifi = (s_net_snapshot.status == NETWORK_STATUS_CONNECTED &&
-                      s_net_snapshot.has_ip);
-    lv_label_set_text(s_ui.status_wifi_label, show_wifi ? LV_SYMBOL_WIFI : "");
+    lv_label_set_text(s_ui.status_wifi_label, s_status_model.wifi_connected ? LV_SYMBOL_WIFI : "");
 }
 
 static void render_page_content(app_page_t page)
 {
     switch (page) {
     case APP_PAGE_HOME:
-        app_ui_page_home_render(s_ui.content);
+        app_ui_page_home_render(s_ui.content, &s_home_model);
         break;
     case APP_PAGE_GAME:
-        app_ui_page_game_render(s_ui.content);
+        app_ui_page_game_render(s_ui.content, &s_game_model);
         break;
     case APP_PAGE_INFO:
-        app_ui_page_info_render(s_ui.content);
+        app_ui_page_info_render(s_ui.content, &s_info_model);
         break;
     default:
         app_ui_create_center_label(s_ui.content, "UNKNOWN");
@@ -168,47 +187,53 @@ void app_ui_refresh_status_bar(app_page_t page)
     display_unlock();
 }
 
-void app_ui_game_add_merit(void)
+void app_ui_set_status_model(const app_status_model_t *model)
+{
+    if (model != NULL) {
+        s_status_model = *model;
+    }
+}
+
+void app_ui_set_home_model(const app_home_model_t *model)
+{
+    if (model != NULL) {
+        s_home_model = *model;
+    }
+}
+
+void app_ui_set_info_model(const app_info_model_t *model)
+{
+    if (model != NULL) {
+        s_info_model = *model;
+    }
+}
+
+void app_ui_set_game_model(const app_game_model_t *model)
+{
+    if (model != NULL) {
+        s_game_model = *model;
+
+        if (s_ui.ready && s_ui.current_page == APP_PAGE_GAME) {
+            app_ui_page_game_update_model(&s_game_model);
+        }
+    }
+}
+
+void app_ui_set_footer_model(const app_footer_model_t *model)
+{
+    if (model == NULL) {
+        return;
+    }
+
+    s_footer_model = *model;
+    app_footer_bar_set_model(&s_footer_model);
+}
+
+void app_ui_game_show_hit_feedback(void)
 {
     if (!s_ui.ready || s_ui.current_page != APP_PAGE_GAME) {
         return;
     }
 
-    app_ui_page_game_add_merit();
-}
-
-void app_ui_set_network_snapshot(const network_snapshot_t *snapshot)
-{
-    if (snapshot != NULL) {
-        s_net_snapshot = *snapshot;
-    }
-}
-
-const network_snapshot_t *app_ui_get_network_snapshot(void)
-{
-    return &s_net_snapshot;
-}
-
-void app_ui_set_sensor_snapshot(const sensor_snapshot_t *snapshot)
-{
-    if (snapshot != NULL) {
-        s_sensor_snapshot = *snapshot;
-    }
-}
-
-void app_ui_set_time_snapshot(const time_snapshot_t *snapshot)
-{
-    if (snapshot != NULL) {
-        s_time_snapshot = *snapshot;
-    }
-}
-
-const sensor_snapshot_t *app_ui_get_sensor_snapshot(void)
-{
-    return &s_sensor_snapshot;
-}
-
-const time_snapshot_t *app_ui_get_time_snapshot(void)
-{
-    return &s_time_snapshot;
+    app_ui_page_game_show_hit_feedback();
 }
