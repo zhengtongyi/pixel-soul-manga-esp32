@@ -186,6 +186,7 @@ ERROR:
 状态 helper 约束：
 
 - `ai_service_set_listening_state()` 只更新 snapshot 并通知 `AI_SERVICE_EVENT_LISTENING`。
+- `voice_pipeline_busy` 不是致命错误；设备复用本地 cancel 的 generation 作废语义，清掉当前 turn、保留 session，并用 `AI_SERVICE_EVENT_LISTENING` 显示 `AI Busy`，等待用户重试。
 - 需要丢弃旧 SR event 的调用点必须直接写 `ai_service_drain_pending_sr_events()`，让副作用在业务主线上可见。
 - `ai_service_cancel()` 保留为公开兼容入口，但主打断路径使用 worker 私有 `handle_cancel_on_vad_start()`，不复用会清队列的用户 cancel 路径。
 

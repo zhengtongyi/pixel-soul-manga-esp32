@@ -188,12 +188,33 @@ static esp_err_t apply_audio_chunk_if_current(const ws_client_result_t *result,
     return ESP_OK;
 }
 
+static bool recover_cloud_busy(const ws_client_result_t *result)
+{
+    if (strcmp(result->code, "voice_pipeline_busy") != 0) {
+        return false;
+    }
+
+    /*
+     * Cloud busy 只表示上一轮 voice worker 还没完全收口。
+     * 设备侧保留 session，清掉本地 turn，再回 LISTENING 等用户重试。
+     */
+    ESP_LOGW(TAG,
+             "cloud voice pipeline busy session=%s turn=%s",
+             result->session_id,
+             result->turn_id);
+    ai_service_begin_cancel();
+    ai_service_clear_turn_reply();
+    ai_service_drain_pending_sr_events();
+    ai_service_set_state(AI_SERVICE_STATE_LISTENING,
+                         true,
+                         ESP_OK,
+                         "AI Busy",
+                         AI_SERVICE_EVENT_LISTENING);
+    return true;
+}
+
 static void map_cloud_error(const ws_client_result_t *result)
 {
-    if (strcmp(result->code, "voice_pipeline_busy") == 0) {
-        ai_service_set_error("AI Busy", ESP_FAIL);
-        return;
-    }
     ai_service_set_error("AI Error", result->error == ESP_OK ? ESP_FAIL : result->error);
 }
 
@@ -310,6 +331,9 @@ static esp_err_t wait_for_hello_ack(uint32_t generation)
             break;
         }
         case WS_CLIENT_RESULT_CLOUD_ERROR:
+            if (recover_cloud_busy(&result)) {
+                return ESP_OK;
+            }
             map_cloud_error(&result);
             return ESP_FAIL;
         default:
@@ -372,6 +396,9 @@ static esp_err_t wait_for_hello_warmup(uint32_t generation)
             break;
         }
         case WS_CLIENT_RESULT_CLOUD_ERROR:
+            if (recover_cloud_busy(&result)) {
+                return ESP_OK;
+            }
             map_cloud_error(&result);
             return ESP_FAIL;
         default:
@@ -864,6 +891,9 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
         return ret;
 
     case WS_CLIENT_RESULT_CLOUD_ERROR:
+        if (recover_cloud_busy(result)) {
+            return ESP_OK;
+        }
         map_cloud_error(result);
         ai_service_cleanup_runtime();
         return AI_SERVICE_FLOW_DONE;
