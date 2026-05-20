@@ -673,6 +673,16 @@ static void handle_sr_speech_end(sr_service_event_t event)
 
 static void handle_sr_event(sr_service_event_t event)
 {
+    ai_service_snapshot_t snap;
+
+    ai_service_get_snapshot(&snap);
+    ESP_LOGI(TAG,
+             "SR event=%d state=%d session_open=%d turn=%s",
+             (int)event,
+             (int)snap.state,
+             snap.session_open ? 1 : 0,
+             snap.turn_id);
+
     switch (event) {
     case SR_SERVICE_EVENT_WAKE_WORD:
         if (!ai_service_session_is_open()) {

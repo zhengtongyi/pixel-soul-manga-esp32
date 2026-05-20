@@ -320,6 +320,7 @@ void end_turn_locked(int64_t now_ms)
 void log_vad_trace_locked(bool speech, uint32_t frame_ms, const char *stage)
 {
     int64_t now_ms = sr_now_ms();
+    bool output_active = audio_service_is_output_active();
 
     if (!speech && !s_sr.snapshot.speech_active &&
         now_ms - s_sr.last_vad_log_ms < 1000) {
@@ -329,7 +330,7 @@ void log_vad_trace_locked(bool speech, uint32_t frame_ms, const char *stage)
         now_ms - s_sr.last_vad_log_ms >= 1000) {
         s_sr.last_vad_log_ms = now_ms;
         ESP_LOGI(TAG,
-                 "vad trace stage=%s speech=%d frame_ms=%u rms=%lu peak=%d speech_ms=%u silence_ms=%u active=%d",
+                 "vad trace stage=%s speech=%d frame_ms=%u rms=%lu peak=%d speech_ms=%u silence_ms=%u active=%d output=%d",
                  stage,
                  speech ? 1 : 0,
                  (unsigned)frame_ms,
@@ -337,6 +338,7 @@ void log_vad_trace_locked(bool speech, uint32_t frame_ms, const char *stage)
                  (int)s_sr.snapshot.peak,
                  (unsigned)s_sr.speech_ms,
                  (unsigned)s_sr.silence_ms,
-                 s_sr.snapshot.speech_active ? 1 : 0);
+                 s_sr.snapshot.speech_active ? 1 : 0,
+                 output_active ? 1 : 0);
     }
 }

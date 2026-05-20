@@ -153,9 +153,14 @@ WAKE_WORD:
   otherwise drop
 
 SPEECH_START:
-  state == THINKING || state == SPEAKING
+  state == THINKING
     -> cancel current turn(reason="vad_start")
-    -> stop playback if any
+    -> stop playback if any (normally no-op)
+    -> state -> LISTENING
+    -> keep pending SR speech_end for upload
+  state == SPEAKING
+    -> cancel current turn(reason="vad_start")
+    -> stop playback immediately
     -> state -> LISTENING
     -> keep pending SR speech_end for upload
   otherwise log/drop
@@ -183,6 +188,12 @@ ERROR:
 - `ai_service_set_listening_state()` 只更新 snapshot 并通知 `AI_SERVICE_EVENT_LISTENING`。
 - 需要丢弃旧 SR event 的调用点必须直接写 `ai_service_drain_pending_sr_events()`，让副作用在业务主线上可见。
 - `ai_service_cancel()` 保留为公开兼容入口，但主打断路径使用 worker 私有 `handle_cancel_on_vad_start()`，不复用会清队列的用户 cancel 路径。
+
+### 6.1 播放打断问题记录
+
+播放打断不依赖“停下”“别说了”等控制词识别，而是依赖 SR 在 `THINKING/SPEAKING` 期间产出 `SR_SERVICE_EVENT_SPEECH_START`。AIService 收到后取消当前 cloud turn；如果当前是 `SPEAKING`，同时停止 AudioService output。
+
+2026-05-20 实机问题定位：播放期间只说很短的“停下/别说了”时，本地 AFE/VAD 曾持续输出 `speech=0`，没有产出 `SPEECH_START`，因此 AIService 没有机会执行 cancel/stop playback。后续改用播放中说任意更明显句子验证，日志出现 `vad trace stage=afe speech=1 output=1`，随后 `cancel current turn on VAD start state=3`、`output stopped`、旧 turn `audio_chunk` 被 `drop stale audio_chunk` 丢弃，确认主打断链路正常。
 
 ## 7. 状态语义
 

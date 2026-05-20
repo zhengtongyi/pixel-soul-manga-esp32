@@ -61,6 +61,7 @@ typedef struct {
     uint32_t silence_ms;
     uint32_t interrupt_ms;
     int64_t last_vad_log_ms;
+    int64_t last_tdm_log_ms;
     bool wake_suppress_wait_silence;
     bool started;
     bool run_enabled;

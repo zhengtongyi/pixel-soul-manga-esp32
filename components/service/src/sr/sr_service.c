@@ -17,6 +17,101 @@ static const char *TAG = "sr_service";
 
 sr_service_ctx_t s_sr;
 
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+#define SR_SERVICE_TDM_TRACE_INTERVAL_MS 250
+
+typedef struct {
+    uint64_t sums[SR_SERVICE_INPUT_CHANNEL_COUNT];
+    uint32_t peaks[SR_SERVICE_INPUT_CHANNEL_COUNT];
+    size_t frames;
+} sr_tdm_metrics_t;
+
+static uint32_t sr_isqrt_u64(uint64_t value)
+{
+    uint64_t result = 0;
+    uint64_t bit = 1ULL << 62;
+
+    while (bit > value) {
+        bit >>= 2;
+    }
+    while (bit != 0) {
+        if (value >= result + bit) {
+            value -= result + bit;
+            result = (result >> 1) + bit;
+        } else {
+            result >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint32_t)result;
+}
+
+static void fill_tdm_metrics(sr_tdm_metrics_t *metrics, const int16_t *pcm, size_t samples)
+{
+    if (metrics == NULL || pcm == NULL) {
+        return;
+    }
+
+    size_t frames = samples / SR_SERVICE_INPUT_CHANNEL_COUNT;
+    for (size_t frame = 0; frame < frames; ++frame) {
+        for (size_t slot = 0; slot < SR_SERVICE_INPUT_CHANNEL_COUNT; ++slot) {
+            int32_t sample = pcm[frame * SR_SERVICE_INPUT_CHANNEL_COUNT + slot];
+            int32_t sample_abs = sample < 0 ? -sample : sample;
+
+            if (sample_abs > INT16_MAX) {
+                sample_abs = INT16_MAX;
+            }
+            if ((uint32_t)sample_abs > metrics->peaks[slot]) {
+                metrics->peaks[slot] = (uint32_t)sample_abs;
+            }
+            metrics->sums[slot] += (uint64_t)((int64_t)sample * (int64_t)sample);
+        }
+    }
+    metrics->frames += frames;
+}
+
+static uint32_t tdm_rms_at(const sr_tdm_metrics_t *metrics, size_t slot)
+{
+    if (metrics == NULL || metrics->frames == 0 || slot >= SR_SERVICE_INPUT_CHANNEL_COUNT) {
+        return 0;
+    }
+    return sr_isqrt_u64(metrics->sums[slot] / metrics->frames);
+}
+
+static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
+{
+    bool output_active = audio_service_is_output_active();
+    int64_t now_ms;
+    sr_tdm_metrics_t metrics = {0};
+
+    /*
+     * 播放打断排查需要看 AFE 之前的 4-slot TDM 原始输入：
+     * slot0/2 是 mic，slot1 是 playback ref，slot3 当前为空。
+     */
+    if (!output_active || pcm == NULL || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
+        return;
+    }
+
+    now_ms = sr_now_ms();
+    if (now_ms - s_sr.last_tdm_log_ms < SR_SERVICE_TDM_TRACE_INTERVAL_MS) {
+        return;
+    }
+    s_sr.last_tdm_log_ms = now_ms;
+
+    fill_tdm_metrics(&metrics, (const int16_t *)pcm, bytes / sizeof(int16_t));
+    ESP_LOGI(TAG,
+             "tdm trace output=1 rms=[%lu,%lu,%lu,%lu] peak=[%lu,%lu,%lu,%lu]",
+             (unsigned long)tdm_rms_at(&metrics, 0),
+             (unsigned long)tdm_rms_at(&metrics, 1),
+             (unsigned long)tdm_rms_at(&metrics, 2),
+             (unsigned long)tdm_rms_at(&metrics, 3),
+             (unsigned long)metrics.peaks[0],
+             (unsigned long)metrics.peaks[1],
+             (unsigned long)metrics.peaks[2],
+             (unsigned long)metrics.peaks[3]);
+}
+#endif
+
 static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
                                                               sr_service_event_t *event)
 {
@@ -284,6 +379,8 @@ static void sr_feed_task(void *arg)
             continue;
         }
 
+        log_tdm_trace_if_needed(s_sr.feed_buf, s_sr.feed_bytes);
+
         int feed_ret = s_sr.afe_handle->feed(s_sr.afe_data, s_sr.feed_buf);
         if (feed_ret <= 0) {
             ESP_LOGW(TAG, "AFE feed failed ret=%d", feed_ret);
@@ -489,7 +586,7 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY process_vad_locked(bool speech,
         return ESP_OK;
     }
     write_pre_roll_locked(pcm, bytes);
-    log_vad_trace_locked(speech, frame_ms, "raw");
+    log_vad_trace_locked(speech, frame_ms, "afe");
 
     was_active = s_sr.snapshot.speech_active;
     if (speech && !was_active &&
