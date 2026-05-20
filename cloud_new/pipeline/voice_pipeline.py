@@ -1,6 +1,8 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -19,14 +21,26 @@ from cloud_new.clients.tts_client import (
 from cloud_new.pipeline.types import AudioTurnInput
 
 
-# 只按标点符号切 TTS；标点只做边界，不进入设备显示文本。
-_SENTENCE_PUNCTUATION = set("。！？!?；;，,、：:.")
-_NOISE_TRANSCRIPT_PUNCTUATION = _SENTENCE_PUNCTUATION | set(" \t\r\n\"'“”‘’（）()【】[]{}<>《》…~～")
+_LOG = logging.getLogger(__name__)
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.monotonic() - started) * 1000)
+
+
+# 只按句末标点切 TTS；逗号、小数点不切，避免把短回复和天气数值拆碎。
+_SENTENCE_PUNCTUATION = set("。！？!?")
+_DISPLAY_EXTRA_CHARS = set(
+    "，。！？、；：“”‘’（）《》〈〉【】〔〕「」『』—…·～￥％＋－＝／＃＠＆＊,.!?;:\"'()[]{}<>~+-=/#@&*%"
+)
+_TRANSCRIPT_PUNCTUATION = set("。！？!?；;，,、：:.")
+_NOISE_TRANSCRIPT_PUNCTUATION = _TRANSCRIPT_PUNCTUATION | set(" \t\r\n\"'“”‘’（）()【】[]{}<>《》…~～")
 _NOISE_FILLER_CHARS = set("嗯啊呃哦喔唔咳哈哼")
 _NOISE_ASCII_TEXTS = {"ah", "uh", "um", "hmm", "hm", "mm", "er", "eh"}
 _SHORT_REPLY_HINT = (
-    "请用自然口语回答。只使用常见标点符号断句。每句10到20个汉字。"
-    "仅使用3500常用汉字和常见标点。不要输出表情符号、英文、数字和生僻字。"
+    "请用自然口语短句回答。优先一到两句，每句10到20个汉字。"
+    "仅使用3500常用汉字和常见标点，数字请改用中文数字表达。"
+    "不要输出表情符号、英文、阿拉伯数字和生僻字。"
 )
 # 必须和 AI Footer 字库一致；不在集合内的 LLM 输出字符会被丢弃。
 _SENTENCE_CHARS = set(
@@ -175,6 +189,8 @@ class VoicePipeline:
     ) -> None:
         try:
             self._cancel_requested = False
+            turn_started = time.monotonic()
+            first_delta_logged = False
             request = self._build_agent_request(
                 user_text=user_text,
                 device_id=device_id,
@@ -188,11 +204,43 @@ class VoicePipeline:
             emitted_chunks = 0
 
             # Agent delta 粒度不稳定；句子一旦 ready 就立刻 TTS，不等待 full_text。
+            _LOG.info(
+                "voice pipeline agent start session=%s turn=%s kind=%s text_len=%s hint=%s",
+                session_id,
+                turn_id,
+                kind,
+                len(user_text),
+                bool(agent_hint),
+            )
             async for agent_event in self._agent_client.stream(request):
                 self._raise_if_cancelled()
                 if agent_event.event_type == "delta":
-                    sentences = self._sentences_from_delta(agent_event.delta or "", sentence_chars)
+                    delta = agent_event.delta or ""
+                    if delta and not first_delta_logged:
+                        first_delta_logged = True
+                        _LOG.info(
+                            "voice pipeline agent first_delta session=%s turn=%s elapsed_ms=%s provider_first_token_ms=%s delta_len=%s",
+                            session_id,
+                            turn_id,
+                            _elapsed_ms(turn_started),
+                            agent_event.raw.get("first_token_ms"),
+                            len(delta),
+                        )
+                    sentences = self._sentences_from_delta(delta, sentence_chars)
                 elif agent_event.event_type == "done":
+                    diagnostics = agent_event.provider_info.raw.get("diagnostics", {}) if agent_event.provider_info else {}
+                    timing = agent_event.timing
+                    _LOG.info(
+                        "voice pipeline agent done session=%s turn=%s elapsed_ms=%s provider_latency_ms=%s first_token_ms=%s http_ttfb_ms=%s http_total_ms=%s full_text_len=%s",
+                        session_id,
+                        turn_id,
+                        _elapsed_ms(turn_started),
+                        timing.provider_latency_ms if timing else None,
+                        timing.first_token_ms if timing else None,
+                        diagnostics.get("agent_http_ttfb_ms"),
+                        diagnostics.get("agent_http_total_ms"),
+                        len(agent_event.full_text or ""),
+                    )
                     sentence = self._flush_sentence(sentence_chars)
                     sentences = [sentence] if sentence else []
                 else:
@@ -201,6 +249,15 @@ class VoicePipeline:
                 for sentence in sentences:
                     self._raise_if_cancelled()
                     emitted_chunks += 1
+                    _LOG.info(
+                        "voice pipeline sentence ready session=%s turn=%s chunk_index=%s elapsed_ms=%s text_len=%s text=%s",
+                        session_id,
+                        turn_id,
+                        emitted_chunks,
+                        _elapsed_ms(turn_started),
+                        len(sentence),
+                        sentence,
+                    )
                     chunk = await self._synthesize_sentence_to_pcm(
                         device_id=device_id,
                         session_id=session_id,
@@ -215,6 +272,13 @@ class VoicePipeline:
 
             if emitted_chunks == 0:
                 raise PipelineError("agent_empty_reply", "Agent returned empty reply")
+            _LOG.info(
+                "voice pipeline turn done session=%s turn=%s elapsed_ms=%s chunks=%s",
+                session_id,
+                turn_id,
+                _elapsed_ms(turn_started),
+                emitted_chunks,
+            )
         except asyncio.CancelledError:
             raise
         except AgentClientError as exc:
@@ -311,7 +375,12 @@ class VoicePipeline:
 
     @staticmethod
     def _is_common_display_char(char: str) -> bool:
-        return char in _SENTENCE_CHARS and "\u4e00" <= char <= "\u9fff"
+        # 过滤边界按 AI Footer 字库来：常用汉字、0x20-0x7F 和额外中文标点可进入 TTS。
+        if "\u4e00" <= char <= "\u9fff":
+            return char in _SENTENCE_CHARS
+        if 0x20 <= ord(char) <= 0x7F:
+            return True
+        return char in _DISPLAY_EXTRA_CHARS
 
     def _raise_if_cancelled(self) -> None:
         if self._cancel_requested:
@@ -329,6 +398,15 @@ class VoicePipeline:
         chunk_index: int,
     ) -> PipelineAudioChunk:
         # 阶段 1：请求 provider 生成原始音频，TTS client 不知道设备 PCM 协议。
+        tts_started = time.monotonic()
+        _LOG.info(
+            "voice pipeline tts start session=%s turn=%s chunk_index=%s text_len=%s text=%s",
+            session_id,
+            turn_id,
+            chunk_index,
+            len(text),
+            text,
+        )
         try:
             tts_result = await self._tts_client.synthesize(
                 TtsRequest(
@@ -347,8 +425,21 @@ class VoicePipeline:
         except TtsError as exc:
             code = TTS_PROVIDER_BUSY if exc.code == TTS_PROVIDER_BUSY else "tts_failed"
             raise PipelineError(code, exc.message) from exc
+        _LOG.info(
+            "voice pipeline tts done session=%s turn=%s chunk_index=%s elapsed_ms=%s provider=%s provider_latency_ms=%s queue_wait_ms=%s bytes_len=%s format=%s",
+            session_id,
+            turn_id,
+            chunk_index,
+            _elapsed_ms(tts_started),
+            tts_result.provider_info.provider,
+            tts_result.timing.provider_latency_ms,
+            tts_result.provider_info.raw.get("queue_wait_ms"),
+            len(tts_result.audio.bytes_data or b""),
+            tts_result.audio.format,
+        )
 
         # 阶段 2：统一转为设备可播 PCM。
+        normalize_started = time.monotonic()
         try:
             normalized = normalize_tts_audio(
                 tts_result.audio,
@@ -359,6 +450,15 @@ class VoicePipeline:
             )
         except Exception as exc:
             raise PipelineError("audio_normalize_failed", str(exc)) from exc
+        _LOG.info(
+            "voice pipeline normalize done session=%s turn=%s chunk_index=%s elapsed_ms=%s pcm_len=%s duration_ms=%s",
+            session_id,
+            turn_id,
+            chunk_index,
+            _elapsed_ms(normalize_started),
+            len(normalized.bytes_data),
+            normalized.duration_ms,
+        )
 
         return PipelineAudioChunk(
             kind=kind,
