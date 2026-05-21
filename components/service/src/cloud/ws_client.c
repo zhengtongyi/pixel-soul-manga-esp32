@@ -525,13 +525,14 @@ esp_err_t ws_client_send_hello(ws_client_t *client, const char *session_id, bool
     return ret;
 }
 
-esp_err_t ws_client_send_audio_turn(ws_client_t *client,
-                                    const char *session_id,
-                                    const char *turn_id,
-                                    const cloud_audio_stream_config_t *cfg,
-                                    const void *pcm,
-                                    size_t pcm_len,
-                                    uint32_t duration_ms)
+static esp_err_t ws_client_send_audio_with_purpose(ws_client_t *client,
+                                                   const char *session_id,
+                                                   const char *turn_id,
+                                                   const cloud_audio_stream_config_t *cfg,
+                                                   const void *pcm,
+                                                   size_t pcm_len,
+                                                   uint32_t duration_ms,
+                                                   const char *purpose)
 {
     size_t json_len;
     esp_err_t ret;
@@ -544,15 +545,16 @@ esp_err_t ws_client_send_audio_turn(ws_client_t *client,
         return ESP_ERR_INVALID_ARG;
     }
 
-    ret = cloud_protocol_build_audio(client->send_json_buffer,
-                                     client->send_json_buffer_size,
-                                     session_id,
-                                     turn_id,
-                                     cfg,
-                                     pcm_len,
-                                     duration_ms,
-                                     NULL,
-                                     &json_len);
+    ret = cloud_protocol_build_audio_with_purpose(client->send_json_buffer,
+                                                  client->send_json_buffer_size,
+                                                  session_id,
+                                                  turn_id,
+                                                  cfg,
+                                                  pcm_len,
+                                                  duration_ms,
+                                                  purpose,
+                                                  NULL,
+                                                  &json_len);
     if (ret != ESP_OK) {
         return ret;
     }
@@ -566,6 +568,42 @@ esp_err_t ws_client_send_audio_turn(ws_client_t *client,
         ws_client_enter_error(client, ret);
     }
     return ret;
+}
+
+esp_err_t ws_client_send_audio_turn(ws_client_t *client,
+                                    const char *session_id,
+                                    const char *turn_id,
+                                    const cloud_audio_stream_config_t *cfg,
+                                    const void *pcm,
+                                    size_t pcm_len,
+                                    uint32_t duration_ms)
+{
+    return ws_client_send_audio_with_purpose(client,
+                                             session_id,
+                                             turn_id,
+                                             cfg,
+                                             pcm,
+                                             pcm_len,
+                                             duration_ms,
+                                             NULL);
+}
+
+esp_err_t ws_client_send_audio_control_probe(ws_client_t *client,
+                                             const char *session_id,
+                                             const char *turn_id,
+                                             const cloud_audio_stream_config_t *cfg,
+                                             const void *pcm,
+                                             size_t pcm_len,
+                                             uint32_t duration_ms)
+{
+    return ws_client_send_audio_with_purpose(client,
+                                             session_id,
+                                             turn_id,
+                                             cfg,
+                                             pcm,
+                                             pcm_len,
+                                             duration_ms,
+                                             CLOUD_PROTOCOL_AUDIO_PURPOSE_CONTROL_PROBE);
 }
 
 esp_err_t ws_client_cancel_turn(ws_client_t *client,

@@ -203,15 +203,16 @@ esp_err_t cloud_protocol_build_hello(char *buf,
     return build_json(root, buf, buf_size, out_len);
 }
 
-esp_err_t cloud_protocol_build_audio(char *buf,
-                                     size_t buf_size,
-                                     const char *session_id,
-                                     const char *turn_id,
-                                     const cloud_audio_stream_config_t *cfg,
-                                     size_t actual_bytes,
-                                     uint32_t duration_ms,
-                                     const char *trace_id,
-                                     size_t *out_len)
+esp_err_t cloud_protocol_build_audio_with_purpose(char *buf,
+                                                  size_t buf_size,
+                                                  const char *session_id,
+                                                  const char *turn_id,
+                                                  const cloud_audio_stream_config_t *cfg,
+                                                  size_t actual_bytes,
+                                                  uint32_t duration_ms,
+                                                  const char *purpose,
+                                                  const char *trace_id,
+                                                  size_t *out_len)
 {
     cJSON *root;
 
@@ -234,12 +235,35 @@ esp_err_t cloud_protocol_build_audio(char *buf,
         cJSON_AddNumberToObject(root, "bits_per_sample", cfg->bits_per_sample) == NULL ||
         cJSON_AddNumberToObject(root, "actual_bytes", (double)actual_bytes) == NULL ||
         cJSON_AddNumberToObject(root, "duration_ms", duration_ms) == NULL ||
+        !add_optional_string(root, "purpose", purpose) ||
         !add_optional_string(root, "trace_id", trace_id)) {
         cJSON_Delete(root);
         return ESP_ERR_NO_MEM;
     }
 
     return build_json(root, buf, buf_size, out_len);
+}
+
+esp_err_t cloud_protocol_build_audio(char *buf,
+                                     size_t buf_size,
+                                     const char *session_id,
+                                     const char *turn_id,
+                                     const cloud_audio_stream_config_t *cfg,
+                                     size_t actual_bytes,
+                                     uint32_t duration_ms,
+                                     const char *trace_id,
+                                     size_t *out_len)
+{
+    return cloud_protocol_build_audio_with_purpose(buf,
+                                                   buf_size,
+                                                   session_id,
+                                                   turn_id,
+                                                   cfg,
+                                                   actual_bytes,
+                                                   duration_ms,
+                                                   NULL,
+                                                   trace_id,
+                                                   out_len);
 }
 
 esp_err_t cloud_protocol_build_cancel(char *buf,

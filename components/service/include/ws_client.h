@@ -107,6 +107,13 @@ esp_err_t ws_client_send_audio_turn(ws_client_t *client,
                                     const void *pcm,
                                     size_t pcm_len,
                                     uint32_t duration_ms);
+esp_err_t ws_client_send_audio_control_probe(ws_client_t *client,
+                                             const char *session_id,
+                                             const char *turn_id,
+                                             const cloud_audio_stream_config_t *cfg,
+                                             const void *pcm,
+                                             size_t pcm_len,
+                                             uint32_t duration_ms);
 esp_err_t ws_client_cancel_turn(ws_client_t *client,
                                 const char *session_id,
                                 const char *turn_id,

@@ -63,6 +63,20 @@ void test_run_cloud_protocol(void)
                                               100,
                                               "trace_audio",
                                               &len)) && ok;
+    ok = ok && strstr(buf, "\"purpose\"") == NULL;
+
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_AUDIO_CONTROL_PROBE",
+                   cloud_protocol_build_audio_with_purpose(buf,
+                                                           sizeof(buf),
+                                                           "sess_test",
+                                                           "probe_test",
+                                                           &input,
+                                                           1600,
+                                                           300,
+                                                           CLOUD_PROTOCOL_AUDIO_PURPOSE_CONTROL_PROBE,
+                                                           "trace_probe",
+                                                           &len)) && ok;
+    ok = ok && strstr(buf, "\"purpose\":\"control_probe\"") != NULL;
 
     ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_END_REASON",
                    cloud_protocol_build_end(buf,

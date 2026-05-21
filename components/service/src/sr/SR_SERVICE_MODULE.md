@@ -121,7 +121,7 @@ detect task 在 `fetch_with_delay(..., 2000ms)` 返回后会二次检查 active�
 和 AIService 的边界：
 
 - SR 只产出 `WAKE_WORD / SPEECH_START / SPEECH_END / TIMEOUT / ERROR`。
-- `SPEECH_START` 是否用于打断 `THINKING/SPEAKING` 由 AIService 决定，SR 不知道 cloud turn、TTS 播放或 UI 状态。
+- `SPEECH_START` 是否用于打断 `THINKING/SPEAKING` 由 AIService 决定，SR 不知道 cloud turn、TTS 播放或 UI 状态；当前 AIService 只记录 start，等待 speech end 后做 ASR 文本确认。
 - `SPEECH_END/TIMEOUT` 只表示 SR 已完成一段 speech PCM，是否上传、丢弃或作为新 turn 处理由消费者决定。
 
 ### `sr_service_take_speech_end_audio()`
@@ -195,7 +195,7 @@ SPEECH_END / TIMEOUT
 
 - 只有收到 `SR_SERVICE_EVENT_SPEECH_END` 或 `SR_SERVICE_EVENT_TIMEOUT` 后才应该 take。
 - `sr_service_take_speech_end_audio()` 会复制一份 PCM 给调用方，调用方必须 `sr_service_release_speech_audio()`。
-- 如果消费者当前不接受 speech，例如 AIService 不在 `LISTENING`，也要 take/release 掉 pending PCM，避免旧音频跨状态生效。
+- 如果消费者当前不接受 speech，也要 take/release 掉 pending PCM，避免旧音频跨状态生效；AIService 在 `THINKING/SPEAKING` 会把 speech 作为 `control_probe` 上传，而不是直接丢弃。
 - 如果连续产生 speech，SR 只保证最近一次完成的 speech buffer，不提供历史队列。
 
 ### 3.3 状态语义
@@ -223,7 +223,7 @@ SPEECH_END / TIMEOUT
 | `start_active` | `true` | start 后初始是否监听；AIService 主链路会设为 `false`。 |
 | `speech_start_window_ms` | `96` | SRService 二次起声确认窗口。 |
 | `silence_end_window_ms` | `128` | SRService 二次结束确认窗口。 |
-| `interrupt_confirm_ms` | `600` | 仅预留 `SR_SERVICE_EVENT_INTERRUPT` 路径；当前主打断入口使用普通 `SPEECH_START`，由 AIService 按状态处理。 |
+| `interrupt_confirm_ms` | `600` | 仅预留 `SR_SERVICE_EVENT_INTERRUPT` 路径；当前主打断入口使用 `SPEECH_END/TIMEOUT` 后的 `control_probe`。 |
 | `speech_start_min_rms` | `0` | 不叠加手写 RMS 门限，避免压低正常距离触发率。 |
 | `max_record_ms` | `10000` | 单次 speech 最长录音时长。 |
 | `max_bytes` | `32000 * 10` | 单次 speech 最大 PCM 字节数，约 10 秒 16k/16-bit/mono。 |
@@ -272,7 +272,7 @@ VAD、唤醒、AEC 和云端 ASR 是一条链路，问题不要一上来就归�
 
 - `VAD_MODE_2 + vad_min_speech_ms=256 + SR mic gain=27.0f` 可以压住键盘声/轻敲误触发。
 - 正常距离普通说话能触发，但音量太小时仍可能需要靠近或稍大声。
-- 当前不启用 AGC、不启用手写 RMS 门限、不启用 SR interrupt 预留路径；播放打断走普通 `SPEECH_START`，避免把播放语义下沉到 SR。
+- 当前不启用 AGC、不启用手写 RMS 门限、不启用 SR interrupt 预留路径；播放打断由 AIService 在 `SPEECH_END/TIMEOUT` 后上传 `control_probe` 做 ASR 文本确认，避免把播放语义下沉到 SR。
 
 ### 5.1 先定位，不先调参
 
@@ -302,7 +302,7 @@ VAD、唤醒、AEC 和云端 ASR 是一条链路，问题不要一上来就归�
 | `vad trace speech=0` 且正常说话也不动 | AFE/VAD 输入、mic gain、Mic slot 或说话音量问题。 |
 | `speech=1` 但没有 `SPEECH_START` | 起声确认窗口、`vad_min_speech_ms` 或 RMS gate 阻止了事件。 |
 | 有 `SPEECH_START` 但迟迟不结束 | 官方 `vad_min_noise_ms` 或 SR `silence_end_window_ms` 太长，先量化延迟再改。 |
-| 有 `SPEECH_END` 但没上传 | 不是 SR 问题，查 AIService 是否处于 `LISTENING`，以及 pending SR event 是否被清理。 |
+| 有 `SPEECH_END` 但没上传 | 不是 SR 问题，查 AIService 是否处于 `LISTENING/THINKING/SPEAKING`，以及 pending SR event 是否被清理。 |
 | 播放期 `speech=0 output=1` | AFE/VAD 未确认近端人声，AIService 不会收到 `SPEECH_START`，先看说话音量/时长和 AEC 抑制。 |
 | 播放期 `speech=1 output=1` | AFE 后 VAD 已确认播放中近端人声，应随后看到 `SPEECH_START` 进入 AIService。 |
 | TTS 播放时误触发 | 优先查播放参考 R、AEC、AIService 状态过滤，不把播放语义重新塞回 SR。 |
@@ -314,7 +314,7 @@ VAD、唤醒、AEC 和云端 ASR 是一条链路，问题不要一上来就归�
 
 ### 5.2 播放打断问题记录
 
-2026-05-20 实机问题定位：SPEAKING 期间只说很短的“停下/别说了”时，日志持续 `speech=0`，本地 SR 没有产出 `SPEECH_START`，因此不是云端控制词或 AIService cancel 逻辑问题。播放打断的必要条件是 AFE/VAD 确认近端人声并产出普通 `SPEECH_START`；测试时说任意更明显句子后出现 `stage=afe speech=1 output=1`，AIService 随即取消旧 turn 并停止播放，确认链路正常。
+2026-05-20 实机问题定位：SPEAKING 期间只说很短的“停下/别说了”时，日志持续 `speech=0`，本地 SR 没有产出 `SPEECH_START`，因此 AIService 没有可上传的 speech。后续说任意更明显句子可产出 `stage=afe speech=1 output=1` 和 `SPEECH_END`；当前打断策略改为由 AIService 上传 `control_probe`，等 cloud ASR 命中停止短句后再取消旧 turn 并停止播放。
 
 ### 5.3 WakeNet 去重和唤醒尾音
 
@@ -368,10 +368,10 @@ SPEECH_END -> submit_sr_turn_audio -> ws send audio start/end -> cloud audio rec
 
 SRService 只负责“听到什么”和“何时形成 speech audio”，不负责判断这些音频是否应该进入 AI 业务。
 
-- 非 `LISTENING` 阶段的 SR speech 事件由 `AIService` 丢弃。
+- `LISTENING` 阶段的 SR speech 事件由 `AIService` 作为普通 turn 上传；`THINKING/SPEAKING` 阶段作为 `control_probe` 上传。
 - TTS 尾音导致的旧事件，通过 `AIService` 在进入 `LISTENING` 前清空 pending SR event 处理。
 - “咳”“嗯”“Ah.”、“c” 这类短 transcript，由 `cloud_new` 做 ASR 后过滤，行为等同空 transcript，不进 Agent/TTS。
-- 播放中抢话策略由 `AIService` 消费 `SPEECH_START` 后按状态处理；SR 只负责提供诊断信息和事件。
+- 播放中抢话策略由 `AIService` 消费 `SPEECH_END/TIMEOUT` 后按状态处理；SR 只负责提供诊断信息和事件。
 
 ### 5.6 不建议的快速修补
 
@@ -423,6 +423,7 @@ WAKE_WORD:
 
 SPEECH_END/TIMEOUT:
   session_open && state == LISTENING -> 取 speech PCM 并上传
+  session_open && state in {THINKING, SPEAKING} -> 取 speech PCM 并作为 control_probe 上传
   其他状态 -> 取出并释放 PCM，丢弃事件
 ```
 

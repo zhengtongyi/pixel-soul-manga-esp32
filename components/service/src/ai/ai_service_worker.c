@@ -4,6 +4,7 @@
 #include "esp_log.h"
 #include "network_service.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #ifndef AI_SERVICE_OUTPUT_GAIN_DB
@@ -13,13 +14,16 @@
 #define AI_SERVICE_PLAYBACK_WRITE_TIMEOUT_MS 5000U
 #define AI_SERVICE_PLAYBACK_WRITE_SLICE_BYTES 4096U
 #define AI_SERVICE_MIN_UPLOAD_DURATION_MS 500U
+#define AI_SERVICE_MIN_CONTROL_PROBE_DURATION_MS 250U
 
 static const char *TAG = "ai_service_worker";
 static audio_output_token_t s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
+static uint32_t s_control_probe_counter;
 
 static esp_err_t consume_pending_control(void);
 static esp_err_t handle_cancel(void);
-static bool handle_cancel_on_vad_start(void);
+static void handle_sr_speech_start(void);
+static esp_err_t handle_sr_speech_end(sr_service_event_t event);
 static void handle_end_with_reason(const char *reason);
 static void handle_worker_disabled(void);
 static void handle_sr_event(sr_service_event_t event);
@@ -255,6 +259,26 @@ static esp_err_t finish_remote_session_end(const char *reason)
     return AI_SERVICE_FLOW_DONE;
 }
 
+static esp_err_t finish_remote_turn_cancelled(const ws_client_result_t *result)
+{
+    if (!session_matches_optional(result)) {
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG,
+             "remote turn cancelled session=%s turn=%s reason=%s data=%s",
+             result->session_id,
+             result->turn_id,
+             result->reason,
+             result->data_json);
+    ai_service_begin_cancel();
+    ai_service_drain_pending_sr_events();
+    stop_audio_playback_best_effort();
+    ai_service_clear_turn_reply();
+    ai_service_set_listening_state();
+    return ESP_OK;
+}
+
 static esp_err_t consume_pending_control(void)
 {
     ai_command_t cmd = {0};
@@ -282,13 +306,16 @@ static esp_err_t consume_pending_control(void)
     }
 
     if (cmd.type == AI_CMD_SR_EVENT) {
-        bool cancelled = false;
+        esp_err_t ret = ESP_OK;
 
         if (cmd.sr_event == SR_SERVICE_EVENT_SPEECH_START) {
-            cancelled = handle_cancel_on_vad_start();
+            handle_sr_speech_start();
+        } else if (cmd.sr_event == SR_SERVICE_EVENT_SPEECH_END ||
+                   cmd.sr_event == SR_SERVICE_EVENT_TIMEOUT) {
+            ret = handle_sr_speech_end(cmd.sr_event);
         }
         ai_service_free_command(&cmd);
-        return cancelled ? AI_SERVICE_FLOW_DONE : ESP_OK;
+        return ret;
     }
 
     /* Cloud 等待期间丢弃普通命令，避免并发 turn 破坏串行语义。 */
@@ -597,6 +624,56 @@ static esp_err_t send_current_audio_turn(const void *pcm,
     return ESP_OK;
 }
 
+static void make_control_probe_turn_id(char *out, size_t out_size)
+{
+    ++s_control_probe_counter;
+    (void)snprintf(out,
+                   out_size,
+                   "probe_%08lx_%lld",
+                   (unsigned long)s_control_probe_counter,
+                   (long long)ai_service_now_ms());
+}
+
+static esp_err_t send_control_probe_audio(const void *pcm,
+                                          size_t pcm_len,
+                                          uint32_t duration_ms)
+{
+    cloud_audio_stream_config_t audio_config;
+    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char probe_turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    int64_t send_started_ms = ai_service_now_ms();
+
+    cloud_protocol_default_audio_config(&audio_config);
+    ai_service_copy_session_id(session_id, sizeof(session_id));
+    make_control_probe_turn_id(probe_turn_id, sizeof(probe_turn_id));
+
+    ESP_LOGI(TAG,
+             "ws send control_probe start session=%s probe_turn=%s bytes=%u duration_ms=%u",
+             session_id,
+             probe_turn_id,
+             (unsigned)pcm_len,
+             (unsigned)duration_ms);
+
+    esp_err_t ret = ws_client_send_audio_control_probe(s_ai.client,
+                                                       session_id,
+                                                       probe_turn_id,
+                                                       &audio_config,
+                                                       pcm,
+                                                       pcm_len,
+                                                       duration_ms);
+    ESP_LOGI(TAG,
+             "ws send control_probe end session=%s probe_turn=%s ret=%s elapsed_ms=%lld",
+             session_id,
+             probe_turn_id,
+             esp_err_to_name(ret),
+             (long long)(ai_service_now_ms() - send_started_ms));
+    if (ret != ESP_OK) {
+        return is_reconnect_error(ret) ? AI_SERVICE_RECONNECT_REQUIRED : ret;
+    }
+
+    return ESP_OK;
+}
+
 static void finish_submit_result(esp_err_t ret)
 {
     if (ret == ESP_OK || ret == AI_SERVICE_FLOW_DONE) {
@@ -649,25 +726,42 @@ static void discard_sr_speech_end_audio(void)
     }
 }
 
-static void handle_sr_speech_end(sr_service_event_t event)
+static esp_err_t handle_sr_speech_end(sr_service_event_t event)
 {
-    ai_service_state_t state = AI_SERVICE_STATE_IDLE;
-    bool session_open = false;
+    ai_service_snapshot_t snap;
     uint8_t *pcm = NULL;
     size_t pcm_len = 0;
     uint32_t duration_ms = 0;
+    bool control_probe = false;
+    uint32_t min_duration_ms = AI_SERVICE_MIN_UPLOAD_DURATION_MS;
 
-    if (!ai_service_can_submit_turn(&state, &session_open) ||
-        s_ai.client == NULL ||
-        state != AI_SERVICE_STATE_LISTENING) {
+    ai_service_get_snapshot(&snap);
+    if (!snap.session_open || s_ai.client == NULL) {
         ESP_LOGI(TAG,
                  "drop SR speech event=%d session_open=%d client=%d state=%d",
                  (int)event,
-                 session_open ? 1 : 0,
+                 snap.session_open ? 1 : 0,
                  s_ai.client != NULL ? 1 : 0,
-                 (int)state);
+                 (int)snap.state);
         discard_sr_speech_end_audio();
-        return;
+        return ESP_OK;
+    }
+
+    if (snap.state == AI_SERVICE_STATE_LISTENING) {
+        control_probe = false;
+    } else if (snap.state == AI_SERVICE_STATE_THINKING ||
+               snap.state == AI_SERVICE_STATE_SPEAKING) {
+        control_probe = true;
+        min_duration_ms = AI_SERVICE_MIN_CONTROL_PROBE_DURATION_MS;
+    } else {
+        ESP_LOGI(TAG,
+                 "drop SR speech event=%d session_open=%d client=%d state=%d",
+                 (int)event,
+                 snap.session_open ? 1 : 0,
+                 s_ai.client != NULL ? 1 : 0,
+                 (int)snap.state);
+        discard_sr_speech_end_audio();
+        return ESP_OK;
     }
 
     esp_err_t ret = sr_service_take_speech_end_audio(&pcm, &pcm_len, &duration_ms);
@@ -675,17 +769,27 @@ static void handle_sr_speech_end(sr_service_event_t event)
         ESP_LOGW(TAG, "take SR speech audio failed event=%d err=%s",
                  (int)event,
                  esp_err_to_name(ret));
-        return;
+        return ESP_OK;
     }
 
-    if (duration_ms < AI_SERVICE_MIN_UPLOAD_DURATION_MS) {
+    if (duration_ms < min_duration_ms) {
         ESP_LOGI(TAG,
                  "drop short SR speech event=%d duration_ms=%u bytes=%u",
                  (int)event,
                  (unsigned)duration_ms,
                  (unsigned)pcm_len);
         sr_service_release_speech_audio(pcm);
-        return;
+        return ESP_OK;
+    }
+
+    if (control_probe) {
+        ret = send_control_probe_audio(pcm, pcm_len, duration_ms);
+        sr_service_release_speech_audio(pcm);
+        if (ret != ESP_OK) {
+            finish_submit_result(ret);
+            return AI_SERVICE_FLOW_DONE;
+        }
+        return ESP_OK;
     }
 
     ai_command_t submit = {
@@ -696,6 +800,7 @@ static void handle_sr_speech_end(sr_service_event_t event)
     };
     handle_submit_pcm_turn(&submit);
     sr_service_release_speech_audio(pcm);
+    return ESP_OK;
 }
 
 static void handle_sr_event(sr_service_event_t event)
@@ -717,12 +822,11 @@ static void handle_sr_event(sr_service_event_t event)
         }
         break;
     case SR_SERVICE_EVENT_SPEECH_START:
-        ESP_LOGI(TAG, "SR speech start");
-        (void)handle_cancel_on_vad_start();
+        handle_sr_speech_start();
         break;
     case SR_SERVICE_EVENT_SPEECH_END:
     case SR_SERVICE_EVENT_TIMEOUT:
-        handle_sr_speech_end(event);
+        (void)handle_sr_speech_end(event);
         break;
     case SR_SERVICE_EVENT_INTERRUPT:
         ESP_LOGI(TAG, "drop SR interrupt: barge-in disabled");
@@ -773,44 +877,16 @@ static esp_err_t handle_cancel(void)
     return ESP_OK;
 }
 
-static bool handle_cancel_on_vad_start(void)
+static void handle_sr_speech_start(void)
 {
     ai_service_snapshot_t snap;
-    esp_err_t ret;
 
     ai_service_get_snapshot(&snap);
-    if (!snap.session_open || s_ai.client == NULL) {
-        return false;
-    }
-    if (snap.state != AI_SERVICE_STATE_THINKING &&
-        snap.state != AI_SERVICE_STATE_SPEAKING) {
-        return false;
-    }
-
     ESP_LOGI(TAG,
-             "cancel current turn on VAD start state=%d turn=%s",
+             "SR speech start state=%d session_open=%d turn=%s",
              (int)snap.state,
+             snap.session_open ? 1 : 0,
              snap.turn_id);
-
-    /*
-     * VAD-start 打断只取消当前 cloud turn / 播放，不清 SR 队列。
-     * 同一段用户语音的 SPEECH_END 仍需随后进入 LISTENING 后上传。
-     */
-    ai_service_begin_cancel();
-    stop_audio_playback_best_effort();
-    ret = send_cancel_for_current_turn("vad_start");
-    ai_service_clear_turn_reply();
-
-    if (ret != ESP_OK && is_reconnect_error(ret)) {
-        (void)reconnect_to_listening();
-        return true;
-    }
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "send VAD-start cancel failed: %s", esp_err_to_name(ret));
-    }
-
-    ai_service_set_listening_state();
-    return true;
 }
 
 static void handle_end_with_reason(const char *reason)
@@ -862,6 +938,19 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
     case WS_CLIENT_RESULT_EVENT:
         if (session_event_matches_optional(result, "session_ended")) {
             return finish_remote_session_end("session_ended");
+        }
+        if (strcmp(result->event, "turn_cancelled") == 0 &&
+            session_matches_required(result)) {
+            return finish_remote_turn_cancelled(result);
+        }
+        if (strcmp(result->event, "control_probe_done") == 0 &&
+            session_matches_required(result)) {
+            ESP_LOGI(TAG,
+                     "control probe done session=%s probe_turn=%s data=%s",
+                     result->session_id,
+                     result->turn_id,
+                     result->data_json);
+            return ESP_OK;
         }
         if (session_event_matches_optional(result, "wake_done")) {
             ESP_LOGI(TAG, "wake greeting done session=%s", result->session_id);

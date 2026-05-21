@@ -29,6 +29,8 @@ extern "C" {
 #define CLOUD_PROTOCOL_DEFAULT_GAIN_DB      0
 #define CLOUD_PROTOCOL_MIN_GAIN_DB          (-24)
 #define CLOUD_PROTOCOL_MAX_GAIN_DB          24
+#define CLOUD_PROTOCOL_AUDIO_PURPOSE_TURN          "turn"
+#define CLOUD_PROTOCOL_AUDIO_PURPOSE_CONTROL_PROBE "control_probe"
 
 typedef struct {
     char format[CLOUD_PROTOCOL_AUDIO_FORMAT_MAX_LEN];
@@ -105,6 +107,17 @@ esp_err_t cloud_protocol_build_audio(char *buf,
                                      uint32_t duration_ms,
                                      const char *trace_id,
                                      size_t *out_len);
+/* 构造带 purpose 的音频 metadata；control_probe 只用于打断确认。 */
+esp_err_t cloud_protocol_build_audio_with_purpose(char *buf,
+                                                  size_t buf_size,
+                                                  const char *session_id,
+                                                  const char *turn_id,
+                                                  const cloud_audio_stream_config_t *cfg,
+                                                  size_t actual_bytes,
+                                                  uint32_t duration_ms,
+                                                  const char *purpose,
+                                                  const char *trace_id,
+                                                  size_t *out_len);
 /* 构造取消当前 turn 帧；不结束 active session。 */
 esp_err_t cloud_protocol_build_cancel(char *buf,
                                       size_t buf_size,

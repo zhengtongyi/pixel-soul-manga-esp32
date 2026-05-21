@@ -28,6 +28,13 @@ SR SPEECH_END/TIMEOUT while LISTENING
   -> audio_chunk / turn_done
   -> SPEAKING / LISTENING
 
+SR SPEECH_END/TIMEOUT while THINKING/SPEAKING
+  -> AI_CMD_SR_EVENT
+  -> sr_service_take_speech_end_audio()
+  -> AIService sends audio purpose=control_probe
+  -> cloud ASR confirms stop text
+  -> turn_cancelled -> stop playback -> LISTENING
+
 BOOT long press while active
   -> AppFlow app_ai_active=false
   -> ai_service_set_enabled(false)
@@ -39,7 +46,7 @@ BOOT long press while active
 
 - 启停 `SRService` 的 active 门控。
 - 注册 SR callback，并把 SR 事件转成 worker command。
-- 过滤非 active、非 session、非 `LISTENING` 阶段的 SR speech 事件。
+- 按 AI 状态处理 SR speech：`LISTENING` 上传普通 turn，`THINKING/SPEAKING` 上传 `control_probe`。
 - 管理 `session_open/state/session_id/turn_id/generation`。
 - 通过 `WsClient` 建立 cloud_new WebSocket 连接。
 - 发送 `connect / hello / audio / cancel / end`。
@@ -143,7 +150,7 @@ session_open + client exists:
 - `WsClient` 只在 worker 内串行使用，避免 App/SR 侧并发 send/recv。
 - SR callback 只投递 `AI_CMD_SR_EVENT`，不做网络、播放或长耗时逻辑。
 - `SUBMIT_PCM_TURN` 在 worker 内发送后立即回到短轮询 recv，cloud 主动 `disconnect` 能被及时消费。
-- 播放长 TTS 时分片写入 AudioService，片间消费 cancel/end 和 `SR_SERVICE_EVENT_SPEECH_START`，BOOT 退出或 VAD-start 打断不会被整段音频阻塞。
+- 播放长 TTS 时分片写入 AudioService，片间消费 cancel/end 和 SR speech end；BOOT 退出不会被整段音频阻塞，播放打断改为 ASR 文本确认后执行。
 
 ## 6. SR 事件消费规则
 
@@ -153,48 +160,44 @@ WAKE_WORD:
   otherwise drop
 
 SPEECH_START:
-  state == THINKING
-    -> cancel current turn(reason="vad_start")
-    -> stop playback if any (normally no-op)
-    -> state -> LISTENING
-    -> keep pending SR speech_end for upload
-  state == SPEAKING
-    -> cancel current turn(reason="vad_start")
-    -> stop playback immediately
-    -> state -> LISTENING
-    -> keep pending SR speech_end for upload
-  otherwise log/drop
+  log only
+  不取消当前 turn，不停止播放
 
 SPEECH_END / TIMEOUT:
   session_open && state == LISTENING && client != NULL
     -> sr_service_take_speech_end_audio()
     -> duration >= 500ms
     -> send audio turn
+  session_open && state in {THINKING, SPEAKING} && client != NULL
+    -> sr_service_take_speech_end_audio()
+    -> duration >= 250ms
+    -> send audio purpose=control_probe
+    -> wait cloud turn_cancelled/control_probe_done
   otherwise
     -> take and release speech audio if present
     -> drop
 
 INTERRUPT:
-  drop; 本轮打断入口收敛到 VAD SPEECH_START
+  drop; 本轮打断入口收敛到 SPEECH_END/TIMEOUT + control_probe
 
 ERROR:
   AI_SERVICE_EVENT_ERROR
 ```
 
-清 SR event 队列必须由 worker 边界显式执行，不放进 `ai_service_set_listening_state()` 这类 setter。session 开启、wake_done、turn_done、session end、watchdog、disable/end 收口会清旧 SR event；VAD-start cancel 回到 `LISTENING` 时不清队列，因为同一段用户语音的 `SPEECH_END/TIMEOUT` 还要继续上传。
+清 SR event 队列必须由 worker 边界显式执行，不放进 `ai_service_set_listening_state()` 这类 setter。session 开启、wake_done、turn_done、remote turn_cancelled、session end、watchdog、disable/end 收口会清旧 SR event。`SPEECH_START` 不清队列，因为同一段用户语音的 `SPEECH_END/TIMEOUT` 还要用于普通 turn 或 control_probe。
 
 状态 helper 约束：
 
 - `ai_service_set_listening_state()` 只更新 snapshot 并通知 `AI_SERVICE_EVENT_LISTENING`。
 - `voice_pipeline_busy` 不是致命错误；设备复用本地 cancel 的 generation 作废语义，清掉当前 turn、保留 session，并用 `AI_SERVICE_EVENT_LISTENING` 显示 `AI Busy`，等待用户重试。
 - 需要丢弃旧 SR event 的调用点必须直接写 `ai_service_drain_pending_sr_events()`，让副作用在业务主线上可见。
-- `ai_service_cancel()` 保留为公开兼容入口，但主打断路径使用 worker 私有 `handle_cancel_on_vad_start()`，不复用会清队列的用户 cancel 路径。
+- `ai_service_cancel()` 保留为公开兼容入口；播放中抢话不再走本地 VAD-start cancel，而是等云端 `control_probe` 文本确认。
 
 ### 6.1 播放打断问题记录
 
-播放打断不依赖“停下”“别说了”等控制词识别，而是依赖 SR 在 `THINKING/SPEAKING` 期间产出 `SR_SERVICE_EVENT_SPEECH_START`。AIService 收到后取消当前 cloud turn；如果当前是 `SPEAKING`，同时停止 AudioService output。
+播放打断依赖“先录音，再 ASR 文本确认”。SR 在 `THINKING/SPEAKING` 期间产出 `SPEECH_START` 时只记录日志；后续 `SPEECH_END/TIMEOUT` 会把这段 PCM 作为 `purpose=control_probe` 上传到 cloud。Cloud 识别到 `停下 / 别说了 / 太吵了` 等停止短句后返回 `turn_cancelled(reason=stop_text)`，AIService 再取消当前 turn、停止 AudioService output，并回到 `LISTENING`。
 
-2026-05-20 实机问题定位：播放期间只说很短的“停下/别说了”时，本地 AFE/VAD 曾持续输出 `speech=0`，没有产出 `SPEECH_START`，因此 AIService 没有机会执行 cancel/stop playback。后续改用播放中说任意更明显句子验证，日志出现 `vad trace stage=afe speech=1 output=1`，随后 `cancel current turn on VAD start state=3`、`output stopped`、旧 turn `audio_chunk` 被 `drop stale audio_chunk` 丢弃，确认主打断链路正常。
+2026-05-20 实机问题定位：播放期间只说很短的“停下/别说了”时，本地 AFE/VAD 曾持续输出 `speech=0`，没有产出 `SPEECH_START`，因此旧的 VAD-start cancel 没有机会执行。后续说任意更明显句子时虽然可以触发 `SPEECH_START`，但“只要有声音就取消”容易误触发并打断完整回复。当前策略改为等待 `SPEECH_END/TIMEOUT` 后上传 `control_probe`，由 cloud ASR + stop text 决定是否取消。
 
 ## 7. 状态语义
 
@@ -202,7 +205,7 @@ ERROR:
 | --- | --- |
 | `IDLE` | 无云端 session；AI 模式可已启用，但尚未被唤醒。 |
 | `THINKING` | 正在连接、hello warmup，或已上传音频后等待 cloud 下行。 |
-| `LISTENING` | 等用户说话；只有此状态接受 SR speech PCM 上传。 |
+| `LISTENING` | 等用户说话；此状态的 SR speech PCM 作为普通用户 turn 上传。 |
 | `SPEAKING` | 正在播放 cloud_new 返回的 audio_chunk。 |
 | `ERROR` | 服务器异常、连接异常、SR 错误或 watchdog 超时。 |
 
@@ -253,8 +256,8 @@ Host/static：
 - AppFlow/AppCore 不包含 `sr_service.h`，不调用 `sr_service_*`。
 - `ai_service.c` 注册 SR callback，并在 `ai_service_set_enabled()` 内调用 `sr_service_set_active(true/false)`。
 - `ai_service_worker.c` 是唯一 WebSocket I/O owner。
-- SR `SPEECH_END/TIMEOUT` 只有 `LISTENING` 状态会上传，其他状态会丢弃并释放 PCM。
-- SR `SPEECH_START` 在 `THINKING/SPEAKING` 会触发 `vad_start` cancel，并回到 `LISTENING`。
+- SR `SPEECH_END/TIMEOUT` 在 `LISTENING` 上传普通 turn，在 `THINKING/SPEAKING` 上传 `control_probe`，其他状态丢弃并释放 PCM。
+- SR `SPEECH_START` 只作为起声日志，不直接取消当前 turn。
 - `ai_service_set_listening_state()` 不清 SR 队列；需要清队列的 worker 边界必须显式调用 `ai_service_drain_pending_sr_events()`。
 
 实机 smoke：
@@ -263,5 +266,5 @@ Host/static：
 - BOOT 长按后 Footer 等待唤醒词，cloud_new 仍无连接。
 - BOOT 长按后说唤醒词，AIService 启动 session，播放 greeting，进入 `LISTENING`。
 - `LISTENING` 说话后出现 `SR SPEECH_END -> ws send audio start -> THINKING`。
-- `THINKING/SPEAKING` 阶段说话，先取消当前 turn / 停止播放，随后本段 `SPEECH_END` 作为新 turn 上传。
+- `THINKING/SPEAKING` 阶段说话，`SPEECH_END/TIMEOUT` 上传 `control_probe`；说“停下/别说了/太吵了”后收到 `turn_cancelled`，再停止播放并回 `LISTENING`。
 - BOOT 长按退出后 SR active=false、播放停止、WebSocket 关闭、Footer 回页面提示。
