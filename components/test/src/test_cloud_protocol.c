@@ -78,6 +78,27 @@ void test_run_cloud_protocol(void)
                                                            &len)) && ok;
     ok = ok && strstr(buf, "\"purpose\":\"control_probe\"") != NULL;
 
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_AUDIO_STREAM_START",
+                   cloud_protocol_build_audio_stream_start(buf,
+                                                           sizeof(buf),
+                                                           "sess_test",
+                                                           "turn_stream",
+                                                           "stream_test",
+                                                           "trace_stream",
+                                                           &len)) && ok;
+    ok = ok && strstr(buf, "\"type\":\"audio_stream_start\"") != NULL;
+    ok = ok && strstr(buf, "\"stream_id\":\"stream_test\"") != NULL;
+
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_AUDIO_STREAM_END",
+                   cloud_protocol_build_audio_stream_end(buf,
+                                                         sizeof(buf),
+                                                         "sess_test",
+                                                         "stream_test",
+                                                         "device_recv_watchdog_timeout",
+                                                         &len)) && ok;
+    ok = ok && strstr(buf, "\"type\":\"audio_stream_end\"") != NULL;
+    ok = ok && strstr(buf, "\"reason\":\"device_recv_watchdog_timeout\"") != NULL;
+
     ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_END_REASON",
                    cloud_protocol_build_end(buf,
                                             sizeof(buf),
@@ -102,6 +123,16 @@ void test_run_cloud_protocol(void)
     ok = expect_ok("TEST_CLOUD_PROTOCOL_PARSE_AUDIO_CHUNK",
                    cloud_protocol_parse_text(audio_chunk, strlen(audio_chunk), &msg)) && ok;
     ok = ok && msg.type == CLOUD_PROTOCOL_MSG_AUDIO_CHUNK && msg.bytes_len == 3200;
+
+    const char *asr_final =
+        "{\"type\":\"event\",\"event\":\"asr_final\",\"session_id\":\"sess_test\","
+        "\"turn_id\":\"turn_stream\",\"stream_id\":\"stream_test\",\"text\":\"hello\"}";
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_PARSE_ASR_FINAL",
+                   cloud_protocol_parse_text(asr_final, strlen(asr_final), &msg)) && ok;
+    ok = ok && msg.type == CLOUD_PROTOCOL_MSG_EVENT;
+    ok = ok && strcmp(msg.event, "asr_final") == 0;
+    ok = ok && strcmp(msg.stream_id, "stream_test") == 0;
+    ok = ok && strcmp(msg.text, "hello") == 0;
 
     if (ok) {
         ESP_LOGW(TAG, "TEST_CLOUD_PROTOCOL: PASS");

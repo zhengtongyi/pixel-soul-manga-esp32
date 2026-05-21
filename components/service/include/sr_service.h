@@ -28,6 +28,8 @@ extern "C" {
 #define SR_SERVICE_MAX_AUDIO_BYTES        (32000U * 10U)
 #define SR_SERVICE_PRE_ROLL_MS            500U
 #define SR_SERVICE_WAKE_SUPPRESS_MS       6000U
+#define SR_SERVICE_STREAM_RING_BYTES      (32U * 1024U)
+#define SR_SERVICE_STREAM_READ_BYTES      2048U
 
 typedef enum {
     SR_SERVICE_STATE_DISABLED = 0,
@@ -97,6 +99,9 @@ esp_err_t sr_service_take_speech_end_audio(uint8_t **data,
                                            size_t *size,
                                            uint32_t *duration_ms);
 void sr_service_release_speech_audio(uint8_t *data);
+
+esp_err_t sr_service_stream_reset(void);
+esp_err_t sr_service_stream_read(void *dst, size_t dst_size, size_t *out_size);
 
 sr_service_snapshot_t sr_service_get_snapshot(void);
 

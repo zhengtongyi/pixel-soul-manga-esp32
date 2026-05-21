@@ -5,6 +5,8 @@
 
 #include "cloud_transport.h"
 #include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 static const char *TAG = "ws_client";
 
@@ -24,6 +26,7 @@ struct ws_client {
     char *send_json_buffer;
     char *recv_json_buffer;
     uint8_t *pcm_buffer;
+    SemaphoreHandle_t send_lock;
 };
 
 static bool is_non_empty(const char *value)
@@ -115,6 +118,22 @@ static esp_err_t require_connected(ws_client_t *client)
     return ESP_OK;
 }
 
+static esp_err_t lock_send(ws_client_t *client)
+{
+    if (client == NULL || client->send_lock == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    xSemaphoreTake(client->send_lock, portMAX_DELAY);
+    return ESP_OK;
+}
+
+static void unlock_send(ws_client_t *client)
+{
+    if (client != NULL && client->send_lock != NULL) {
+        xSemaphoreGive(client->send_lock);
+    }
+}
+
 static void result_set_simple(ws_client_result_t *out,
                               ws_client_result_type_t type,
                               esp_err_t err)
@@ -136,6 +155,7 @@ static void copy_protocol_message(ws_client_result_t *out,
     memcpy(out->device_id, msg->device_id, sizeof(out->device_id));
     memcpy(out->session_id, msg->session_id, sizeof(out->session_id));
     memcpy(out->turn_id, msg->turn_id, sizeof(out->turn_id));
+    memcpy(out->stream_id, msg->stream_id, sizeof(out->stream_id));
     memcpy(out->trace_id, msg->trace_id, sizeof(out->trace_id));
     memcpy(out->event, msg->event, sizeof(out->event));
     memcpy(out->code, msg->code, sizeof(out->code));
@@ -408,9 +428,11 @@ esp_err_t ws_client_create(ws_client_t **out_client, const ws_client_config_t *c
     client->send_json_buffer = malloc(client->send_json_buffer_size);
     client->recv_json_buffer = malloc(client->recv_json_buffer_size);
     client->pcm_buffer = malloc(client->pcm_buffer_size);
+    client->send_lock = xSemaphoreCreateMutex();
     if (client->send_json_buffer == NULL ||
         client->recv_json_buffer == NULL ||
-        client->pcm_buffer == NULL) {
+        client->pcm_buffer == NULL ||
+        client->send_lock == NULL) {
         ws_client_destroy(client);
         return ESP_ERR_NO_MEM;
     }
@@ -428,6 +450,9 @@ void ws_client_destroy(ws_client_t *client)
     free(client->send_json_buffer);
     free(client->recv_json_buffer);
     free(client->pcm_buffer);
+    if (client->send_lock != NULL) {
+        vSemaphoreDelete(client->send_lock);
+    }
     free(client);
 }
 
@@ -505,8 +530,13 @@ esp_err_t ws_client_send_hello(ws_client_t *client, const char *session_id, bool
     size_t json_len;
     esp_err_t ret;
 
+    ret = lock_send(client);
+    if (ret != ESP_OK) {
+        return ret;
+    }
     ret = require_connected(client);
     if (ret != ESP_OK) {
+        unlock_send(client);
         return ret;
     }
     ret = cloud_protocol_build_hello(client->send_json_buffer,
@@ -516,12 +546,14 @@ esp_err_t ws_client_send_hello(ws_client_t *client, const char *session_id, bool
                                      NULL,
                                      &json_len);
     if (ret != ESP_OK) {
+        unlock_send(client);
         return ret;
     }
     ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
     }
+    unlock_send(client);
     return ret;
 }
 
@@ -537,11 +569,17 @@ static esp_err_t ws_client_send_audio_with_purpose(ws_client_t *client,
     size_t json_len;
     esp_err_t ret;
 
-    ret = require_connected(client);
+    ret = lock_send(client);
     if (ret != ESP_OK) {
         return ret;
     }
+    ret = require_connected(client);
+    if (ret != ESP_OK) {
+        unlock_send(client);
+        return ret;
+    }
     if (pcm == NULL || pcm_len == 0) {
+        unlock_send(client);
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -553,9 +591,10 @@ static esp_err_t ws_client_send_audio_with_purpose(ws_client_t *client,
                                                   pcm_len,
                                                   duration_ms,
                                                   purpose,
-                                                  NULL,
-                                                  &json_len);
+                                                   NULL,
+                                                   &json_len);
     if (ret != ESP_OK) {
+        unlock_send(client);
         return ret;
     }
 
@@ -567,6 +606,7 @@ static esp_err_t ws_client_send_audio_with_purpose(ws_client_t *client,
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
     }
+    unlock_send(client);
     return ret;
 }
 
@@ -603,7 +643,117 @@ esp_err_t ws_client_send_audio_control_probe(ws_client_t *client,
                                              pcm,
                                              pcm_len,
                                              duration_ms,
-                                             CLOUD_PROTOCOL_AUDIO_PURPOSE_CONTROL_PROBE);
+                                              CLOUD_PROTOCOL_AUDIO_PURPOSE_CONTROL_PROBE);
+}
+
+esp_err_t ws_client_send_audio_stream_start(ws_client_t *client,
+                                            const char *session_id,
+                                            const char *turn_id,
+                                            const char *stream_id,
+                                            const char *trace_id)
+{
+    size_t json_len;
+    esp_err_t ret;
+
+    ret = lock_send(client);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = require_connected(client);
+    if (ret != ESP_OK) {
+        unlock_send(client);
+        return ret;
+    }
+
+    ret = cloud_protocol_build_audio_stream_start(client->send_json_buffer,
+                                                  client->send_json_buffer_size,
+                                                  session_id,
+                                                  turn_id,
+                                                  stream_id,
+                                                  trace_id,
+                                                  &json_len);
+    if (ret != ESP_OK) {
+        unlock_send(client);
+        return ret;
+    }
+
+    ret = cloud_transport_send_text(client->transport,
+                                    client->send_json_buffer,
+                                    json_len,
+                                    client->io_timeout_ms);
+    if (ret != ESP_OK) {
+        ws_client_enter_error(client, ret);
+    }
+    unlock_send(client);
+    return ret;
+}
+
+esp_err_t ws_client_send_audio_stream_end(ws_client_t *client,
+                                          const char *session_id,
+                                          const char *stream_id,
+                                          const char *reason)
+{
+    size_t json_len;
+    esp_err_t ret;
+
+    ret = lock_send(client);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = require_connected(client);
+    if (ret != ESP_OK) {
+        unlock_send(client);
+        return ret;
+    }
+
+    ret = cloud_protocol_build_audio_stream_end(client->send_json_buffer,
+                                                client->send_json_buffer_size,
+                                                session_id,
+                                                stream_id,
+                                                reason,
+                                                &json_len);
+    if (ret != ESP_OK) {
+        unlock_send(client);
+        return ret;
+    }
+
+    ret = cloud_transport_send_text(client->transport,
+                                    client->send_json_buffer,
+                                    json_len,
+                                    client->io_timeout_ms);
+    if (ret != ESP_OK) {
+        ws_client_enter_error(client, ret);
+    }
+    unlock_send(client);
+    return ret;
+}
+
+esp_err_t ws_client_send_binary_stream_chunk(ws_client_t *client,
+                                             const void *pcm,
+                                             size_t pcm_len)
+{
+    esp_err_t ret;
+
+    ret = lock_send(client);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = require_connected(client);
+    if (ret != ESP_OK) {
+        unlock_send(client);
+        return ret;
+    }
+    if (pcm == NULL || pcm_len == 0) {
+        unlock_send(client);
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ret = cloud_transport_send_binary(client->transport, pcm, pcm_len, client->io_timeout_ms);
+    if (ret != ESP_OK) {
+        ws_client_enter_error(client, ret);
+    }
+    unlock_send(client);
+    return ret;
 }
 
 esp_err_t ws_client_cancel_turn(ws_client_t *client,
@@ -614,8 +764,13 @@ esp_err_t ws_client_cancel_turn(ws_client_t *client,
     size_t json_len;
     esp_err_t ret;
 
+    ret = lock_send(client);
+    if (ret != ESP_OK) {
+        return ret;
+    }
     ret = require_connected(client);
     if (ret != ESP_OK) {
+        unlock_send(client);
         return ret;
     }
     ret = cloud_protocol_build_cancel(client->send_json_buffer,
@@ -626,12 +781,14 @@ esp_err_t ws_client_cancel_turn(ws_client_t *client,
                                       NULL,
                                       &json_len);
     if (ret != ESP_OK) {
+        unlock_send(client);
         return ret;
     }
     ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
     }
+    unlock_send(client);
     return ret;
 }
 
@@ -640,8 +797,13 @@ esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id, con
     size_t json_len;
     esp_err_t ret;
 
+    ret = lock_send(client);
+    if (ret != ESP_OK) {
+        return ret;
+    }
     ret = require_connected(client);
     if (ret != ESP_OK) {
+        unlock_send(client);
         return ret;
     }
     ret = cloud_protocol_build_end(client->send_json_buffer,
@@ -651,14 +813,17 @@ esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id, con
                                    NULL,
                                    &json_len);
     if (ret != ESP_OK) {
+        unlock_send(client);
         return ret;
     }
     ret = cloud_transport_send_text(client->transport, client->send_json_buffer, json_len, client->io_timeout_ms);
     if (ret != ESP_OK) {
         ws_client_enter_error(client, ret);
+        unlock_send(client);
         return ret;
     }
     ws_client_enter_closed(client, ESP_OK);
+    unlock_send(client);
     return ESP_OK;
 }
 

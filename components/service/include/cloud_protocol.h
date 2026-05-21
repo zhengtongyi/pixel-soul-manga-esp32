@@ -57,6 +57,7 @@ typedef struct {
     char device_id[CLOUD_PROTOCOL_DEVICE_ID_MAX_LEN];
     char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
     char turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char stream_id[CLOUD_PROTOCOL_ID_MAX_LEN];
     char trace_id[CLOUD_PROTOCOL_ID_MAX_LEN];
 
     bool accepted;
@@ -118,6 +119,20 @@ esp_err_t cloud_protocol_build_audio_with_purpose(char *buf,
                                                   const char *purpose,
                                                   const char *trace_id,
                                                   size_t *out_len);
+/* 构造流式 ASR 上行控制帧；start 后连续发送 binary PCM，end 用于关闭当前 stream。 */
+esp_err_t cloud_protocol_build_audio_stream_start(char *buf,
+                                                  size_t buf_size,
+                                                  const char *session_id,
+                                                  const char *turn_id,
+                                                  const char *stream_id,
+                                                  const char *trace_id,
+                                                  size_t *out_len);
+esp_err_t cloud_protocol_build_audio_stream_end(char *buf,
+                                                size_t buf_size,
+                                                const char *session_id,
+                                                const char *stream_id,
+                                                const char *reason,
+                                                size_t *out_len);
 /* 构造取消当前 turn 帧；不结束 active session。 */
 esp_err_t cloud_protocol_build_cancel(char *buf,
                                       size_t buf_size,

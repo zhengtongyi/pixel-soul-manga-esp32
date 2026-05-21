@@ -92,6 +92,7 @@ void clear_runtime_state_locked(void)
     s_sr.turn_size = 0;
     s_sr.pre_roll_size = 0;
     s_sr.pre_roll_write = 0;
+    stream_ring_reset_locked();
 }
 
 void emit_event(sr_service_event_t event)
@@ -114,13 +115,21 @@ void free_buffers(void)
 {
     free(s_sr.pre_roll);
     free(s_sr.turn);
+    free(s_sr.stream_ring);
     s_sr.pre_roll = NULL;
     s_sr.turn = NULL;
+    s_sr.stream_ring = NULL;
     s_sr.pre_roll_capacity = 0;
     s_sr.pre_roll_size = 0;
     s_sr.pre_roll_write = 0;
     s_sr.turn_capacity = 0;
     s_sr.turn_size = 0;
+    s_sr.stream_capacity = 0;
+    s_sr.stream_size = 0;
+    s_sr.stream_read = 0;
+    s_sr.stream_write = 0;
+    s_sr.stream_dropped_bytes = 0;
+    s_sr.last_stream_drop_log_ms = 0;
 }
 
 static bool sr_backend_available(void)
@@ -147,6 +156,15 @@ esp_err_t alloc_buffers_locked(void)
 {
     free_buffers();
 
+    if (s_sr.config.enable_wake_word || s_sr.config.enable_vad) {
+        s_sr.stream_capacity = SR_SERVICE_STREAM_RING_BYTES;
+        s_sr.stream_ring = calloc(1, s_sr.stream_capacity);
+        if (s_sr.stream_ring == NULL) {
+            free_buffers();
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
     if (!s_sr.config.enable_vad) {
         return ESP_OK;
     }
@@ -165,6 +183,82 @@ esp_err_t alloc_buffers_locked(void)
     }
 
     return ESP_OK;
+}
+
+void stream_ring_reset_locked(void)
+{
+    s_sr.stream_size = 0;
+    s_sr.stream_read = 0;
+    s_sr.stream_write = 0;
+    s_sr.stream_dropped_bytes = 0;
+}
+
+static void stream_ring_drop_old_locked(size_t bytes)
+{
+    if (s_sr.stream_capacity == 0 || bytes == 0) {
+        return;
+    }
+
+    if (bytes > s_sr.stream_size) {
+        bytes = s_sr.stream_size;
+    }
+    s_sr.stream_read = (s_sr.stream_read + bytes) % s_sr.stream_capacity;
+    s_sr.stream_size -= bytes;
+    s_sr.stream_dropped_bytes += bytes;
+}
+
+static void log_stream_drop_locked(void)
+{
+    int64_t now_ms = sr_now_ms();
+
+    if (s_sr.stream_dropped_bytes == 0 ||
+        now_ms - s_sr.last_stream_drop_log_ms < SR_SERVICE_STREAM_DROP_LOG_MS) {
+        return;
+    }
+
+    ESP_LOGW(TAG,
+             "stream ring dropped old pcm bytes=%u capacity=%u",
+             (unsigned)s_sr.stream_dropped_bytes,
+             (unsigned)s_sr.stream_capacity);
+    s_sr.stream_dropped_bytes = 0;
+    s_sr.last_stream_drop_log_ms = now_ms;
+}
+
+void stream_ring_write_locked(const void *pcm, size_t bytes)
+{
+    const uint8_t *src = (const uint8_t *)pcm;
+
+    if (s_sr.stream_ring == NULL || s_sr.stream_capacity == 0 ||
+        pcm == NULL || bytes == 0) {
+        return;
+    }
+
+    /*
+     * 流式 ASR 只保留最近一小段 AFE 后 PCM。TX 端来不及时丢旧帧，
+     * 保证后续读到的是最新语音，不把延迟无限堆到云端。
+     */
+    if (bytes >= s_sr.stream_capacity) {
+        src += bytes - s_sr.stream_capacity;
+        s_sr.stream_dropped_bytes += s_sr.stream_size + bytes - s_sr.stream_capacity;
+        s_sr.stream_size = 0;
+        s_sr.stream_read = 0;
+        s_sr.stream_write = 0;
+        bytes = s_sr.stream_capacity;
+    } else if (bytes > s_sr.stream_capacity - s_sr.stream_size) {
+        stream_ring_drop_old_locked(bytes - (s_sr.stream_capacity - s_sr.stream_size));
+    }
+
+    size_t first = s_sr.stream_capacity - s_sr.stream_write;
+    if (first > bytes) {
+        first = bytes;
+    }
+    memcpy(s_sr.stream_ring + s_sr.stream_write, src, first);
+    if (bytes > first) {
+        memcpy(s_sr.stream_ring, src + first, bytes - first);
+    }
+    s_sr.stream_write = (s_sr.stream_write + bytes) % s_sr.stream_capacity;
+    s_sr.stream_size += bytes;
+    log_stream_drop_locked();
 }
 
 esp_err_t start_audio_input_if_needed_locked(void)

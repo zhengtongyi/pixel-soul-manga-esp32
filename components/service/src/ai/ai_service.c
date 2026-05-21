@@ -404,9 +404,54 @@ void ai_service_publish_audio_reply(void)
     ai_service_notify_event(AI_SERVICE_EVENT_REPLY_TEXT);
 }
 
+static bool ai_service_is_rx_worker_task(void)
+{
+    return s_ai.rx_worker != NULL && xTaskGetCurrentTaskHandle() == s_ai.rx_worker;
+}
+
+static bool ai_service_rx_is_receiving(void)
+{
+    bool receiving;
+
+    ai_service_lock();
+    receiving = s_ai.rx_receiving;
+    ai_service_unlock();
+    return receiving;
+}
+
+static void ai_service_disable_rx_worker(void)
+{
+    ai_service_lock();
+    s_ai.rx_enabled = false;
+    ai_service_unlock();
+
+    if (s_ai.rx_worker != NULL) {
+        xTaskNotifyGive(s_ai.rx_worker);
+    }
+}
+
 void ai_service_cleanup_runtime(void)
 {
+    bool in_rx_worker = ai_service_is_rx_worker_task();
+
+    ai_service_disable_rx_worker();
+    if (in_rx_worker) {
+        if (s_ai.client != NULL) {
+            (void)ws_client_close(s_ai.client);
+        }
+        return;
+    }
+
+    /*
+     * TX worker 负责销毁 WsClient；先等 RX worker 退出 recv，
+     * 避免底层 websocket handle 在另一个 task 正在读取时被释放。
+     */
+    for (int i = 0; i < 600 && ai_service_rx_is_receiving(); ++i) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
     if (s_ai.client != NULL) {
+        (void)ws_client_close(s_ai.client);
         ws_client_destroy(s_ai.client);
         s_ai.client = NULL;
     }
@@ -564,11 +609,19 @@ esp_err_t ai_service_start(void)
     }
 
     if (xTaskCreate(ai_service_worker_task,
-                    "ai_service",
+                    "ai_tx",
                     AI_SERVICE_WORKER_STACK_SIZE,
                     NULL,
                     (UBaseType_t)AI_SERVICE_WORKER_PRIORITY,
                     &s_ai.worker) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    if (xTaskCreate(ai_service_rx_worker_task,
+                    "ai_rx",
+                    AI_SERVICE_RX_WORKER_STACK_SIZE,
+                    NULL,
+                    (UBaseType_t)AI_SERVICE_WORKER_PRIORITY,
+                    &s_ai.rx_worker) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
 
@@ -597,6 +650,9 @@ esp_err_t ai_service_set_enabled(bool enabled)
 
     if (s_ai.worker != NULL) {
         xTaskNotifyGive(s_ai.worker);
+    }
+    if (s_ai.rx_worker != NULL) {
+        xTaskNotifyGive(s_ai.rx_worker);
     }
     return ESP_OK;
 }

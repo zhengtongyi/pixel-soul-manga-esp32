@@ -13,12 +13,9 @@
 
 #define AI_SERVICE_PLAYBACK_WRITE_TIMEOUT_MS 5000U
 #define AI_SERVICE_PLAYBACK_WRITE_SLICE_BYTES 4096U
-#define AI_SERVICE_MIN_UPLOAD_DURATION_MS 500U
-#define AI_SERVICE_MIN_CONTROL_PROBE_DURATION_MS 250U
 
 static const char *TAG = "ai_service_worker";
 static audio_output_token_t s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
-static uint32_t s_control_probe_counter;
 
 static esp_err_t consume_pending_control(void);
 static esp_err_t handle_cancel(void);
@@ -27,6 +24,11 @@ static esp_err_t handle_sr_speech_end(sr_service_event_t event);
 static void handle_end_with_reason(const char *reason);
 static void handle_worker_disabled(void);
 static void handle_sr_event(sr_service_event_t event);
+static void set_rx_enabled(bool enabled);
+static void stop_stream_tx_locked(void);
+static esp_err_t send_stream_end_if_active(const char *reason);
+static esp_err_t start_current_audio_stream(void);
+static void finish_submit_result(esp_err_t ret);
 
 static void drain_pending_commands(void)
 {
@@ -229,11 +231,15 @@ static bool is_reconnect_result(const ws_client_result_t *result)
            result->type == WS_CLIENT_RESULT_TRANSPORT_ERROR;
 }
 
-static bool is_idle_timeout_disconnect(const ws_client_result_t *result)
+static bool is_session_timeout_disconnect(const ws_client_result_t *result)
 {
-    return result->type == WS_CLIENT_RESULT_DISCONNECT &&
-           strcmp(result->reason, "idle_timeout") == 0 &&
-           session_matches_optional(result);
+    if (result->type != WS_CLIENT_RESULT_DISCONNECT ||
+        !session_matches_optional(result)) {
+        return false;
+    }
+    return strcmp(result->reason, "idle_timeout") == 0 ||
+           strcmp(result->reason, "audio_stream_idle_timeout") == 0 ||
+           strcmp(result->reason, "asr_text_timeout") == 0;
 }
 
 static bool is_reconnect_error(esp_err_t ret)
@@ -249,9 +255,197 @@ static esp_err_t result_error_or_fail(const ws_client_result_t *result)
     return result->error == ESP_OK ? ESP_FAIL : result->error;
 }
 
+static void set_rx_enabled(bool enabled)
+{
+    ai_service_lock();
+    s_ai.rx_enabled = enabled;
+    if (!enabled) {
+        s_ai.rx_receiving = false;
+    }
+    ai_service_unlock();
+
+    if (s_ai.rx_worker != NULL) {
+        xTaskNotifyGive(s_ai.rx_worker);
+    }
+}
+
+static bool rx_should_run(void)
+{
+    bool should_run;
+
+    ai_service_lock();
+    should_run = s_ai.run_enabled &&
+                 s_ai.rx_enabled &&
+                 s_ai.snapshot.session_open &&
+                 s_ai.client != NULL;
+    ai_service_unlock();
+    return should_run;
+}
+
+static void set_rx_receiving(bool receiving)
+{
+    ai_service_lock();
+    s_ai.rx_receiving = receiving;
+    ai_service_unlock();
+}
+
+static bool stream_tx_active(void)
+{
+    bool active;
+
+    ai_service_lock();
+    active = s_ai.stream_active;
+    ai_service_unlock();
+    return active;
+}
+
+static void stop_stream_tx_locked(void)
+{
+    s_ai.stream_active = false;
+}
+
+static void stop_stream_tx(void)
+{
+    ai_service_lock();
+    stop_stream_tx_locked();
+    ai_service_unlock();
+}
+
+static void make_stream_id_locked(void)
+{
+    ++s_ai.stream_counter;
+    (void)snprintf(s_ai.stream_id,
+                   sizeof(s_ai.stream_id),
+                   "stream_%08lx_%lld",
+                   (unsigned long)s_ai.stream_counter,
+                   (long long)ai_service_now_ms());
+}
+
+static bool copy_active_stream_ids(char *session_id,
+                                   size_t session_size,
+                                   char *turn_id,
+                                   size_t turn_size,
+                                   char *stream_id,
+                                   size_t stream_size,
+                                   bool clear_active)
+{
+    bool active;
+
+    ai_service_lock();
+    active = s_ai.stream_active && s_ai.stream_id[0] != '\0';
+    if (active) {
+        ai_service_copy_text(session_id, session_size, s_ai.snapshot.session_id);
+        ai_service_copy_text(turn_id, turn_size, s_ai.snapshot.turn_id);
+        ai_service_copy_text(stream_id, stream_size, s_ai.stream_id);
+        if (clear_active) {
+            stop_stream_tx_locked();
+        }
+    }
+    ai_service_unlock();
+    return active;
+}
+
+static esp_err_t send_stream_end_if_active(const char *reason)
+{
+    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char stream_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+
+    if (!copy_active_stream_ids(session_id,
+                                sizeof(session_id),
+                                turn_id,
+                                sizeof(turn_id),
+                                stream_id,
+                                sizeof(stream_id),
+                                true)) {
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG,
+             "ws send audio_stream_end session=%s turn=%s stream=%s reason=%s",
+             session_id,
+             turn_id,
+             stream_id,
+             reason != NULL ? reason : "");
+
+    if (s_ai.client == NULL) {
+        return ESP_OK;
+    }
+    return ws_client_send_audio_stream_end(s_ai.client, session_id, stream_id, reason);
+}
+
+static bool current_stream_event_matches(const ws_client_result_t *result)
+{
+    bool matched;
+
+    ai_service_lock();
+    matched = s_ai.snapshot.session_open &&
+              result->session_id[0] != '\0' &&
+              strcmp(result->session_id, s_ai.snapshot.session_id) == 0 &&
+              (result->turn_id[0] == '\0' ||
+               strcmp(result->turn_id, s_ai.snapshot.turn_id) == 0) &&
+              (result->stream_id[0] == '\0' ||
+               strcmp(result->stream_id, s_ai.stream_id) == 0);
+    ai_service_unlock();
+    return matched;
+}
+
+static esp_err_t handle_asr_partial(const ws_client_result_t *result)
+{
+    if (!current_stream_event_matches(result)) {
+        ESP_LOGI(TAG,
+                 "drop stale asr_partial session=%s turn=%s stream=%s",
+                 result->session_id,
+                 result->turn_id,
+                 result->stream_id);
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG,
+             "asr_partial session=%s turn=%s stream=%s text=%s",
+             result->session_id,
+             result->turn_id,
+             result->stream_id,
+             result->text);
+    if (result->text[0] != '\0') {
+        ai_service_set_state(AI_SERVICE_STATE_LISTENING,
+                             true,
+                             ESP_OK,
+                             result->text,
+                             AI_SERVICE_EVENT_LISTENING);
+    }
+    return ESP_OK;
+}
+
+static esp_err_t handle_asr_final(const ws_client_result_t *result)
+{
+    if (!current_stream_event_matches(result)) {
+        ESP_LOGI(TAG,
+                 "drop stale asr_final session=%s turn=%s stream=%s",
+                 result->session_id,
+                 result->turn_id,
+                 result->stream_id);
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG,
+             "asr_final session=%s turn=%s stream=%s text=%s",
+             result->session_id,
+             result->turn_id,
+             result->stream_id,
+             result->text);
+    ai_service_set_state(AI_SERVICE_STATE_THINKING,
+                         true,
+                         ESP_OK,
+                         "Thinking...",
+                         AI_SERVICE_EVENT_THINKING);
+    return ESP_OK;
+}
+
 static esp_err_t finish_remote_session_end(const char *reason)
 {
     ESP_LOGI(TAG, "remote session ended reason=%s", reason != NULL ? reason : "");
+    stop_stream_tx();
     ai_service_drain_pending_sr_events();
     stop_audio_playback_best_effort();
     ai_service_cleanup_runtime();
@@ -364,8 +558,8 @@ static esp_err_t wait_for_hello_ack(uint32_t generation)
             map_cloud_error(&result);
             return ESP_FAIL;
         default:
-            if (is_idle_timeout_disconnect(&result)) {
-                return finish_remote_session_end("idle_timeout");
+            if (is_session_timeout_disconnect(&result)) {
+                return finish_remote_session_end(result.reason);
             }
             return result_error_or_fail(&result);
         }
@@ -429,8 +623,8 @@ static esp_err_t wait_for_hello_warmup(uint32_t generation)
             map_cloud_error(&result);
             return ESP_FAIL;
         default:
-            if (is_idle_timeout_disconnect(&result)) {
-                return finish_remote_session_end("idle_timeout");
+            if (is_session_timeout_disconnect(&result)) {
+                return finish_remote_session_end(result.reason);
             }
             return result_error_or_fail(&result);
         }
@@ -521,7 +715,7 @@ static esp_err_t reconnect_to_listening(void)
     if (ret == ESP_OK) {
         ai_service_drain_pending_sr_events();
         ai_service_set_listening_state();
-        return ESP_OK;
+        return start_current_audio_stream();
     }
     if (ret == AI_SERVICE_FLOW_DONE) {
         return ret;
@@ -531,6 +725,67 @@ static esp_err_t reconnect_to_listening(void)
                          ret == AI_SERVICE_RECONNECT_REQUIRED ? ESP_ERR_INVALID_STATE : ret);
     ai_service_cleanup_runtime();
     return ret;
+}
+
+static esp_err_t start_current_audio_stream(void)
+{
+    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char stream_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char trace_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    uint32_t generation;
+
+    if (s_ai.client == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    /*
+     * 阶段 1/2：先清空 WakeNet 前后的旧 AFE PCM，再登记本轮 turn/stream。
+     * 后续 TX worker 只从 SR 环形缓冲读新帧，不再等待本地 VAD 收口。
+     */
+    (void)sr_service_stream_reset();
+    ai_service_lock();
+    ++s_ai.generation;
+    generation = s_ai.generation;
+    ai_service_make_turn_id();
+    make_stream_id_locked();
+    s_ai.stream_generation = generation;
+    s_ai.stream_active = false;
+    ai_service_copy_text(session_id, sizeof(session_id), s_ai.snapshot.session_id);
+    ai_service_copy_text(turn_id, sizeof(turn_id), s_ai.snapshot.turn_id);
+    ai_service_copy_text(stream_id, sizeof(stream_id), s_ai.stream_id);
+    ai_service_unlock();
+
+    (void)snprintf(trace_id,
+                   sizeof(trace_id),
+                   "trace_stream_%08lx",
+                   (unsigned long)s_ai.stream_counter);
+
+    ESP_LOGI(TAG,
+             "ws send audio_stream_start session=%s turn=%s stream=%s",
+             session_id,
+             turn_id,
+             stream_id);
+
+    esp_err_t ret = ws_client_send_audio_stream_start(s_ai.client,
+                                                      session_id,
+                                                      turn_id,
+                                                      stream_id,
+                                                      trace_id);
+    if (ret != ESP_OK) {
+        return is_reconnect_error(ret) ? AI_SERVICE_RECONNECT_REQUIRED : ret;
+    }
+
+    ai_service_lock();
+    if (s_ai.generation == generation &&
+        strcmp(s_ai.stream_id, stream_id) == 0 &&
+        s_ai.snapshot.session_open) {
+        s_ai.stream_active = true;
+    }
+    ai_service_unlock();
+
+    set_rx_enabled(true);
+    return ESP_OK;
 }
 
 static void handle_start_session(void)
@@ -581,6 +836,10 @@ static void handle_start_session(void)
     if (ai_service_is_current_active(generation) && s_ai.client != NULL) {
         ai_service_drain_pending_sr_events();
         ai_service_set_listening_state();
+        ret = start_current_audio_stream();
+        if (ret != ESP_OK) {
+            finish_submit_result(ret);
+        }
     }
 }
 
@@ -615,56 +874,6 @@ static esp_err_t send_current_audio_turn(const void *pcm,
              "ws send audio end session=%s turn=%s ret=%s elapsed_ms=%lld",
              session_id,
              turn_id,
-             esp_err_to_name(ret),
-             (long long)(ai_service_now_ms() - send_started_ms));
-    if (ret != ESP_OK) {
-        return is_reconnect_error(ret) ? AI_SERVICE_RECONNECT_REQUIRED : ret;
-    }
-
-    return ESP_OK;
-}
-
-static void make_control_probe_turn_id(char *out, size_t out_size)
-{
-    ++s_control_probe_counter;
-    (void)snprintf(out,
-                   out_size,
-                   "probe_%08lx_%lld",
-                   (unsigned long)s_control_probe_counter,
-                   (long long)ai_service_now_ms());
-}
-
-static esp_err_t send_control_probe_audio(const void *pcm,
-                                          size_t pcm_len,
-                                          uint32_t duration_ms)
-{
-    cloud_audio_stream_config_t audio_config;
-    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
-    char probe_turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
-    int64_t send_started_ms = ai_service_now_ms();
-
-    cloud_protocol_default_audio_config(&audio_config);
-    ai_service_copy_session_id(session_id, sizeof(session_id));
-    make_control_probe_turn_id(probe_turn_id, sizeof(probe_turn_id));
-
-    ESP_LOGI(TAG,
-             "ws send control_probe start session=%s probe_turn=%s bytes=%u duration_ms=%u",
-             session_id,
-             probe_turn_id,
-             (unsigned)pcm_len,
-             (unsigned)duration_ms);
-
-    esp_err_t ret = ws_client_send_audio_control_probe(s_ai.client,
-                                                       session_id,
-                                                       probe_turn_id,
-                                                       &audio_config,
-                                                       pcm,
-                                                       pcm_len,
-                                                       duration_ms);
-    ESP_LOGI(TAG,
-             "ws send control_probe end session=%s probe_turn=%s ret=%s elapsed_ms=%lld",
-             session_id,
-             probe_turn_id,
              esp_err_to_name(ret),
              (long long)(ai_service_now_ms() - send_started_ms));
     if (ret != ESP_OK) {
@@ -728,78 +937,12 @@ static void discard_sr_speech_end_audio(void)
 
 static esp_err_t handle_sr_speech_end(sr_service_event_t event)
 {
-    ai_service_snapshot_t snap;
-    uint8_t *pcm = NULL;
-    size_t pcm_len = 0;
-    uint32_t duration_ms = 0;
-    bool control_probe = false;
-    uint32_t min_duration_ms = AI_SERVICE_MIN_UPLOAD_DURATION_MS;
-
-    ai_service_get_snapshot(&snap);
-    if (!snap.session_open || s_ai.client == NULL) {
-        ESP_LOGI(TAG,
-                 "drop SR speech event=%d session_open=%d client=%d state=%d",
-                 (int)event,
-                 snap.session_open ? 1 : 0,
-                 s_ai.client != NULL ? 1 : 0,
-                 (int)snap.state);
-        discard_sr_speech_end_audio();
-        return ESP_OK;
-    }
-
-    if (snap.state == AI_SERVICE_STATE_LISTENING) {
-        control_probe = false;
-    } else if (snap.state == AI_SERVICE_STATE_THINKING ||
-               snap.state == AI_SERVICE_STATE_SPEAKING) {
-        control_probe = true;
-        min_duration_ms = AI_SERVICE_MIN_CONTROL_PROBE_DURATION_MS;
-    } else {
-        ESP_LOGI(TAG,
-                 "drop SR speech event=%d session_open=%d client=%d state=%d",
-                 (int)event,
-                 snap.session_open ? 1 : 0,
-                 s_ai.client != NULL ? 1 : 0,
-                 (int)snap.state);
-        discard_sr_speech_end_audio();
-        return ESP_OK;
-    }
-
-    esp_err_t ret = sr_service_take_speech_end_audio(&pcm, &pcm_len, &duration_ms);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "take SR speech audio failed event=%d err=%s",
-                 (int)event,
-                 esp_err_to_name(ret));
-        return ESP_OK;
-    }
-
-    if (duration_ms < min_duration_ms) {
-        ESP_LOGI(TAG,
-                 "drop short SR speech event=%d duration_ms=%u bytes=%u",
-                 (int)event,
-                 (unsigned)duration_ms,
-                 (unsigned)pcm_len);
-        sr_service_release_speech_audio(pcm);
-        return ESP_OK;
-    }
-
-    if (control_probe) {
-        ret = send_control_probe_audio(pcm, pcm_len, duration_ms);
-        sr_service_release_speech_audio(pcm);
-        if (ret != ESP_OK) {
-            finish_submit_result(ret);
-            return AI_SERVICE_FLOW_DONE;
-        }
-        return ESP_OK;
-    }
-
-    ai_command_t submit = {
-        .type = AI_CMD_SUBMIT_PCM_TURN,
-        .pcm = pcm,
-        .pcm_len = pcm_len,
-        .duration_ms = duration_ms,
-    };
-    handle_submit_pcm_turn(&submit);
-    sr_service_release_speech_audio(pcm);
+    /*
+     * 流式 ASR 主路径不再等待本地 VAD 分段。
+     * SR 仍保留 SPEECH_END/TIMEOUT 诊断事件，但业务音频从 stream ring 连续上传。
+     */
+    ESP_LOGI(TAG, "drop SR segmented speech event=%d: streaming ASR is active path", (int)event);
+    discard_sr_speech_end_audio();
     return ESP_OK;
 }
 
@@ -817,8 +960,15 @@ static void handle_sr_event(sr_service_event_t event)
 
     switch (event) {
     case SR_SERVICE_EVENT_WAKE_WORD:
-        if (!ai_service_session_is_open()) {
+        if (!ai_service_session_is_open() || s_ai.client == NULL) {
             handle_start_session();
+        } else if (!stream_tx_active()) {
+            esp_err_t ret = start_current_audio_stream();
+            if (ret != ESP_OK) {
+                finish_submit_result(ret);
+            }
+        } else {
+            ESP_LOGI(TAG, "drop wake word: audio stream already active");
         }
         break;
     case SR_SERVICE_EVENT_SPEECH_START:
@@ -896,6 +1046,7 @@ static void handle_end_with_reason(const char *reason)
     ai_service_begin_cancel();
     ai_service_drain_pending_sr_events();
     stop_audio_playback_best_effort();
+    (void)send_stream_end_if_active(reason != NULL ? reason : "session_end");
     ai_service_copy_session_id(session_id, sizeof(session_id));
     if (s_ai.client != NULL && session_id[0] != '\0') {
         (void)ws_client_end_session(s_ai.client, session_id, reason);
@@ -938,6 +1089,12 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
     case WS_CLIENT_RESULT_EVENT:
         if (session_event_matches_optional(result, "session_ended")) {
             return finish_remote_session_end("session_ended");
+        }
+        if (strcmp(result->event, "asr_partial") == 0) {
+            return handle_asr_partial(result);
+        }
+        if (strcmp(result->event, "asr_final") == 0) {
+            return handle_asr_final(result);
         }
         if (strcmp(result->event, "turn_cancelled") == 0 &&
             session_matches_required(result)) {
@@ -988,8 +1145,8 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
         return AI_SERVICE_FLOW_DONE;
 
     default:
-        if (is_idle_timeout_disconnect(result)) {
-            return finish_remote_session_end("idle_timeout");
+        if (is_session_timeout_disconnect(result)) {
+            return finish_remote_session_end(result->reason);
         }
         ret = result_error_or_fail(result);
         handle_cloud_failure(ret == AI_SERVICE_RECONNECT_REQUIRED ? "Disconnected" : "AI Error",
@@ -1015,20 +1172,15 @@ static void handle_recv_watchdog_timeout(void)
 
     ai_service_begin_cancel();
     stop_audio_playback_best_effort();
+    (void)send_stream_end_if_active(AI_SERVICE_RECV_WATCHDOG_REASON);
     ai_service_copy_session_id(session_id, sizeof(session_id));
     if (session_id[0] != '\0') {
         (void)ws_client_end_session(s_ai.client, session_id, AI_SERVICE_RECV_WATCHDOG_REASON);
     }
     ai_service_cleanup_runtime();
 
-    if (snap.state == AI_SERVICE_STATE_LISTENING) {
-        ai_service_drain_pending_sr_events();
-        ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "", AI_SERVICE_EVENT_DONE);
-        return;
-    }
-
     ai_service_drain_pending_sr_events();
-    ai_service_set_error("Timeout", ESP_ERR_TIMEOUT);
+    ai_service_set_state(AI_SERVICE_STATE_IDLE, false, ESP_OK, "AI Ready", AI_SERVICE_EVENT_IDLE);
 }
 
 void ai_service_worker_handle_command(ai_command_t *cmd)
@@ -1081,6 +1233,7 @@ static void handle_worker_disabled(void)
 
     ai_service_begin_cancel();
     stop_audio_playback_best_effort();
+    (void)send_stream_end_if_active("app_disabled");
     ai_service_copy_session_id(session_id, sizeof(session_id));
     if (s_ai.client != NULL && session_id[0] != '\0') {
         (void)ws_client_end_session(s_ai.client, session_id, "app_disabled");
@@ -1093,34 +1246,29 @@ static void handle_worker_disabled(void)
 void ai_service_worker_task(void *arg)
 {
     (void)arg;
-    int64_t last_rx_progress_ms = 0;
+    uint8_t stream_buf[SR_SERVICE_STREAM_READ_BYTES];
 
     while (true) {
         ai_command_t cmd = {0};
 
         if (!ai_service_worker_enabled()) {
             handle_worker_disabled();
-            last_rx_progress_ms = 0;
             wait_until_worker_enabled();
             continue;
         }
 
         if (!worker_has_session_client()) {
+            if (s_ai.client != NULL && !ai_service_session_is_open()) {
+                ai_service_cleanup_runtime();
+            }
             if (xQueueReceive(s_ai.queue, &cmd, pdMS_TO_TICKS(AI_SERVICE_QUEUE_WAIT_MS)) == pdTRUE) {
                 if (!ai_service_worker_enabled()) {
                     ai_service_free_command(&cmd);
                     continue;
                 }
                 ai_service_worker_handle_command(&cmd);
-                last_rx_progress_ms = worker_has_session_client() ? ai_service_now_ms() : 0;
-            } else {
-                last_rx_progress_ms = 0;
             }
             continue;
-        }
-
-        if (last_rx_progress_ms == 0) {
-            last_rx_progress_ms = ai_service_now_ms();
         }
 
         if (xQueueReceive(s_ai.queue, &cmd, 0) == pdTRUE) {
@@ -1129,15 +1277,62 @@ void ai_service_worker_task(void *arg)
                 continue;
             }
             ai_service_worker_handle_command(&cmd);
-            last_rx_progress_ms = worker_has_session_client() ? ai_service_now_ms() : 0;
             continue;
         }
 
+        if (stream_tx_active()) {
+            size_t read_size = 0;
+            esp_err_t ret = sr_service_stream_read(stream_buf, sizeof(stream_buf), &read_size);
+            if (ret != ESP_OK) {
+                handle_cloud_failure("AI Error", ret);
+                continue;
+            }
+            if (read_size > 0) {
+                ret = ws_client_send_binary_stream_chunk(s_ai.client, stream_buf, read_size);
+                if (ret != ESP_OK) {
+                    handle_cloud_failure("Disconnected",
+                                         is_reconnect_error(ret) ? ESP_ERR_INVALID_STATE : ret);
+                }
+                continue;
+            }
+            vTaskDelay(pdMS_TO_TICKS(AI_SERVICE_TX_POLL_MS));
+            continue;
+        }
+
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(AI_SERVICE_TX_IDLE_WAIT_MS));
+    }
+}
+
+void ai_service_rx_worker_task(void *arg)
+{
+    (void)arg;
+    int64_t last_rx_progress_ms = 0;
+
+    while (true) {
+        if (!rx_should_run()) {
+            set_rx_receiving(false);
+            last_rx_progress_ms = 0;
+            (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+            continue;
+        }
+
+        if (last_rx_progress_ms == 0) {
+            last_rx_progress_ms = ai_service_now_ms();
+        }
+
         ws_client_result_t result;
+        set_rx_receiving(true);
         esp_err_t ret = ws_client_recv_next_timeout(s_ai.client,
                                                     &result,
                                                     AI_SERVICE_RECV_POLL_TIMEOUT_MS);
+        set_rx_receiving(false);
+
         int64_t now_ms = ai_service_now_ms();
+        if (!rx_should_run()) {
+            last_rx_progress_ms = 0;
+            continue;
+        }
+
         if (ret != ESP_OK) {
             handle_cloud_failure("Disconnected",
                                  is_reconnect_error(ret) ? ESP_ERR_INVALID_STATE : ret);

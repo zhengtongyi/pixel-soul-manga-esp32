@@ -262,8 +262,70 @@ esp_err_t cloud_protocol_build_audio(char *buf,
                                                    actual_bytes,
                                                    duration_ms,
                                                    NULL,
-                                                   trace_id,
-                                                   out_len);
+                                                    trace_id,
+                                                    out_len);
+}
+
+esp_err_t cloud_protocol_build_audio_stream_start(char *buf,
+                                                  size_t buf_size,
+                                                  const char *session_id,
+                                                  const char *turn_id,
+                                                  const char *stream_id,
+                                                  const char *trace_id,
+                                                  size_t *out_len)
+{
+    cJSON *root;
+
+    if (buf == NULL || !is_non_empty(session_id) ||
+        !is_non_empty(turn_id) || !is_non_empty(stream_id) ||
+        !is_non_empty(trace_id)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    root = cJSON_CreateObject();
+    if (root == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    if (cJSON_AddStringToObject(root, "type", "audio_stream_start") == NULL ||
+        cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
+        cJSON_AddStringToObject(root, "turn_id", turn_id) == NULL ||
+        cJSON_AddStringToObject(root, "stream_id", stream_id) == NULL ||
+        cJSON_AddStringToObject(root, "trace_id", trace_id) == NULL) {
+        cJSON_Delete(root);
+        return ESP_ERR_NO_MEM;
+    }
+
+    return build_json(root, buf, buf_size, out_len);
+}
+
+esp_err_t cloud_protocol_build_audio_stream_end(char *buf,
+                                                size_t buf_size,
+                                                const char *session_id,
+                                                const char *stream_id,
+                                                const char *reason,
+                                                size_t *out_len)
+{
+    cJSON *root;
+
+    if (buf == NULL || !is_non_empty(session_id) || !is_non_empty(stream_id)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    root = cJSON_CreateObject();
+    if (root == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    if (cJSON_AddStringToObject(root, "type", "audio_stream_end") == NULL ||
+        cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
+        cJSON_AddStringToObject(root, "stream_id", stream_id) == NULL ||
+        !add_optional_string(root, "reason", reason)) {
+        cJSON_Delete(root);
+        return ESP_ERR_NO_MEM;
+    }
+
+    return build_json(root, buf, buf_size, out_len);
 }
 
 esp_err_t cloud_protocol_build_cancel(char *buf,
@@ -580,6 +642,14 @@ static esp_err_t parse_event(const cJSON *root, cloud_protocol_message_t *out)
     if (ret != ESP_OK) {
         return ret;
     }
+    ret = get_optional_string(root, "stream_id", out->stream_id, sizeof(out->stream_id));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = get_optional_string(root, "text", out->text, sizeof(out->text));
+    if (ret != ESP_OK) {
+        return ret;
+    }
     ret = get_optional_string(root, "reason", out->reason, sizeof(out->reason));
     if (ret != ESP_OK) {
         return ret;
@@ -602,6 +672,10 @@ static esp_err_t parse_audio_chunk(const cJSON *root, cloud_protocol_message_t *
         return ret;
     }
     ret = get_optional_string(root, "turn_id", out->turn_id, sizeof(out->turn_id));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = get_optional_string(root, "stream_id", out->stream_id, sizeof(out->stream_id));
     if (ret != ESP_OK) {
         return ret;
     }

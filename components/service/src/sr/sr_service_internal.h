@@ -38,6 +38,7 @@
 #define SR_SERVICE_AFE_VAD_MIN_NOISE_MS    800
 #define SR_SERVICE_AFE_VAD_DELAY_MS        256
 #define SR_SERVICE_MIC_GAIN_DB             27.0f
+#define SR_SERVICE_STREAM_DROP_LOG_MS      1000U
 
 typedef struct {
     sr_service_config_t config;
@@ -54,6 +55,14 @@ typedef struct {
     uint8_t *turn;
     size_t turn_capacity;
     size_t turn_size;
+
+    uint8_t *stream_ring;
+    size_t stream_capacity;
+    size_t stream_size;
+    size_t stream_read;
+    size_t stream_write;
+    size_t stream_dropped_bytes;
+    int64_t last_stream_drop_log_ms;
 
     int64_t wake_suppress_until_ms;
     uint32_t wake_suppress_silence_ms;
@@ -105,4 +114,6 @@ void write_pre_roll_locked(const void *pcm, size_t bytes);
 esp_err_t append_turn_locked(const void *pcm, size_t bytes);
 esp_err_t begin_turn_locked(int64_t now_ms);
 void end_turn_locked(int64_t now_ms);
+void stream_ring_reset_locked(void);
+void stream_ring_write_locked(const void *pcm, size_t bytes);
 void log_vad_trace_locked(bool speech, uint32_t frame_ms, const char *stage);

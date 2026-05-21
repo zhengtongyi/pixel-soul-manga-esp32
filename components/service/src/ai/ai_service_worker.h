@@ -20,8 +20,11 @@ extern "C" {
 
 #define AI_SERVICE_HELLO_TIMEOUT_MS       15000U
 #define AI_SERVICE_QUEUE_WAIT_MS          1000U
+#define AI_SERVICE_TX_POLL_MS             10U
+#define AI_SERVICE_TX_IDLE_WAIT_MS        250U
 #define AI_SERVICE_COMMAND_QUEUE_LEN      8U
 #define AI_SERVICE_WORKER_STACK_SIZE      12288U
+#define AI_SERVICE_RX_WORKER_STACK_SIZE   12288U
 #define AI_SERVICE_WORKER_PRIORITY        5U
 #define AI_SERVICE_RECONNECT_MAX_ATTEMPTS 3U
 #define AI_SERVICE_WAKE_TAIL_GUARD_MS     200U
@@ -55,15 +58,22 @@ typedef struct {
     void *event_ctx;
     QueueHandle_t queue;
     TaskHandle_t worker;
+    TaskHandle_t rx_worker;
     SemaphoreHandle_t lock;
     ws_client_t *client;
+    char stream_id[CLOUD_PROTOCOL_ID_MAX_LEN];
     uint32_t recv_watchdog_timeout_ms;
     uint32_t session_counter;
     uint32_t turn_counter;
+    uint32_t stream_counter;
     uint32_t generation;
+    uint32_t stream_generation;
     bool initialized;
     bool started;
     bool run_enabled;
+    bool rx_enabled;
+    bool rx_receiving;
+    bool stream_active;
 } ai_service_ctx_t;
 
 extern ai_service_ctx_t s_ai;
@@ -110,6 +120,7 @@ bool ai_service_update_audio_chunk(uint32_t generation,
 void ai_service_publish_audio_reply(void);
 
 void ai_service_worker_task(void *arg);
+void ai_service_rx_worker_task(void *arg);
 void ai_service_worker_handle_command(ai_command_t *cmd);
 
 #ifdef __cplusplus

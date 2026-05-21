@@ -61,6 +61,7 @@ typedef struct {
     char device_id[CLOUD_PROTOCOL_DEVICE_ID_MAX_LEN];
     char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
     char turn_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    char stream_id[CLOUD_PROTOCOL_ID_MAX_LEN];
     char trace_id[CLOUD_PROTOCOL_ID_MAX_LEN];
 
     bool accepted;
@@ -114,6 +115,18 @@ esp_err_t ws_client_send_audio_control_probe(ws_client_t *client,
                                              const void *pcm,
                                              size_t pcm_len,
                                              uint32_t duration_ms);
+esp_err_t ws_client_send_audio_stream_start(ws_client_t *client,
+                                            const char *session_id,
+                                            const char *turn_id,
+                                            const char *stream_id,
+                                            const char *trace_id);
+esp_err_t ws_client_send_audio_stream_end(ws_client_t *client,
+                                          const char *session_id,
+                                          const char *stream_id,
+                                          const char *reason);
+esp_err_t ws_client_send_binary_stream_chunk(ws_client_t *client,
+                                             const void *pcm,
+                                             size_t pcm_len);
 esp_err_t ws_client_cancel_turn(ws_client_t *client,
                                 const char *session_id,
                                 const char *turn_id,

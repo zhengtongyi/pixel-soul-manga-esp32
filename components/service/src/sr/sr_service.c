@@ -426,16 +426,19 @@ static void sr_detect_task(void *arg)
         if (s_sr.config.enable_wake_word && res->wakeup_state == WAKENET_DETECTED) {
             (void)handle_wake_locked(sr_now_ms(), &wake_event);
         }
-        if (s_sr.config.enable_vad && res->data != NULL && res->data_size > 0) {
+        if (res->data != NULL && res->data_size > 0) {
             frame_ms = bytes_to_ms((size_t)res->data_size);
             if (frame_ms == 0) {
                 frame_ms = 10;
             }
-            (void)process_vad_locked(res->vad_state == VAD_SPEECH,
-                                     res->data,
-                                     (size_t)res->data_size,
-                                     frame_ms,
-                                     &vad_event);
+            stream_ring_write_locked(res->data, (size_t)res->data_size);
+            if (s_sr.config.enable_vad) {
+                (void)process_vad_locked(res->vad_state == VAD_SPEECH,
+                                         res->data,
+                                         (size_t)res->data_size,
+                                         frame_ms,
+                                         &vad_event);
+            }
         }
         sr_unlock();
 
@@ -880,6 +883,47 @@ void sr_service_release_speech_audio(uint8_t *data)
     free(data);
 }
 
+esp_err_t sr_service_stream_reset(void)
+{
+    sr_lock();
+    stream_ring_reset_locked();
+    sr_unlock();
+    return ESP_OK;
+}
+
+esp_err_t sr_service_stream_read(void *dst, size_t dst_size, size_t *out_size)
+{
+    uint8_t *target = (uint8_t *)dst;
+    size_t copied;
+    size_t first;
+
+    if (dst == NULL || dst_size == 0 || out_size == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *out_size = 0;
+    sr_lock();
+    if (s_sr.stream_ring == NULL || s_sr.stream_capacity == 0 || s_sr.stream_size == 0) {
+        sr_unlock();
+        return ESP_OK;
+    }
+
+    copied = s_sr.stream_size < dst_size ? s_sr.stream_size : dst_size;
+    first = s_sr.stream_capacity - s_sr.stream_read;
+    if (first > copied) {
+        first = copied;
+    }
+    memcpy(target, s_sr.stream_ring + s_sr.stream_read, first);
+    if (copied > first) {
+        memcpy(target + first, s_sr.stream_ring, copied - first);
+    }
+    s_sr.stream_read = (s_sr.stream_read + copied) % s_sr.stream_capacity;
+    s_sr.stream_size -= copied;
+    *out_size = copied;
+    sr_unlock();
+    return ESP_OK;
+}
+
 sr_service_snapshot_t sr_service_get_snapshot(void)
 {
     sr_service_snapshot_t snap;
@@ -922,6 +966,7 @@ esp_err_t sr_service_test_feed_vad(bool speech,
     esp_err_t ret;
 
     sr_lock();
+    stream_ring_write_locked(pcm, bytes);
     ret = process_vad_locked(speech, pcm, bytes, frame_ms, &event);
     sr_unlock();
 
