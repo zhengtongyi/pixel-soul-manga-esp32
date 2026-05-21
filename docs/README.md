@@ -25,6 +25,7 @@
 
 ## 模块说明
 
+- [AppApplication 模块说明](../components/app_application/APP_APPLICATION_MODULE.md)
 - [AIService 模块说明](../components/service/src/ai/AI_SERVICE_MODULE.md)
 - [Display 模块说明](../components/display/DISPLAY_MODULE.md)
 
