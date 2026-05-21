@@ -63,12 +63,13 @@ docs/                  产品、架构、验收和展示文档
 
 - [项目展示说明](docs/项目展示说明.md)
 - [文档导航](docs/README.md)
+- [环境搭建说明](docs/环境搭建说明.md)
+- [交互逻辑](docs/交互逻辑.md)
 - [项目验收记录](docs/项目验收记录.md)
 - [端云协议摘要](docs/端云协议摘要.md)
 - [产品 PRD](docs/PRD.md)
 - [技术设计](docs/TECHNICAL_DESIGN.md)
-- [设备接入业务需求](docs/设备接入--业务需求.md)
-- [设备接入设计开发要求](docs/设备接入--设计开发要求.md)
+- [UI 规范](docs/UI_SPEC.md)
 
 ## 面试可讲重点
 

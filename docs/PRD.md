@@ -1,16 +1,16 @@
-# Pixel Soul Manga MVP PRD v0.5-interaction
+# Pixel Soul Manga MVP PRD v0.6-showcase
 
 ## 1. 文档信息
 
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | Pixel Soul Manga |
-| 文档版本 | v0.5-interaction |
+| 文档版本 | v0.6-showcase |
 | 硬件平台 | ESP32-S3-RLCD-4.2 |
 | 屏幕规格 | 400×300 横屏，1bit 黑白显示 |
 | 输入方式 | KEY + BOOT_KEY + 唤醒词 |
 | AI 方案 | 自研 Pixel Soul Cloud |
-| 状态 | Interaction Baseline |
+| 状态 | Showcase Baseline |
 
 ## 2. 产品定位
 
@@ -206,25 +206,26 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - 三主页面：Home、Game、Info。
 - BOOT 单击翻页。
 - BOOT 双击返回 Home。
-- BOOT 长按打开 AI Footer。
-- AI Footer Mock 状态流程。
+- BOOT 长按打开或退出 AI Footer。
+- 唤醒词、VAD、云端会话和 TTS 播放闭环。
+- 多轮对话、播放期打断、主动退出、超时降级和 `AI BUSY` 恢复。
 - Game 页 KEY 单击得分。
 - 1bit UI 清晰可读。
 
 ### 7.2 P0 不包含
 
-- 真实唤醒词检测与 VAD 语音采集。
-- 真实云端 AI。
-- 真实音频流 ASR/LLM/TTS。
 - Footer 平滑滚动。
 - 完整 Settings。
 - 长聊天记录。
+- 量产级远场唤醒调参。
+- 设备侧多 provider 配置系统。
 
 ## 8. 阶段规划
 
 | 阶段 | 目标 |
 |---|---|
-| P0 | 固件产品壳闭环，AI Footer Mock |
-| P1 | 真实 RTC / SHTC3 / Info 状态，Footer 分段轮播 |
-| P2 | 音频播放、Mic RMS、WakeWordService / VAD 语音采集、Footer 滚动 |
-| P3 | 自研云端 AI 16000Hz PCM 对话 |
+| P0 | 固件产品壳闭环，AI Footer 入口和三主页面 |
+| P1 | RTC / SHTC3 / Info 状态，音频输入输出链路 |
+| P2 | WakeNet / VAD / AudioService / AIService 接入 |
+| P3 | 自研云端 AI 16000Hz PCM 多轮对话 |
+| v0.6-showcase | 端云拆仓、关键 AI 场景验收、公开展示文档整理 |

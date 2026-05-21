@@ -602,22 +602,26 @@ sequenceDiagram
     participant User as 用户
     participant Audio as audio_service
     participant SR as sr_service
-    participant Chat as app_chat_overlay_controller
     participant AI as ai_service
+    participant WS as ws_client
+    participant Cloud as cloud_new
+    participant Chat as app_chat_overlay_controller
     participant Speaker as audio_output
 
     User->>Audio: 语音输入
     Audio->>SR: PCM 音频流
-    SR->>Chat: 唤醒 / 开始监听
+    SR->>AI: wake word / VAD speech event
     Chat->>Chat: 状态 = LISTENING
-    SR->>AI: 发送语音 / ASR 请求
+    AI->>WS: audio metadata + binary PCM
+    WS->>Cloud: WebSocket JSON + PCM
     Chat->>Chat: 状态 = THINKING
-    AI->>AI: ASR → LLM → TTS
+    Cloud->>WS: audio_chunk JSON + binary PCM
+    WS->>AI: text + PCM
     AI->>Audio: TTS 音频数据
     Chat->>Chat: 状态 = SPEAKING
     Audio->>Speaker: 播放语音
     Speaker-->>Chat: 播放完成
-    Chat->>Chat: 状态 = IDLE
+    Chat->>Chat: 状态 = LISTENING
 ```
 
 ---
@@ -653,9 +657,11 @@ stateDiagram-v2
     IDLE --> LISTENING: wake word / button
     LISTENING --> THINKING: voice captured
     THINKING --> SPEAKING: tts ready
-    SPEAKING --> IDLE: playback finished
+    SPEAKING --> LISTENING: playback finished
+    THINKING --> LISTENING: VAD speech start / cancel current turn
+    SPEAKING --> LISTENING: VAD speech start / stop playback
 
-    LISTENING --> IDLE: timeout / cancel
+    LISTENING --> IDLE: session end / idle timeout
     THINKING --> ERROR: ai request failed
     SPEAKING --> ERROR: playback failed
     ERROR --> IDLE: recover / timeout

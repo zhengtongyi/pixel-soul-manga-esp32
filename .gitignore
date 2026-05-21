@@ -94,3 +94,6 @@ cloud_new/tests/record/
 
 # Local/manual cloud_new test artifacts
 cloud_new/tests/**/*.zip
+
+# Local release cleanup notes
+docs/**/推送Gitee*.md
