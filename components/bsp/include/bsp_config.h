@@ -26,3 +26,11 @@
 #define BSP_AUDIO_SAMPLE_RATE_HZ         16000
 #define BSP_AUDIO_CHANNELS               1
 #define BSP_AUDIO_BITS_PER_SAMPLE        16
+
+#define BSP_SD_MOUNT_POINT               "/sdcard"
+#define BSP_SD_CLK_GPIO                  GPIO_NUM_38
+#define BSP_SD_CMD_GPIO                  GPIO_NUM_21
+#define BSP_SD_D0_GPIO                   GPIO_NUM_39
+#define BSP_SD_BUS_WIDTH                 1
+#define BSP_SD_MAX_FILES                 5
+#define BSP_SD_ALLOC_UNIT_SIZE           (16 * 1024)

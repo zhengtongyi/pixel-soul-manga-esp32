@@ -6,6 +6,7 @@
 #include "ai_service.h"
 #include "audio_service.h"
 #include "network_service.h"
+#include "sd_service.h"
 #include "sensor_service.h"
 #include "time_service.h"
 
@@ -94,11 +95,11 @@ static void build_mic_text(const audio_snapshot_t *audio,
     }
 
     if (!audio->input_active) {
-        snprintf(out, out_size, "None");
+        snprintf(out, out_size, "Off");
         return;
     }
 
-    snprintf(out, out_size, "Active RMS%u", (unsigned)audio->input_rms);
+    snprintf(out, out_size, "RMS%u", (unsigned)audio->input_rms);
 }
 
 static app_home_pet_slot_t home_pet_slot_from_time(const time_snapshot_t *time)
@@ -170,7 +171,7 @@ static void build_home_model(const time_snapshot_t *time,
 }
 
 static void build_info_model(const network_snapshot_t *net,
-                             const sensor_snapshot_t *sensor,
+                             const sd_service_snapshot_t *sd,
                              const time_snapshot_t *time,
                              const ai_service_snapshot_t *ai,
                              const audio_snapshot_t *audio,
@@ -179,21 +180,12 @@ static void build_info_model(const network_snapshot_t *net,
     copy_text(out->wifi_text, sizeof(out->wifi_text), NULL, "Disconnected");
     copy_text(out->ip_text, sizeof(out->ip_text), NULL, "--.--.--.--");
     copy_text(out->ai_text, sizeof(out->ai_text), info_ai_state_text(ai, net), "Offline");
-    copy_text(out->sr_text,
-              sizeof(out->sr_text),
-              (audio != NULL && audio->input_active) ? "Active" : "Idle",
-              "Idle");
     copy_text(out->time_text, sizeof(out->time_text), info_time_text(time), "N/A");
-    copy_text(out->sensor_text, sizeof(out->sensor_text), NULL, "N/A");
+    copy_text(out->sd_text,
+              sizeof(out->sd_text),
+              (sd != NULL) ? sd->status_text : NULL,
+              "N/A");
     build_mic_text(audio, out->mic_text, sizeof(out->mic_text));
-
-    if (sensor != NULL) {
-        if (sensor->valid) {
-            copy_text(out->sensor_text, sizeof(out->sensor_text), sensor->env_text, "N/A");
-        } else if (sensor->status == SENSOR_STATUS_ERROR) {
-            copy_text(out->sensor_text, sizeof(out->sensor_text), NULL, "Error");
-        }
-    }
 
     if (net == NULL) {
         return;
@@ -228,11 +220,13 @@ static void project_service_snapshots(void)
     time_snapshot_t time;
     ai_service_snapshot_t ai;
     audio_snapshot_t audio;
+    sd_service_snapshot_t sd;
 
     sensor_service_get_snapshot(&sensor);
     time_service_get_snapshot(&time);
     ai_service_get_snapshot(&ai);
     audio_service_get_snapshot(&audio);
+    sd_service_get_snapshot(&sd);
     const network_snapshot_t *network = network_service_get_snapshot();
 
     app_status_model_t status_model;
@@ -241,7 +235,7 @@ static void project_service_snapshots(void)
 
     build_status_model(&time, network, &status_model);
     build_home_model(&time, &sensor, &home_model);
-    build_info_model(network, &sensor, &time, &ai, &audio, &info_model);
+    build_info_model(network, &sd, &time, &ai, &audio, &info_model);
 
     app_ui_set_status_model(&status_model);
     app_ui_set_home_model(&home_model);

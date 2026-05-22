@@ -17,7 +17,7 @@ Button / Service callback
 
 AppApplication 负责：
 
-- 启动 Display、Audio、Network、Sensor、Time、AI、Button 等服务。
+- 启动 Display、Audio、Network、Sensor、Time、SD、AI、Button 等服务。
 - 把 ButtonService / SensorService / TimeService / NetworkService / AIService 回调转换为 `AppEvent`。
 - 通过 `PageManager` 统一管理 `Home / Game / Info` 页面切换。
 - 把 Service snapshot 投影成 `app_*_model_t`，再交给 UI 渲染。
@@ -94,6 +94,7 @@ app_application_start()
   -> app_ui_init()
   -> sensor_service_init(callback)
   -> time_service_init(callback)
+  -> sd_service_init()
   -> app_page_manager_init()
   -> audio_service_init()
   -> network_service_init(callback)
@@ -110,7 +111,7 @@ app_application_start()
 几个关键点：
 
 - EventBus、Display 和 UI 先初始化，保证后续状态有地方投递和展示。
-- Sensor / Time 初始化失败只记录 warning，主 App 仍可启动。
+- Sensor / Time / SD 初始化失败只记录 warning，主 App 仍可启动。
 - Audio、Network、AI、Button 是当前主链路依赖，失败会阻止 App 继续启动。
 - 初始 snapshot 会先投影到 UI model，再显示 Home 页面。
 - 主循环用 `app_event_bus_receive()` 串行消费事件，避免多个 callback 直接并发操作 UI 或业务状态。
@@ -229,7 +230,7 @@ Game 页主要依赖自身计分 model，不需要每次传感器、时间或网
 UI 不直接依赖 `sensor_snapshot_t`、`network_snapshot_t`、`ai_service_snapshot_t` 等 Service 类型。App 层先读取各 Service snapshot，再投影成 UI 能直接渲染的 model。
 
 ```text
-Sensor / Time / Network / AI / Audio snapshot
+Sensor / Time / Network / SD / AI / Audio snapshot
   -> app_data_flow project_service_snapshots()
   -> app_status_model_t
   -> app_home_model_t
@@ -246,7 +247,7 @@ Sensor / Time / Network / AI / Audio snapshot
 | --- | --- |
 | `app_status_model_t` | 顶部状态栏时间和 Wi-Fi 状态。 |
 | `app_home_model_t` | Home 页日期、时间、温湿度和宠物时段图。 |
-| `app_info_model_t` | Info 页 Wi-Fi、IP、AI、SR、时间、麦克风、传感器状态。 |
+| `app_info_model_t` | Info 页 Wi-Fi、IP、AI、时间、麦克风、SD 卡状态。 |
 | `app_game_model_t` | Game 页计分。 |
 | `app_footer_model_t` | Footer 页面提示、AI 状态、AI 回复或错误。 |
 

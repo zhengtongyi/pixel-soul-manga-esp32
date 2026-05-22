@@ -13,8 +13,7 @@ LV_FONT_DECLARE(pixel_soul_cn_chat_16);
 #define FOOTER_BAR_W                 388
 #define FOOTER_BAR_H                 42
 #define FOOTER_BAR_Y                 (DISPLAY_SCREEN_HEIGHT - FOOTER_BAR_H - 6)
-#define FOOTER_TEXT_MAX_BYTES        120
-#define FOOTER_AI_DISPLAY_MAX_BYTES  72
+#define FOOTER_TEXT_MAX_BYTES        APP_FOOTER_TEXT_MAX_LEN
 
 #define FOOTER_INNER_Y               6
 #define FOOTER_GROUP_H               30
@@ -47,38 +46,6 @@ typedef struct {
 
 static const char *TAG = "footer_bar";
 static footer_bar_t s_footer;
-
-static size_t utf8_prefix_len(const char *text, size_t max_bytes)
-{
-    size_t len = 0;
-
-    if (text == NULL) {
-        return 0;
-    }
-
-    while (text[len] != '\0' && len < max_bytes) {
-        const unsigned char c = (unsigned char)text[len];
-        size_t char_len = 1;
-
-        if ((c & 0x80) == 0x00) {
-            char_len = 1;
-        } else if ((c & 0xE0) == 0xC0) {
-            char_len = 2;
-        } else if ((c & 0xF0) == 0xE0) {
-            char_len = 3;
-        } else if ((c & 0xF8) == 0xF0) {
-            char_len = 4;
-        }
-
-        if (len + char_len > max_bytes) {
-            break;
-        }
-
-        len += char_len;
-    }
-
-    return len;
-}
 
 static lv_obj_t *footer_create_plain(lv_obj_t *parent)
 {
@@ -207,9 +174,17 @@ static void footer_render_default_unlocked(void)
         {"KEY", "得分", 104, 42, 42},
         {"KEY长按", "连击", 124, 70, 42},
     };
+    static const footer_action_t info_actions[] = {
+        {"KEY", "长按3秒配网", 174, 42, 118},
+    };
 
     if (s_footer.current_page == APP_PAGE_GAME) {
         footer_render_actions_unlocked(game_actions, sizeof(game_actions) / sizeof(game_actions[0]));
+        return;
+    }
+
+    if (s_footer.current_page == APP_PAGE_INFO) {
+        footer_render_actions_unlocked(info_actions, sizeof(info_actions) / sizeof(info_actions[0]));
         return;
     }
 
@@ -221,11 +196,11 @@ static void footer_render_ai_text_unlocked(const char *text)
     lv_obj_clean(s_footer.root);
 
     lv_obj_t *label = lv_label_create(s_footer.root);
-    lv_label_set_text(label, text != NULL ? text : "");
     lv_obj_set_pos(label, 10, 10);
     lv_obj_set_size(label, FOOTER_BAR_W - 20, 22);
     lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
     footer_apply_ai_text_font(label, lv_color_black());
+    lv_label_set_text(label, text != NULL ? text : "");
 }
 
 static void footer_render_default_locked(void)
@@ -312,9 +287,8 @@ static void footer_set_ai_reply(const char *display_text)
     }
 
     const char *text = display_text != NULL ? display_text : "";
-    const size_t prefix_len = utf8_prefix_len(text, FOOTER_AI_DISPLAY_MAX_BYTES);
 
-    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%.*s", (int)prefix_len, text);
+    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", text);
     s_footer.mode = FOOTER_MODE_AI_TEXT_SCROLL;
 
     if (!display_lock(DISPLAY_LOCK_TIMEOUT_MS)) {

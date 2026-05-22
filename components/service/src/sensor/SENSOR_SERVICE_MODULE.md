@@ -111,7 +111,7 @@ UNKNOWN
 主要用途：
 
 ```text
-日志、Info 页面、调试输出。
+日志、Home 页面、调试输出。
 ```
 
 ### 3.2 `sensor_service_init()`
@@ -229,7 +229,7 @@ void sensor_service_get_snapshot(sensor_snapshot_t *out);
 上层推荐用法：
 
 ```text
-App/UI 收到 update callback 后，调用 sensor_service_get_snapshot() 获取最新温湿度和状态文本。
+Home/UI 收到 update callback 后，调用 sensor_service_get_snapshot() 获取最新温湿度和状态文本。
 ```
 
 ### 3.5 `sensor_service_is_ok()`
@@ -756,7 +756,7 @@ NOT_FOUND 应判定为 FAIL。
 1. 增加 SensorService smoke 测试入口。
 2. smoke 中等待若干次 update callback 或轮询 snapshot。
 3. 对 OK / NOT_FOUND 按硬件验收模式分别判定 PASS/WARN/FAIL。
-4. 在 Info 页面展示 status、temp、humidity、fail_count、updated_at。
+4. 在 Home 页面继续展示 temp、humidity；Info 页面不再展示 SensorService 明细。
 ```
 
 如果要进一步增强健壮性：

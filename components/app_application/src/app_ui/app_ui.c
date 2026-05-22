@@ -43,10 +43,9 @@ static app_info_model_t s_info_model = {
     .wifi_text = "Disconnected",
     .ip_text = "--.--.--.--",
     .ai_text = "N/A",
-    .sr_text = "N/A",
     .time_text = "N/A",
     .mic_text = "N/A",
-    .sensor_text = "N/A",
+    .sd_text = "N/A",
 };
 static app_game_model_t s_game_model;
 static app_footer_model_t s_footer_model = {

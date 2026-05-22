@@ -495,9 +495,9 @@ img_home_pet_night
 |---|---|
 | Wi-Fi 状态 | `wifi_service` |
 | IP 地址 | `wifi_service` |
-| Sensor 状态 | `sensor_service` |
-| 温度 / 湿度 | `sensor_service` |
 | AI 状态 | `ai_service` 或网络状态推导 |
+| Mic 状态 | `audio_service` |
+| SD Card 状态 | `sd_service` |
 | 系统时间 | `time_service` |
 
 ### 状态数据流
@@ -505,11 +505,13 @@ img_home_pet_night
 ```mermaid
 flowchart LR
     WIFI_DRV["ESP-IDF Wi-Fi"] --> WIFI_SERVICE["wifi_service"]
-    SENSOR_DRV["sensor_driver"] --> SENSOR_SERVICE["sensor_service"]
+    SD_SLOT["Micro SD"] --> SD_SERVICE["sd_service"]
+    AUDIO_DRV["Audio input"] --> AUDIO_SERVICE["audio_service"]
     SNTP["SNTP / RTC"] --> TIME_SERVICE["time_service"]
 
     WIFI_SERVICE --> INFO["app_info_page"]
-    SENSOR_SERVICE --> INFO
+    SD_SERVICE --> INFO
+    AUDIO_SERVICE --> INFO
     TIME_SERVICE --> INFO
     WIFI_SERVICE --> AI_STATE["AI 状态推导"]
     AI_STATE --> INFO

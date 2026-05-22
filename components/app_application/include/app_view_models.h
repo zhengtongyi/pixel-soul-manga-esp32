@@ -36,10 +36,9 @@ typedef struct {
     char wifi_text[40];
     char ip_text[16];
     char ai_text[24];
-    char sr_text[24];
     char time_text[24];
     char mic_text[32];
-    char sensor_text[32];
+    char sd_text[32];
 } app_info_model_t;
 
 typedef struct {
@@ -53,9 +52,11 @@ typedef enum {
     APP_FOOTER_MODE_AI_ERROR,
 } app_footer_mode_t;
 
+#define APP_FOOTER_TEXT_MAX_LEN 256
+
 typedef struct {
     app_footer_mode_t mode;
-    char text[128];
+    char text[APP_FOOTER_TEXT_MAX_LEN];
 } app_footer_model_t;
 
 #ifdef __cplusplus

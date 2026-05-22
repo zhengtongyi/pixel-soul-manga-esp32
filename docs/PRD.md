@@ -69,7 +69,7 @@ Wake Word Detected -> AI Footer Open -> LISTENING...
 |---|---|---|
 | Home | P0 暂无 | P0 暂无 |
 | Game | 得分 +1 | 连击 / 连续得分 |
-| Info | P0 暂无 | P0 暂无 |
+| Info | P0 暂无 | 长按 3 秒重置 Wi-Fi 并进入配网 |
 | AI Footer | P0 暂无 | P0 暂无 |
 
 ## 5. AI Footer 需求
@@ -185,10 +185,9 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - Wi-Fi 状态
 - IP 地址
 - AI 状态
-- SD 卡状态
 - Mic 状态
-- Sensor 状态
-- Battery 状态
+- SD Card 状态
+- Time 状态
 - Footer 操作提示或 AI Footer
 
 交互：
@@ -197,7 +196,7 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - BOOT 双击：返回 Home。
 - BOOT 长按：打开 AI Footer。
 - 唤醒词：打开 AI Footer。
-- KEY：P0 暂无。
+- KEY 长按 3 秒：重置 Wi-Fi 并进入配网。
 
 ## 7. MVP 范围
 
@@ -225,7 +224,7 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 | 阶段 | 目标 |
 |---|---|
 | P0 | 固件产品壳闭环，AI Footer 入口和三主页面 |
-| P1 | RTC / SHTC3 / Info 状态，音频输入输出链路 |
+| P1 | RTC / SHTC3 / SdService / Info 状态，音频输入输出链路 |
 | P2 | WakeNet / VAD / AudioService / AIService 接入 |
 | P3 | 自研云端 AI 16000Hz PCM 多轮对话 |
 | v0.6-showcase | 端云拆仓、关键 AI 场景验收、公开展示文档整理 |

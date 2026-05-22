@@ -38,7 +38,7 @@ FooterBar 是全局固定底栏，不归单个页面直接管理。
 |---|---|
 | Home | `BOOT 下一页` / `BOOT长按 AI` / `BOOT双击 HOME` |
 | Game | `KEY 得分` / `KEY长按 连击` |
-| Info | `BOOT 下一页` / `BOOT长按 AI` / `BOOT双击 HOME` |
+| Info | `KEY 长按3秒配网` |
 
 视觉结构：
 
@@ -50,10 +50,11 @@ FooterBar 是全局固定底栏，不归单个页面直接管理。
 
 ## 4. AI Footer 长文本策略
 
-Footer 长文本采用统一策略：**P0 截断，P1 分段轮播，P2 滚动**。
+Footer 长文本采用统一策略：**优先短句，超出 Footer 宽度时水平循环滚动**。
 
-- `app_footer_bar_set_ai_text()` 先按 UTF-8 字符边界截取最大字节数，避免截断半个中文字符。
+- App/Footer model 保留协议内完整回复文本，不再额外按短字节数截断。
 - Footer label 使用 `LV_LABEL_LONG_SCROLL_CIRCULAR`。
+- AI 回复使用独立 `pixel_soul_cn_chat_16` 字库，覆盖 3500 常用汉字、日常对话扩展字和常见标点。
 - P0 不做自定义分段轮播；如实机刷新压力过高，P1 再回退到分段轮播。
 
 AI 状态文本：
@@ -74,7 +75,7 @@ AI 状态文本：
 | 内容 | 字体策略 |
 |---|---|
 | 状态栏 | 项目中文/数字字体 + LVGL 内置 symbol |
-| Footer | 统一使用 `pixel_soul_cn_16` |
+| Footer | 默认操作提示使用 `pixel_soul_cn_16`，AI 回复使用 `pixel_soul_cn_chat_16` |
 | 主时间 | `pixel_soul_num_50` |
 | 中文正文 | `pixel_soul_cn_16/20/24` |
 | 自定义图标 | 页面专用 icon font |
@@ -108,7 +109,7 @@ AI 状态文本：
 
 ### Info
 
-- 使用单个内容框承载 7 行设备状态。
+- 使用单个内容框承载 6 行设备状态：Wi-Fi、IP、AI、Mic、SD Card、Time。
 - 行列表采用 Flex column 均匀分布；每行内部固定列宽，图标、名称、冒号和值垂直居中。
 - 右下角使用 `INFO_CAT` 图像趴在内容框下横线附近。
 - LVGL 内置 symbol 与自定义 icon font 分开使用。

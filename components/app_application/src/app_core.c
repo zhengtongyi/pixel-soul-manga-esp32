@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "network_service.h"
+#include "sd_service.h"
 #include "sensor_service.h"
 #include "time_service.h"
 
@@ -98,6 +99,11 @@ esp_err_t app_core_start(void)
     esp_err_t time_ret = time_service_init(on_time_updated, NULL);
     if (time_ret != ESP_OK) {
         ESP_LOGW(TAG, "time service init failed: %s", esp_err_to_name(time_ret));
+    }
+
+    esp_err_t sd_ret = sd_service_init();
+    if (sd_ret != ESP_OK) {
+        ESP_LOGW(TAG, "SD service init failed: %s", esp_err_to_name(sd_ret));
     }
 
     ESP_RETURN_ON_ERROR(app_page_manager_init(), TAG, "page manager init failed");

@@ -6,8 +6,10 @@ set(SERVICE_REQUIRES
         esp_netif
         esp_timer
         esp_wifi
+        esp_driver_sdmmc
         espressif__button
         espressif__esp_codec_dev
+        fatfs
         json
         log
         lwip
@@ -24,6 +26,7 @@ idf_component_register(
         "src/network/network_types.c"
         "src/sensor/sensor_service.c"
         "src/sensor/sensor_types.c"
+        "src/sd/sd_service.c"
         "src/time/time_service.c"
         "src/time/time_types.c"
         "src/audio/audio_service.c"
