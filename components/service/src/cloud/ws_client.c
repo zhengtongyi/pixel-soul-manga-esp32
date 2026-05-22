@@ -201,32 +201,55 @@ static esp_err_t fill_protocol_error(ws_client_t *client,
     return ESP_OK;
 }
 
-static esp_err_t recv_text_message(ws_client_t *client,
-                                   cloud_protocol_message_t *msg,
-                                   ws_client_result_t *out,
-                                   uint32_t timeout_ms)
+static esp_err_t recv_next_frame(ws_client_t *client,
+                                 cloud_transport_frame_t *frame,
+                                 ws_client_result_t *out,
+                                 uint32_t timeout_ms)
 {
-    cloud_transport_frame_t frame;
     esp_err_t ret;
 
+    /* 先按最大 PCM buffer 接完整 frame，再按 text/binary 分发，避免独立 PCM 被误判协议错。 */
     ret = cloud_transport_recv(client->transport,
-                               &frame,
-                               client->recv_json_buffer,
-                               client->recv_json_buffer_size,
+                               frame,
+                               client->pcm_buffer,
+                               client->pcm_buffer_size,
                                timeout_ms);
     if (ret != ESP_OK) {
         return fill_transport_result(client, out, ret);
     }
-    if (frame.type == CLOUD_TRANSPORT_FRAME_CLOSE) {
+    if (frame->type == CLOUD_TRANSPORT_FRAME_CLOSE) {
         ws_client_enter_closed(client, ESP_ERR_INVALID_STATE);
         result_set_simple(out, WS_CLIENT_RESULT_TRANSPORT_CLOSED, ESP_ERR_INVALID_STATE);
         return ESP_OK;
     }
-    if (frame.type != CLOUD_TRANSPORT_FRAME_TEXT) {
-        return fill_protocol_error(client, out, ESP_ERR_INVALID_RESPONSE);
-    }
+    return ESP_OK;
+}
 
-    ret = cloud_protocol_parse_text(client->recv_json_buffer, frame.bytes_read, msg);
+static esp_err_t fill_stream_data_result(ws_client_t *client,
+                                         const cloud_transport_frame_t *frame,
+                                         ws_client_result_t *out)
+{
+    result_init(out);
+    out->type = WS_CLIENT_RESULT_STREAM_DATA;
+    out->error = ESP_OK;
+    out->bytes_len = frame->bytes_read;
+    out->audio_config = client->output_audio_config;
+    out->pcm = client->pcm_buffer;
+    out->pcm_len = frame->bytes_read;
+
+    ESP_LOGD(TAG, "recv stream PCM bytes=%u", (unsigned)frame->bytes_read);
+    client->last_error = ESP_OK;
+    return ESP_OK;
+}
+
+static esp_err_t parse_text_frame(ws_client_t *client,
+                                  const cloud_transport_frame_t *frame,
+                                  cloud_protocol_message_t *msg,
+                                  ws_client_result_t *out)
+{
+    esp_err_t ret;
+
+    ret = cloud_protocol_parse_text((const char *)client->pcm_buffer, frame->bytes_read, msg);
     if (ret != ESP_OK || msg->type == CLOUD_PROTOCOL_MSG_UNKNOWN) {
         return fill_protocol_error(client, out, ret == ESP_OK ? ESP_ERR_INVALID_RESPONSE : ret);
     }
@@ -333,9 +356,21 @@ static esp_err_t ws_client_recv_message_timeout(ws_client_t *client,
                                                 uint32_t timeout_ms)
 {
     cloud_protocol_message_t msg;
+    cloud_transport_frame_t frame;
     esp_err_t ret;
 
-    ret = recv_text_message(client, &msg, out, timeout_ms);
+    ret = recv_next_frame(client, &frame, out, timeout_ms);
+    if (ret != ESP_OK || out->type != WS_CLIENT_RESULT_NONE) {
+        return ret;
+    }
+    if (frame.type == CLOUD_TRANSPORT_FRAME_BINARY) {
+        return fill_stream_data_result(client, &frame, out);
+    }
+    if (frame.type != CLOUD_TRANSPORT_FRAME_TEXT) {
+        return fill_protocol_error(client, out, ESP_ERR_INVALID_RESPONSE);
+    }
+
+    ret = parse_text_frame(client, &frame, &msg, out);
     if (ret != ESP_OK || out->type != WS_CLIENT_RESULT_NONE) {
         return ret;
     }

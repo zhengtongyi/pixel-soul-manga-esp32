@@ -97,6 +97,12 @@ void test_run_ws_client_smoke(void)
                  s_ws_result.type,
                  s_ws_result.event,
                  s_ws_result.session_id);
+        if (s_ws_result.type == WS_CLIENT_RESULT_STREAM_DATA) {
+            ESP_LOGI(TAG,
+                     "TEST_WS_CLIENT_STREAM_DATA: bytes=%u",
+                     (unsigned)s_ws_result.pcm_len);
+            continue;
+        }
         if (s_ws_result.type == WS_CLIENT_RESULT_HELLO_ACK &&
             strcmp(s_ws_result.session_id, "sess_smoke_ws") == 0) {
             hello_seen = true;

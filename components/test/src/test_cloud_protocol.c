@@ -126,13 +126,23 @@ void test_run_cloud_protocol(void)
 
     const char *asr_final =
         "{\"type\":\"event\",\"event\":\"asr_final\",\"session_id\":\"sess_test\","
-        "\"turn_id\":\"turn_stream\",\"stream_id\":\"stream_test\",\"text\":\"hello\"}";
+        "\"turn_id\":\"turn_stream\",\"stream_id\":\"stream_test\",\"data\":{\"text\":\"hello\"}}";
     ok = expect_ok("TEST_CLOUD_PROTOCOL_PARSE_ASR_FINAL",
                    cloud_protocol_parse_text(asr_final, strlen(asr_final), &msg)) && ok;
     ok = ok && msg.type == CLOUD_PROTOCOL_MSG_EVENT;
     ok = ok && strcmp(msg.event, "asr_final") == 0;
     ok = ok && strcmp(msg.stream_id, "stream_test") == 0;
     ok = ok && strcmp(msg.text, "hello") == 0;
+
+    const char *reply_text =
+        "{\"type\":\"event\",\"event\":\"reply_text\",\"session_id\":\"sess_test\","
+        "\"turn_id\":\"turn_stream\",\"data\":{\"text\":\"cloud reply\",\"kind\":\"reply\"}}";
+    ok = expect_ok("TEST_CLOUD_PROTOCOL_PARSE_REPLY_TEXT",
+                   cloud_protocol_parse_text(reply_text, strlen(reply_text), &msg)) && ok;
+    ok = ok && msg.type == CLOUD_PROTOCOL_MSG_EVENT;
+    ok = ok && strcmp(msg.event, "reply_text") == 0;
+    ok = ok && strcmp(msg.turn_id, "turn_stream") == 0;
+    ok = ok && strcmp(msg.text, "cloud reply") == 0;
 
     if (ok) {
         ESP_LOGW(TAG, "TEST_CLOUD_PROTOCOL: PASS");

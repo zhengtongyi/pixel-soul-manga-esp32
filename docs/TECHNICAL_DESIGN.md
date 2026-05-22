@@ -610,19 +610,27 @@ sequenceDiagram
     participant Chat as app_chat_overlay_controller
     participant Speaker as audio_output
 
-    User->>Audio: 语音输入
-    Audio->>SR: PCM 音频流
-    SR->>AI: wake word / VAD speech event
+    User->>SR: 唤醒词
+    SR->>AI: wake word event
+    AI->>WS: connect / hello / audio_stream_start
     Chat->>Chat: 状态 = LISTENING
-    AI->>WS: audio metadata + binary PCM
-    WS->>Cloud: WebSocket JSON + PCM
+    User->>Audio: 会话语音输入
+    Audio->>SR: PCM 音频流
+    SR->>AI: AFE mono PCM stream
+    AI->>WS: binary PCM stream
+    WS->>Cloud: WebSocket binary PCM
     Chat->>Chat: 状态 = THINKING
-    Cloud->>WS: audio_chunk JSON + binary PCM
-    WS->>AI: text + PCM
-    AI->>Audio: TTS 音频数据
+    Cloud->>WS: event(reply_text)
+    WS->>AI: reply text
+    AI->>Chat: 更新 AI 文本
+    Cloud->>WS: binary PCM stream
+    WS->>AI: stream PCM
+    AI->>Audio: 连续写入 TTS PCM
     Chat->>Chat: 状态 = SPEAKING
     Audio->>Speaker: 播放语音
-    Speaker-->>Chat: 播放完成
+    Cloud->>WS: event(turn_done)
+    WS->>AI: turn done
+    AI->>Audio: stop output
     Chat->>Chat: 状态 = LISTENING
 ```
 
@@ -657,11 +665,11 @@ stateDiagram-v2
     [*] --> IDLE
 
     IDLE --> LISTENING: wake word / button
-    LISTENING --> THINKING: voice captured
-    THINKING --> SPEAKING: tts ready
+    LISTENING --> THINKING: cloud asr_final
+    THINKING --> SPEAKING: reply_text / stream pcm
     SPEAKING --> LISTENING: playback finished
-    THINKING --> LISTENING: VAD speech start / cancel current turn
-    SPEAKING --> LISTENING: VAD speech start / stop playback
+    THINKING --> LISTENING: cloud turn_cancelled
+    SPEAKING --> LISTENING: cloud turn_cancelled / stop playback
 
     LISTENING --> IDLE: session end / idle timeout
     THINKING --> ERROR: ai request failed

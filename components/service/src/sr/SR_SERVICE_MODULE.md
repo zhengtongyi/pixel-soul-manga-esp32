@@ -129,6 +129,8 @@ sr_service_snapshot_t sr_service_get_snapshot(void);
 
 `SPEECH_END/TIMEOUT` 只表示 SR 内部完成一段 VAD 分段。是否上传、丢弃或作为诊断使用由消费者决定；在当前流式 ASR 主路径里，AIService 会取走并释放旧分段 PCM，但不会把它作为普通 turn 或 control_probe 上传。
 
+AIService 当前以 `enable_wake_word=true`、`enable_vad=false` 启动 SRService：WakeNet 仍负责激活 cloud session，AFE mono PCM 仍持续写入 stream ringbuf，业务分段由 Cloud server-side endpointing 完成。本模块默认值仍保留 `enable_vad=true`，用于独立 SR smoke、诊断和 one-shot 回滚验证。
+
 ## 5. Ringbuf 策略
 
 ```text

@@ -34,6 +34,7 @@ typedef enum {
     WS_CLIENT_RESULT_HELLO_ACK,
     WS_CLIENT_RESULT_EVENT,
     WS_CLIENT_RESULT_AUDIO_CHUNK,
+    WS_CLIENT_RESULT_STREAM_DATA,
     WS_CLIENT_RESULT_CLOUD_ERROR,
     WS_CLIENT_RESULT_DISCONNECT,
     WS_CLIENT_RESULT_TRANSPORT_CLOSED,
@@ -136,6 +137,7 @@ esp_err_t ws_client_end_session(ws_client_t *client, const char *session_id, con
 /*
  * 读取下一条 Cloud 下行结果。
  * audio_chunk 会同步读取紧随其后的 binary PCM，并校验 bytes_len。
+ * 独立 binary PCM 帧会直接返回 WS_CLIENT_RESULT_STREAM_DATA。
  */
 esp_err_t ws_client_recv_next(ws_client_t *client, ws_client_result_t *out);
 esp_err_t ws_client_recv_next_timeout(ws_client_t *client, ws_client_result_t *out, uint32_t timeout_ms);

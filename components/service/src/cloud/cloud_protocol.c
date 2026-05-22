@@ -453,6 +453,27 @@ static esp_err_t get_optional_json(const cJSON *root, const char *name, char *ds
     return ret;
 }
 
+static esp_err_t get_optional_data_string(const cJSON *root, const char *name, char *dst, size_t dst_size)
+{
+    cJSON *data = get_item(root, "data");
+    cJSON *item;
+
+    if (data == NULL || cJSON_IsNull(data)) {
+        return ESP_OK;
+    }
+    if (!cJSON_IsObject(data)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    item = get_item(data, name);
+    if (item == NULL || cJSON_IsNull(item)) {
+        return ESP_OK;
+    }
+    if (!cJSON_IsString(item) || !is_non_empty(item->valuestring)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return copy_string(dst, dst_size, item->valuestring);
+}
+
 static esp_err_t get_required_bool(const cJSON *root, const char *name, bool *out)
 {
     cJSON *item = get_item(root, name);
@@ -650,9 +671,21 @@ static esp_err_t parse_event(const cJSON *root, cloud_protocol_message_t *out)
     if (ret != ESP_OK) {
         return ret;
     }
+    if (out->text[0] == '\0') {
+        ret = get_optional_data_string(root, "text", out->text, sizeof(out->text));
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
     ret = get_optional_string(root, "reason", out->reason, sizeof(out->reason));
     if (ret != ESP_OK) {
         return ret;
+    }
+    if (out->reason[0] == '\0') {
+        ret = get_optional_data_string(root, "reason", out->reason, sizeof(out->reason));
+        if (ret != ESP_OK) {
+            return ret;
+        }
     }
     return get_optional_json(root, "data", out->data_json, sizeof(out->data_json));
 }

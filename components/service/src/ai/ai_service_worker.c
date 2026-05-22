@@ -89,10 +89,49 @@ static void fill_playback_config(audio_output_config_t *out,
     };
 }
 
+static esp_err_t write_playback_pcm(const uint8_t *pcm, size_t pcm_len)
+{
+    size_t offset = 0;
+
+    if (pcm == NULL || pcm_len == 0) {
+        return ESP_OK;
+    }
+
+    /* 播放长 TTS 时分片写入，片间消费取消/结束命令，避免 BOOT 退出被整段音频阻塞。 */
+    while (offset < pcm_len) {
+        esp_err_t ret = consume_pending_control();
+        if (ret != ESP_OK) {
+            stop_audio_playback_best_effort();
+            return ret;
+        }
+
+        size_t chunk_len = pcm_len - offset;
+        if (chunk_len > AI_SERVICE_PLAYBACK_WRITE_SLICE_BYTES) {
+            chunk_len = AI_SERVICE_PLAYBACK_WRITE_SLICE_BYTES;
+        }
+
+        int written = audio_service_write_output(s_playback_token,
+                                                 pcm + offset,
+                                                 chunk_len,
+                                                 AI_SERVICE_PLAYBACK_WRITE_TIMEOUT_MS);
+        if (written < 0 || (size_t)written != chunk_len) {
+            ESP_LOGW(TAG,
+                     "write playback failed: written=%d expected=%u",
+                     written,
+                     (unsigned)chunk_len);
+            stop_audio_playback_best_effort();
+            return ESP_FAIL;
+        }
+
+        offset += (size_t)written;
+    }
+
+    return ESP_OK;
+}
+
 static esp_err_t play_audio_chunk(const ws_client_result_t *result)
 {
     audio_output_config_t playback_config;
-    size_t offset = 0;
 
     if (result->pcm == NULL || result->pcm_len == 0) {
         return ESP_OK;
@@ -108,33 +147,9 @@ static esp_err_t play_audio_chunk(const ws_client_result_t *result)
         return ret;
     }
 
-    /* 播放长 TTS 时分片写入，片间消费取消/结束命令，避免 BOOT 退出被整段音频阻塞。 */
-    while (offset < result->pcm_len) {
-        ret = consume_pending_control();
-        if (ret != ESP_OK) {
-            stop_audio_playback_best_effort();
-            return ret;
-        }
-
-        size_t chunk_len = result->pcm_len - offset;
-        if (chunk_len > AI_SERVICE_PLAYBACK_WRITE_SLICE_BYTES) {
-            chunk_len = AI_SERVICE_PLAYBACK_WRITE_SLICE_BYTES;
-        }
-
-        int written = audio_service_write_output(s_playback_token,
-                                                 result->pcm + offset,
-                                                 chunk_len,
-                                                 AI_SERVICE_PLAYBACK_WRITE_TIMEOUT_MS);
-        if (written < 0 || (size_t)written != chunk_len) {
-            ESP_LOGW(TAG,
-                     "write playback failed: written=%d expected=%u",
-                     written,
-                     (unsigned)chunk_len);
-            stop_audio_playback_best_effort();
-            return ESP_FAIL;
-        }
-
-        offset += (size_t)written;
+    ret = write_playback_pcm(result->pcm, result->pcm_len);
+    if (ret != ESP_OK) {
+        return ret;
     }
 
     ret = audio_service_stop_output(&s_playback_token);
@@ -192,6 +207,74 @@ static esp_err_t apply_audio_chunk_if_current(const ws_client_result_t *result,
     }
 
     return ESP_OK;
+}
+
+static bool current_reply_text_event_matches(const ws_client_result_t *result)
+{
+    return strcmp(result->event, "reply_text") == 0 &&
+           session_matches_required(result) &&
+           (result->turn_id[0] == '\0' || turn_matches_required(result));
+}
+
+static esp_err_t handle_reply_text(const ws_client_result_t *result)
+{
+    if (!current_reply_text_event_matches(result)) {
+        ESP_LOGI(TAG,
+                 "drop stale reply_text session=%s turn=%s",
+                 result->session_id,
+                 result->turn_id);
+        return ESP_OK;
+    }
+    if (result->text[0] == '\0') {
+        return ESP_OK;
+    }
+
+    ESP_LOGI(TAG,
+             "reply_text session=%s turn=%s text=%s",
+             result->session_id,
+             result->turn_id,
+             result->text);
+    ai_service_set_state(AI_SERVICE_STATE_SPEAKING,
+                         true,
+                         ESP_OK,
+                         result->text,
+                         AI_SERVICE_EVENT_REPLY_TEXT);
+    return ESP_OK;
+}
+
+/* 新下行主路径：binary PCM 不带 metadata，播放参数沿用 connect_ack 的 output config。 */
+static esp_err_t ensure_stream_playback_started(const ws_client_result_t *result)
+{
+    audio_output_config_t playback_config;
+
+    if (s_playback_token != AUDIO_SERVICE_TOKEN_NONE) {
+        return ESP_OK;
+    }
+
+    fill_playback_config(&playback_config, &result->audio_config);
+    esp_err_t ret = audio_service_start_output(&playback_config, &s_playback_token);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "start stream playback failed: %s", esp_err_to_name(ret));
+    }
+    return ret;
+}
+
+static esp_err_t apply_stream_data_if_current(const ws_client_result_t *result)
+{
+    if (!ai_service_session_is_open()) {
+        ESP_LOGI(TAG, "drop stream PCM: session closed");
+        return ESP_OK;
+    }
+    if (result->pcm == NULL || result->pcm_len == 0) {
+        return ESP_OK;
+    }
+
+    esp_err_t ret = ensure_stream_playback_started(result);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    return write_playback_pcm(result->pcm, result->pcm_len);
 }
 
 static bool recover_cloud_busy(const ws_client_result_t *result)
@@ -538,6 +621,13 @@ static esp_err_t wait_for_hello_ack(uint32_t generation)
         case WS_CLIENT_RESULT_HELLO_ACK:
             return session_matches_optional(&result) ? ESP_OK : ESP_FAIL;
         case WS_CLIENT_RESULT_EVENT:
+            if (strcmp(result.event, "reply_text") == 0) {
+                ret = handle_reply_text(&result);
+                if (ret != ESP_OK) {
+                    return ret;
+                }
+            }
+            break;
         case WS_CLIENT_RESULT_TIMEOUT:
             break;
         case WS_CLIENT_RESULT_AUDIO_CHUNK: {
@@ -551,6 +641,12 @@ static esp_err_t wait_for_hello_ack(uint32_t generation)
             }
             break;
         }
+        case WS_CLIENT_RESULT_STREAM_DATA:
+            ret = apply_stream_data_if_current(&result);
+            if (ret != ESP_OK) {
+                return ret;
+            }
+            break;
         case WS_CLIENT_RESULT_CLOUD_ERROR:
             if (recover_cloud_busy(&result)) {
                 return ESP_OK;
@@ -601,8 +697,16 @@ static esp_err_t wait_for_hello_warmup(uint32_t generation)
             hello_ack_seen = true;
             break;
         case WS_CLIENT_RESULT_EVENT:
+            if (strcmp(result.event, "reply_text") == 0) {
+                ret = handle_reply_text(&result);
+                if (ret != ESP_OK) {
+                    return ret;
+                }
+                break;
+            }
             if (hello_ack_seen && session_event_matches_optional(&result, "wake_done")) {
                 ESP_LOGI(TAG, "wake greeting done session=%s", result.session_id);
+                stop_audio_playback_best_effort();
                 return ESP_OK;
             }
             break;
@@ -616,6 +720,12 @@ static esp_err_t wait_for_hello_warmup(uint32_t generation)
             }
             break;
         }
+        case WS_CLIENT_RESULT_STREAM_DATA:
+            ret = apply_stream_data_if_current(&result);
+            if (ret != ESP_OK) {
+                return ret;
+            }
+            break;
         case WS_CLIENT_RESULT_CLOUD_ERROR:
             if (recover_cloud_busy(&result)) {
                 return ESP_OK;
@@ -1096,6 +1206,9 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
         if (strcmp(result->event, "asr_final") == 0) {
             return handle_asr_final(result);
         }
+        if (strcmp(result->event, "reply_text") == 0) {
+            return handle_reply_text(result);
+        }
         if (strcmp(result->event, "turn_cancelled") == 0 &&
             session_matches_required(result)) {
             return finish_remote_turn_cancelled(result);
@@ -1111,6 +1224,7 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
         }
         if (session_event_matches_optional(result, "wake_done")) {
             ESP_LOGI(TAG, "wake greeting done session=%s", result->session_id);
+            stop_audio_playback_best_effort();
             ai_service_drain_pending_sr_events();
             ai_service_set_listening_state();
             return ESP_OK;
@@ -1120,6 +1234,7 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
                      "audio turn done session=%s turn=%s",
                      result->session_id,
                      result->turn_id);
+            stop_audio_playback_best_effort();
             ai_service_drain_pending_sr_events();
             ai_service_set_listening_state();
             return ESP_OK;
@@ -1131,6 +1246,13 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
                                            current_generation(),
                                            result->turn_id[0] != '\0',
                                            NULL);
+        if (ret != ESP_OK && ret != AI_SERVICE_FLOW_DONE) {
+            handle_cloud_failure("AI Error", ret);
+        }
+        return ret;
+
+    case WS_CLIENT_RESULT_STREAM_DATA:
+        ret = apply_stream_data_if_current(result);
         if (ret != ESP_OK && ret != AI_SERVICE_FLOW_DONE) {
             handle_cloud_failure("AI Error", ret);
         }

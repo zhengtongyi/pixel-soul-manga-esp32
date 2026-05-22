@@ -603,6 +603,8 @@ esp_err_t ai_service_start(void)
     sr_service_config_t sr_config;
     sr_service_config_init_defaults(&sr_config);
     sr_config.start_active = false;
+    /* 业务分段由 Cloud server-side endpointing 完成；设备侧 SR 只保留 WakeNet 和 stream PCM。 */
+    sr_config.enable_vad = false;
     ret = sr_service_start(&sr_config, ai_service_on_sr_event, NULL);
     if (ret != ESP_OK) {
         return ret;

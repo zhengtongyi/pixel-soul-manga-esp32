@@ -19,10 +19,10 @@ SR WAKE_WORD
   -> wake greeting
   -> audio_stream_start
   -> TX worker 持续读取 sr_service_stream_read() 并发送 binary PCM
-  -> RX worker 持续接收 asr_partial/asr_final/audio_chunk/turn_done/turn_cancelled/disconnect
+  -> RX worker 持续接收 asr_partial/asr_final/reply_text/stream PCM/turn_done/turn_cancelled/disconnect
 
 Cloud asr_final
-  -> LISTENING 时 cloud 进入 Agent/TTS 并返回 audio_chunk
+  -> LISTENING 时 cloud 进入 Agent/TTS 并返回 reply_text + 独立连续 binary PCM
   -> THINKING/SPEAKING 时 cloud 只处理短 stop intent
   -> 命中 stop 后下发 turn_cancelled(reason=stop_text)
 
@@ -35,12 +35,12 @@ BOOT long press while active
 
 AIService 负责：
 
-- 启停 `SRService` 的 active 门控。
+- 启停 `SRService` 的 active 门控；当前主路径启动 SR 时只启 WakeNet，关闭本地业务 VAD。
 - 注册 SR callback，并把 SR 事件转成 worker command。
 - 管理 `session_open/state/session_id/turn_id/stream_id/generation`。
 - 通过 `WsClient` 建立 cloud WebSocket 连接。
 - 发送 `connect / hello / audio_stream_start / binary PCM / audio_stream_end / cancel / end`。
-- 接收 `hello_ack / event / audio_chunk / error / disconnect`。
+- 接收 `hello_ack / event(reply_text/asr/turn) / stream PCM / audio_chunk / error / disconnect`。
 - 调用 `AudioService` 播放 cloud 返回的 PCM。
 - 用 `recv_watchdog_timeout_ms` 收口长时间无下行进展的会话。
 
@@ -132,7 +132,8 @@ RX worker:
 - TX/RX 分离后，持续上传音频不会阻塞 cloud 下行事件接收。
 - `WsClient` 允许一个发送侧和一个接收侧并行；发送侧用 `send_lock` 保证 JSON/binary 顺序。
 - `ai_service_cleanup_runtime()` 先停 RX，再等 RX 退出 recv，最后销毁 WsClient，避免跨 task 释放底层 transport。
-- 播放仍复用现有 `apply_audio_chunk_if_current()` 和 AudioService 写入路径，后续如需更低打断延迟再拆播放 worker。
+- 新主路径下，`reply_text` 只更新 Footer；独立 binary PCM 首帧启动 AudioService output，后续帧连续 write，直到 `turn_done/turn_cancelled/disconnect/end` 收口。
+- 旧 `audio_chunk JSON + binary` 仍保留为回滚路径，按单 chunk 启停 output。
 
 ## 6. SR 事件消费规则
 
@@ -158,6 +159,8 @@ ERROR:
   AI_SERVICE_EVENT_ERROR
 ```
 
+当前产品主路径下，`ai_service_start()` 会用 `enable_vad=false` 启动 SRService；因此 `SPEECH_START/SPEECH_END/TIMEOUT` 通常不会出现。上述分支只作为诊断、测试或回滚配置启用 VAD 时的兜底处理。
+
 播放中打断由 cloud 侧流式 ASR 判断短 stop intent。设备只响应 cloud 下发的 `turn_cancelled(reason=stop_text)`：停止播放、清理当前 turn、回到 `LISTENING`。
 
 ## 7. Timeout 策略
@@ -170,7 +173,7 @@ recv_watchdog_timeout_ms = 15000
 
 喂狗规则：
 
-- 收到真实 cloud frame 才喂狗，例如 `hello_ack / event / audio_chunk / error / disconnect`。
+- 收到真实 cloud frame 才喂狗，例如 `hello_ack / event / stream PCM / audio_chunk / error / disconnect`。
 - 本地短轮询 `WS_CLIENT_RESULT_TIMEOUT` 不算进展。
 - 触发后 best-effort 发送 `audio_stream_end` 和 `end(reason="device_recv_watchdog_timeout")`。
 
@@ -189,8 +192,10 @@ cloud 侧还有两层兜底：45 秒无上行音频触发 `audio_stream_idle_tim
 ## 8. 验证点
 
 - BOOT 长按后只启用 AI/SR，不连接 cloud，不上传音频。
-- WakeNet 后出现 `connect -> hello -> audio_stream_start -> binary PCM`。
+- WakeNet 后出现 `connect -> hello -> audio_stream_start -> binary PCM`，串口 `SR service started` 中 `wake=1`，主路径可见 `vad=0`。
 - Cloud 下发 `asr_partial/asr_final` 后设备状态可更新。
-- Cloud 下发 `audio_chunk` 后设备播放 PCM。
+- Cloud 下发 `reply_text` 后只更新 Footer，不启动播放。
+- Cloud 下发独立 binary PCM 后，首帧启动 output，后续帧连续写入；`turn_done/turn_cancelled/disconnect/end` 停止 output。
+- Cloud 下发旧 `audio_chunk` 后设备仍可按回滚路径播放 PCM。
 - 播放中说“停下/别说了/太吵了”，cloud 下发 `turn_cancelled` 后设备停止播放并回 `LISTENING`。
 - 15 秒无真实下行 frame 后设备关闭本轮 session，AI/SR 保持启用。
