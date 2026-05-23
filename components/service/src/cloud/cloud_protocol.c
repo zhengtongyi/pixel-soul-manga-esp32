@@ -27,24 +27,6 @@ static esp_err_t copy_string(char *dst, size_t dst_size, const char *src)
     return ESP_OK;
 }
 
-static esp_err_t copy_string_truncated(char *dst, size_t dst_size, const char *src)
-{
-    size_t len;
-
-    if (dst == NULL || dst_size == 0 || src == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    len = strlen(src);
-    if (len >= dst_size) {
-        len = dst_size - 1;
-    }
-
-    memcpy(dst, src, len);
-    dst[len] = '\0';
-    return ESP_OK;
-}
-
 static esp_err_t validate_audio_config(const cloud_audio_stream_config_t *cfg)
 {
     if (cfg == NULL || !is_non_empty(cfg->format)) {
@@ -404,19 +386,6 @@ static esp_err_t get_required_string(const cJSON *root, const char *name, char *
     return copy_string(dst, dst_size, item->valuestring);
 }
 
-static esp_err_t get_required_string_truncated(const cJSON *root,
-                                               const char *name,
-                                               char *dst,
-                                               size_t dst_size)
-{
-    cJSON *item = get_item(root, name);
-
-    if (!cJSON_IsString(item) || !is_non_empty(item->valuestring)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    return copy_string_truncated(dst, dst_size, item->valuestring);
-}
-
 static esp_err_t get_optional_string(const cJSON *root, const char *name, char *dst, size_t dst_size)
 {
     cJSON *item = get_item(root, name);
@@ -537,24 +506,6 @@ static esp_err_t get_signed_number(const cJSON *root,
     if (out != NULL) {
         *out = (int32_t)value;
     }
-    return ESP_OK;
-}
-
-static esp_err_t get_required_size(const cJSON *root, const char *name, size_t *out)
-{
-    cJSON *item = get_item(root, name);
-    double value;
-
-    if (!cJSON_IsNumber(item) || out == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    value = item->valuedouble;
-    if (value < 0 || value > (double)SIZE_MAX || value != (double)((size_t)value)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    *out = (size_t)value;
     return ESP_OK;
 }
 
@@ -690,69 +641,6 @@ static esp_err_t parse_event(const cJSON *root, cloud_protocol_message_t *out)
     return get_optional_json(root, "data", out->data_json, sizeof(out->data_json));
 }
 
-/* audio_chunk 只解析 metadata；下一帧 binary 长度由 bytes_len 交给传输层校验。 */
-static esp_err_t parse_audio_chunk(const cJSON *root, cloud_protocol_message_t *out)
-{
-    uint32_t value;
-    esp_err_t ret;
-
-    ret = get_optional_string(root, "device_id", out->device_id, sizeof(out->device_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_required_string(root, "session_id", out->session_id, sizeof(out->session_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_optional_string(root, "turn_id", out->turn_id, sizeof(out->turn_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_optional_string(root, "stream_id", out->stream_id, sizeof(out->stream_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_required_string(root, "kind", out->kind, sizeof(out->kind));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_required_string_truncated(root, "text", out->text, sizeof(out->text));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_number(root, "chunk_index", true, INT32_MAX, &value);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    out->chunk_index = (int32_t)value;
-
-    ret = get_required_string(root, "audio_format", out->audio_config.format, sizeof(out->audio_config.format));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_number(root, "sample_rate", true, UINT32_MAX, &out->audio_config.sample_rate);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_number(root, "channels", true, UINT8_MAX, &value);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    out->audio_config.channels = (uint8_t)value;
-
-    ret = get_number(root, "bits_per_sample", true, UINT8_MAX, &value);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    out->audio_config.bits_per_sample = (uint8_t)value;
-
-    ret = get_number(root, "duration_ms", false, UINT32_MAX, &out->duration_ms);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    return get_required_size(root, "bytes_len", &out->bytes_len);
-}
-
 /* error 只暴露 Cloud 对设备公开的错误码和消息，不解析内部 provider 字段。 */
 static esp_err_t parse_error(const cJSON *root, cloud_protocol_message_t *out)
 {
@@ -803,9 +691,6 @@ static cloud_protocol_message_type_t message_type_from_string(const char *type)
     if (strcmp(type, "event") == 0) {
         return CLOUD_PROTOCOL_MSG_EVENT;
     }
-    if (strcmp(type, "audio_chunk") == 0) {
-        return CLOUD_PROTOCOL_MSG_AUDIO_CHUNK;
-    }
     if (strcmp(type, "error") == 0) {
         return CLOUD_PROTOCOL_MSG_ERROR;
     }
@@ -824,8 +709,6 @@ static esp_err_t parse_known_message(const cJSON *root, cloud_protocol_message_t
         return parse_hello_ack(root, out);
     case CLOUD_PROTOCOL_MSG_EVENT:
         return parse_event(root, out);
-    case CLOUD_PROTOCOL_MSG_AUDIO_CHUNK:
-        return parse_audio_chunk(root, out);
     case CLOUD_PROTOCOL_MSG_ERROR:
         return parse_error(root, out);
     case CLOUD_PROTOCOL_MSG_DISCONNECT:
@@ -874,6 +757,11 @@ esp_err_t cloud_protocol_parse_text(const char *json, size_t len, cloud_protocol
     }
 
     out->type = message_type_from_string(out->raw_type);
+    if (out->type == CLOUD_PROTOCOL_MSG_UNKNOWN) {
+        cJSON_Delete(root);
+        return ESP_ERR_INVALID_RESPONSE;
+    }
+
     ret = parse_known_message(root, out);
     cJSON_Delete(root);
     return ret;

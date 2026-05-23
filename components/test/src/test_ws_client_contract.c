@@ -115,48 +115,36 @@ static bool test_stream_data_buffer_too_small(void)
     return ok;
 }
 
-static bool test_audio_chunk_rollback_path_still_pairs_binary(void)
+static bool test_audio_chunk_is_no_longer_accepted(void)
 {
     static const char audio_chunk[] =
         "{\"type\":\"audio_chunk\",\"session_id\":\"sess_test\",\"turn_id\":\"turn_test\","
         "\"kind\":\"tts\",\"text\":\"rollback reply\",\"chunk_index\":1,"
         "\"audio_format\":\"pcm_s16le\",\"sample_rate\":16000,"
         "\"channels\":1,\"bits_per_sample\":16,\"duration_ms\":10,\"bytes_len\":4}";
-    static const uint8_t pcm[] = {0x10, 0x20, 0x30, 0x40};
     const ws_client_test_frame_t frames[] = {
         {
             .type = WS_CLIENT_TEST_FRAME_TEXT,
             .data = audio_chunk,
             .len = sizeof(audio_chunk) - 1,
         },
-        {
-            .type = WS_CLIENT_TEST_FRAME_BINARY,
-            .data = pcm,
-            .len = sizeof(pcm),
-        },
     };
     ws_client_result_t result;
-    ws_client_t *client = make_test_client(64);
+    ws_client_t *client = make_test_client(512);
     bool ok = true;
 
     if (client == NULL) {
         return false;
     }
 
-    ws_client_test_set_frames(client, frames, 2);
+    ws_client_test_set_frames(client, frames, 1);
     esp_err_t ret = ws_client_recv_next_timeout(client, &result, 10);
 
-    ok = expect_true("TEST_WS_CLIENT_CONTRACT_AUDIO_CHUNK_RET", ret == ESP_OK) && ok;
-    ok = expect_true("TEST_WS_CLIENT_CONTRACT_AUDIO_CHUNK_TYPE",
-                     result.type == WS_CLIENT_RESULT_AUDIO_CHUNK) && ok;
-    ok = expect_true("TEST_WS_CLIENT_CONTRACT_AUDIO_CHUNK_IDS",
-                     strcmp(result.session_id, "sess_test") == 0 &&
-                     strcmp(result.turn_id, "turn_test") == 0) && ok;
-    ok = expect_true("TEST_WS_CLIENT_CONTRACT_AUDIO_CHUNK_PCM",
-                     result.pcm_len == sizeof(pcm) &&
-                     result.bytes_len == sizeof(pcm) &&
-                     result.pcm != NULL &&
-                     memcmp(result.pcm, pcm, sizeof(pcm)) == 0) && ok;
+    ok = expect_true("TEST_WS_CLIENT_CONTRACT_AUDIO_CHUNK_REJECT_RET", ret == ESP_OK) && ok;
+    ok = expect_true("TEST_WS_CLIENT_CONTRACT_AUDIO_CHUNK_REJECT_TYPE",
+                     result.type == WS_CLIENT_RESULT_PROTOCOL_ERROR) && ok;
+    ok = expect_true("TEST_WS_CLIENT_CONTRACT_AUDIO_CHUNK_REJECT_STATE",
+                     ws_client_get_state(client) == WS_CLIENT_STATE_ERROR) && ok;
 
     ws_client_destroy(client);
     return ok;
@@ -196,7 +184,7 @@ void test_run_ws_client_contract(void)
     bool ok = true;
     ok = test_stream_data_frame() && ok;
     ok = test_stream_data_buffer_too_small() && ok;
-    ok = test_audio_chunk_rollback_path_still_pairs_binary() && ok;
+    ok = test_audio_chunk_is_no_longer_accepted() && ok;
     ok = test_unsupported_frame_is_protocol_error() && ok;
 
     if (ok) {

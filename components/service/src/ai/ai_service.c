@@ -276,16 +276,6 @@ bool ai_service_can_report_flow_error(void)
     return can_report;
 }
 
-uint32_t ai_service_current_generation(void)
-{
-    uint32_t generation;
-
-    ai_service_lock();
-    generation = s_ai.generation;
-    ai_service_unlock();
-    return generation;
-}
-
 void ai_service_begin_session(uint32_t *generation)
 {
     ai_service_drain_pending_sr_events();
@@ -355,53 +345,6 @@ void ai_service_begin_audio_turn(const char *message, uint32_t *generation)
     ai_service_unlock();
 
     ai_service_notify_event(AI_SERVICE_EVENT_THINKING);
-}
-
-bool ai_service_update_audio_chunk(uint32_t generation,
-                                   const char *session_id,
-                                   const char *turn_id,
-                                   bool require_turn,
-                                   const char *text,
-                                   size_t pcm_len)
-{
-    bool session_ok;
-    bool turn_ok;
-    bool current;
-
-    ai_service_lock();
-    session_ok = require_turn ?
-                 (session_id != NULL &&
-                  session_id[0] != '\0' &&
-                  strcmp(session_id, s_ai.snapshot.session_id) == 0) :
-                 (session_id == NULL ||
-                  session_id[0] == '\0' ||
-                  strcmp(session_id, s_ai.snapshot.session_id) == 0);
-    turn_ok = !require_turn ||
-              (turn_id != NULL &&
-               turn_id[0] != '\0' &&
-               s_ai.snapshot.turn_id[0] != '\0' &&
-               strcmp(turn_id, s_ai.snapshot.turn_id) == 0);
-    current = s_ai.snapshot.session_open &&
-              s_ai.generation == generation &&
-              session_ok &&
-              turn_ok;
-    if (current) {
-        s_ai.snapshot.state = AI_SERVICE_STATE_SPEAKING;
-        s_ai.snapshot.last_error = ESP_OK;
-        s_ai.snapshot.reply_pcm_len = pcm_len;
-        s_ai.snapshot.updated_at_ms = ai_service_now_ms();
-        ai_service_copy_text(s_ai.snapshot.last_message,
-                             sizeof(s_ai.snapshot.last_message),
-                             text);
-    }
-    ai_service_unlock();
-    return current;
-}
-
-void ai_service_publish_audio_reply(void)
-{
-    ai_service_notify_event(AI_SERVICE_EVENT_SPEAKING);
-    ai_service_notify_event(AI_SERVICE_EVENT_REPLY_TEXT);
 }
 
 static bool ai_service_is_rx_worker_task(void)

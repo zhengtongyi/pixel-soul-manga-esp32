@@ -148,86 +148,6 @@ static esp_err_t write_playback_pcm(const uint8_t *pcm, size_t pcm_len)
     return ESP_OK;
 }
 
-static esp_err_t play_audio_chunk(const ws_client_result_t *result)
-{
-    audio_output_config_t playback_config;
-
-    if (result->pcm == NULL || result->pcm_len == 0) {
-        return ESP_OK;
-    }
-
-    fill_playback_config(&playback_config, &result->audio_config);
-
-    stop_audio_playback_best_effort();
-
-    esp_err_t ret = audio_service_start_output(&playback_config, &s_playback_token);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "start playback failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    ret = write_playback_pcm(result->pcm, result->pcm_len);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-
-    ret = audio_service_stop_output(&s_playback_token);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "finish playback failed: %s", esp_err_to_name(ret));
-        return ret;
-    }
-
-    return ESP_OK;
-}
-
-static esp_err_t apply_audio_chunk_if_current(const ws_client_result_t *result,
-                                             uint32_t generation,
-                                             bool require_turn,
-                                             bool *applied)
-{
-    if (applied != NULL) {
-        *applied = false;
-    }
-
-    bool current = ai_service_update_audio_chunk(generation,
-                                                 result->session_id,
-                                                 result->turn_id,
-                                                 require_turn,
-                                                 result->text,
-                                                 result->pcm_len);
-
-    if (!current) {
-        ESP_LOGI(TAG, "drop stale audio_chunk session=%s turn=%s",
-                 result->session_id,
-                 result->turn_id);
-        return ESP_OK;
-    }
-
-    if (applied != NULL) {
-        *applied = true;
-    }
-
-    ESP_LOGI(TAG,
-             "audio reply chunk=%ld bytes_len=%u pcm_len=%u duration_ms=%u text=%s",
-             (long)result->chunk_index,
-             (unsigned)result->bytes_len,
-             (unsigned)result->pcm_len,
-             (unsigned)result->duration_ms,
-             result->text);
-    ai_service_publish_audio_reply();
-
-    esp_err_t ret = play_audio_chunk(result);
-    if (ret == AI_SERVICE_FLOW_DONE) {
-        return ret;
-    }
-    if (ret != ESP_OK) {
-        ai_service_set_error("AI Error", ret);
-        return ret;
-    }
-
-    return ESP_OK;
-}
-
 static bool current_reply_text_event_matches(const ws_client_result_t *result)
 {
     return strcmp(result->event, "reply_text") == 0 &&
@@ -630,6 +550,8 @@ static esp_err_t wait_for_hello_ack(uint32_t generation)
 {
     int64_t deadline = ai_service_now_ms() + AI_SERVICE_HELLO_TIMEOUT_MS;
 
+    (void)generation;
+
     while (ai_service_now_ms() < deadline) {
         ws_client_result_t result;
 
@@ -656,17 +578,6 @@ static esp_err_t wait_for_hello_ack(uint32_t generation)
             break;
         case WS_CLIENT_RESULT_TIMEOUT:
             break;
-        case WS_CLIENT_RESULT_AUDIO_CHUNK: {
-            bool applied = false;
-            ret = apply_audio_chunk_if_current(&result, generation, false, &applied);
-            if (ret != ESP_OK) {
-                return ret;
-            }
-            if (applied) {
-                return ESP_OK;
-            }
-            break;
-        }
         case WS_CLIENT_RESULT_STREAM_DATA:
             ret = apply_stream_data_if_current(&result);
             if (ret != ESP_OK) {
@@ -701,6 +612,8 @@ static esp_err_t wait_for_hello_warmup(uint32_t generation)
 {
     int64_t deadline = ai_service_now_ms() + (int64_t)s_ai.recv_watchdog_timeout_ms;
     bool hello_ack_seen = false;
+
+    (void)generation;
 
     while (ai_service_now_ms() < deadline) {
         ws_client_result_t result;
@@ -738,14 +651,6 @@ static esp_err_t wait_for_hello_warmup(uint32_t generation)
             break;
         case WS_CLIENT_RESULT_TIMEOUT:
             break;
-        case WS_CLIENT_RESULT_AUDIO_CHUNK: {
-            bool applied = false;
-            ret = apply_audio_chunk_if_current(&result, generation, false, &applied);
-            if (ret != ESP_OK) {
-                return ret;
-            }
-            break;
-        }
         case WS_CLIENT_RESULT_STREAM_DATA:
             ret = apply_stream_data_if_current(&result);
             if (ret != ESP_OK) {
@@ -1199,11 +1104,6 @@ static bool worker_has_session_client(void)
     return snap.session_open && s_ai.client != NULL;
 }
 
-static uint32_t current_generation(void)
-{
-    return ai_service_current_generation();
-}
-
 static void handle_cloud_failure(const char *message, esp_err_t ret)
 {
     stop_audio_playback_best_effort();
@@ -1266,16 +1166,6 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
             return ESP_OK;
         }
         return ESP_OK;
-
-    case WS_CLIENT_RESULT_AUDIO_CHUNK:
-        ret = apply_audio_chunk_if_current(result,
-                                           current_generation(),
-                                           result->turn_id[0] != '\0',
-                                           NULL);
-        if (ret != ESP_OK && ret != AI_SERVICE_FLOW_DONE) {
-            handle_cloud_failure("AI Error", ret);
-        }
-        return ret;
 
     case WS_CLIENT_RESULT_STREAM_DATA:
         ret = apply_stream_data_if_current(result);

@@ -106,7 +106,7 @@ esp_err_t sr_service_take_speech_end_audio(uint8_t **data,
                                            uint32_t *duration_ms);
 ```
 
-读取最近一次 VAD 分段结束后的 speech PCM。当前流式 ASR 主路径不依赖它上传业务音频，但仍保留给诊断、host test 和 one-shot 回滚路径。调用方取得 buffer 后必须用 `sr_service_release_speech_audio()` 释放。
+读取最近一次 VAD 分段结束后的 speech PCM。当前流式 ASR 主路径不依赖它上传业务音频，仅保留给诊断和 host test。调用方取得 buffer 后必须用 `sr_service_release_speech_audio()` 释放。
 
 ### `sr_service_get_snapshot()`
 
@@ -129,7 +129,7 @@ sr_service_snapshot_t sr_service_get_snapshot(void);
 
 `SPEECH_END/TIMEOUT` 只表示 SR 内部完成一段 VAD 分段。是否上传、丢弃或作为诊断使用由消费者决定；在当前流式 ASR 主路径里，AIService 会取走并释放旧分段 PCM，但不会把它作为普通 turn 或 control_probe 上传。
 
-AIService 当前以 `enable_wake_word=true`、`enable_vad=false` 启动 SRService：WakeNet 仍负责激活 cloud session，AFE mono PCM 仍持续写入 stream ringbuf，业务分段由 Cloud server-side endpointing 完成。本模块默认值仍保留 `enable_vad=true`，用于独立 SR smoke、诊断和 one-shot 回滚验证。
+AIService 当前以 `enable_wake_word=true`、`enable_vad=false` 启动 SRService：WakeNet 仍负责激活 cloud session，AFE mono PCM 仍持续写入 stream ringbuf，业务分段由 Cloud server-side endpointing 完成。本模块默认值仍保留 `enable_vad=true`，用于独立 SR smoke 和诊断验证。
 
 ## 5. Ringbuf 策略
 
@@ -154,7 +154,7 @@ AFE fetch result
 - SR 只产出事件和 PCM 数据，不知道 cloud session。
 - AIService 消费 `WAKE_WORD` 后创建 session 和 stream。
 - AIService TX worker 从 `sr_service_stream_read()` 拉取 PCM 并发送。
-- AIService RX worker 消费 cloud 的 `asr_partial/asr_final/turn_cancelled/audio_chunk`。
+- AIService RX worker 消费 cloud 的 `asr_partial/asr_final/reply_text/turn_cancelled/stream PCM`。
 - 播放打断不由 SR 判断，也不由本地 VAD 直接触发；只响应 cloud 下发的 `turn_cancelled`。
 
 ## 7. 验证点

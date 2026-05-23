@@ -168,10 +168,7 @@ static void copy_protocol_message(ws_client_result_t *out,
     memcpy(out->message, msg->message, sizeof(out->message));
     memcpy(out->reason, msg->reason, sizeof(out->reason));
     memcpy(out->data_json, msg->data_json, sizeof(out->data_json));
-    memcpy(out->kind, msg->kind, sizeof(out->kind));
     memcpy(out->text, msg->text, sizeof(out->text));
-    out->chunk_index = msg->chunk_index;
-    out->duration_ms = msg->duration_ms;
     out->bytes_len = msg->bytes_len;
     out->input_audio_config = msg->input_audio_config;
     out->output_audio_config = msg->output_audio_config;
@@ -305,81 +302,6 @@ static esp_err_t parse_text_frame(ws_client_t *client,
     return ESP_OK;
 }
 
-static esp_err_t recv_audio_binary(ws_client_t *client,
-                                   const cloud_protocol_message_t *msg,
-                                   ws_client_result_t *out)
-{
-    cloud_transport_frame_t frame;
-    esp_err_t ret;
-
-    /* Cloud 每个 audio_chunk 后跟一帧完整 PCM；超过本地缓冲会直接破坏协议同步。 */
-    if (msg->bytes_len > client->pcm_buffer_size) {
-        ESP_LOGE(TAG,
-                 "audio_chunk too large bytes_len=%u pcm_buffer_size=%u session=%s turn=%s text=%s",
-                 (unsigned)msg->bytes_len,
-                 (unsigned)client->pcm_buffer_size,
-                 msg->session_id,
-                 msg->turn_id,
-                 msg->text);
-        return fill_protocol_error(client, out, ESP_ERR_INVALID_SIZE);
-    }
-
-#ifdef WS_CLIENT_TEST_HOOKS
-    if (client->test_open) {
-        ret = recv_next_frame(client, &frame, out, client->io_timeout_ms);
-        if (ret == ESP_OK && out->type == WS_CLIENT_RESULT_TIMEOUT) {
-            return fill_protocol_error(client, out, ESP_ERR_TIMEOUT);
-        }
-    } else
-#endif
-    {
-        ret = cloud_transport_recv(client->transport,
-                                   &frame,
-                                   client->pcm_buffer,
-                                   client->pcm_buffer_size,
-                                   client->io_timeout_ms);
-    }
-    if (ret != ESP_OK) {
-        if (ret == ESP_ERR_INVALID_SIZE) {
-            ESP_LOGE(TAG,
-                     "audio binary frame too large expected_bytes=%u pcm_buffer_size=%u session=%s turn=%s",
-                     (unsigned)msg->bytes_len,
-                     (unsigned)client->pcm_buffer_size,
-                     msg->session_id,
-                     msg->turn_id);
-        }
-        if (ret == ESP_ERR_TIMEOUT) {
-            return fill_protocol_error(client, out, ESP_ERR_TIMEOUT);
-        }
-        return fill_transport_result(client, out, ret);
-    }
-    if (out->type != WS_CLIENT_RESULT_NONE) {
-        return ESP_OK;
-    }
-    if (frame.type == CLOUD_TRANSPORT_FRAME_CLOSE) {
-        ws_client_enter_closed(client, ESP_ERR_INVALID_STATE);
-        result_set_simple(out, WS_CLIENT_RESULT_TRANSPORT_CLOSED, ESP_ERR_INVALID_STATE);
-        return ESP_OK;
-    }
-    if (frame.type != CLOUD_TRANSPORT_FRAME_BINARY || frame.bytes_read != msg->bytes_len) {
-        return fill_protocol_error(client, out, ESP_ERR_INVALID_RESPONSE);
-    }
-
-    copy_protocol_message(out, msg, WS_CLIENT_RESULT_AUDIO_CHUNK);
-    out->pcm = client->pcm_buffer;
-    out->pcm_len = frame.bytes_read;
-    ESP_LOGI(TAG,
-             "recv audio_chunk chunk=%ld bytes_len=%u binary_bytes=%u session=%s turn=%s text=%s",
-             (long)msg->chunk_index,
-             (unsigned)msg->bytes_len,
-             (unsigned)frame.bytes_read,
-             msg->session_id,
-             msg->turn_id,
-             msg->text);
-    client->last_error = ESP_OK;
-    return ESP_OK;
-}
-
 static esp_err_t message_to_result(ws_client_t *client,
                                    const cloud_protocol_message_t *msg,
                                    ws_client_result_t *out)
@@ -397,8 +319,6 @@ static esp_err_t message_to_result(ws_client_t *client,
         copy_protocol_message(out, msg, WS_CLIENT_RESULT_EVENT);
         client->last_error = ESP_OK;
         return ESP_OK;
-    case CLOUD_PROTOCOL_MSG_AUDIO_CHUNK:
-        return recv_audio_binary(client, msg, out);
     case CLOUD_PROTOCOL_MSG_ERROR:
         copy_protocol_message(out, msg, WS_CLIENT_RESULT_CLOUD_ERROR);
         client->last_error = ESP_OK;

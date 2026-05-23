@@ -20,6 +20,16 @@ static bool expect_ok(const char *label, esp_err_t ret)
     return false;
 }
 
+static bool expect_err(const char *label, esp_err_t ret)
+{
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "%s: PASS err=%s", label, esp_err_to_name(ret));
+        return true;
+    }
+    ESP_LOGE(TAG, "%s: FAIL", label);
+    return false;
+}
+
 void test_run_cloud_protocol(void)
 {
     ESP_LOGW(TAG, "TEST_CLOUD_PROTOCOL: START");
@@ -126,14 +136,6 @@ void test_run_cloud_protocol(void)
                    cloud_protocol_parse_text(connect_ack, strlen(connect_ack), &msg)) && ok;
     ok = ok && msg.type == CLOUD_PROTOCOL_MSG_CONNECT_ACK && msg.accepted;
 
-    const char *audio_chunk =
-        "{\"type\":\"audio_chunk\",\"session_id\":\"sess_test\",\"turn_id\":\"turn_test\",\"kind\":\"tts\","
-        "\"text\":\"hello\",\"chunk_index\":1,\"audio_format\":\"pcm_s16le\",\"sample_rate\":16000,"
-        "\"channels\":1,\"bits_per_sample\":16,\"duration_ms\":100,\"bytes_len\":3200}";
-    ok = expect_ok("TEST_CLOUD_PROTOCOL_PARSE_AUDIO_CHUNK",
-                   cloud_protocol_parse_text(audio_chunk, strlen(audio_chunk), &msg)) && ok;
-    ok = ok && msg.type == CLOUD_PROTOCOL_MSG_AUDIO_CHUNK && msg.bytes_len == 3200;
-
     const char *asr_final =
         "{\"type\":\"event\",\"event\":\"asr_final\",\"session_id\":\"sess_test\","
         "\"turn_id\":\"turn_stream\",\"stream_id\":\"stream_test\",\"data\":{\"text\":\"hello\"}}";
@@ -153,6 +155,12 @@ void test_run_cloud_protocol(void)
     ok = ok && strcmp(msg.event, "reply_text") == 0;
     ok = ok && strcmp(msg.turn_id, "turn_stream") == 0;
     ok = ok && strcmp(msg.text, "cloud reply") == 0;
+
+    const char *audio_chunk =
+        "{\"type\":\"audio_chunk\",\"session_id\":\"sess_test\",\"turn_id\":\"turn_stream\","
+        "\"kind\":\"tts\",\"text\":\"legacy\",\"chunk_index\":1,\"bytes_len\":4}";
+    ok = expect_err("TEST_CLOUD_PROTOCOL_REJECT_AUDIO_CHUNK",
+                    cloud_protocol_parse_text(audio_chunk, strlen(audio_chunk), &msg)) && ok;
 
     if (ok) {
         ESP_LOGW(TAG, "TEST_CLOUD_PROTOCOL: PASS");

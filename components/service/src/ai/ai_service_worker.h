@@ -110,14 +110,6 @@ bool ai_service_worker_enabled(void);
 bool ai_service_can_submit_turn(ai_service_state_t *state, bool *session_open);
 bool ai_service_can_report_flow_error(void);
 void ai_service_drain_pending_sr_events(void);
-uint32_t ai_service_current_generation(void);
-bool ai_service_update_audio_chunk(uint32_t generation,
-                                   const char *session_id,
-                                   const char *turn_id,
-                                   bool require_turn,
-                                   const char *text,
-                                   size_t pcm_len);
-void ai_service_publish_audio_reply(void);
 
 void ai_service_worker_task(void *arg);
 void ai_service_rx_worker_task(void *arg);

@@ -18,7 +18,6 @@ extern "C" {
 #define CLOUD_PROTOCOL_CODE_MAX_LEN         48
 #define CLOUD_PROTOCOL_MESSAGE_MAX_LEN      128
 #define CLOUD_PROTOCOL_REASON_MAX_LEN       64
-#define CLOUD_PROTOCOL_KIND_MAX_LEN         32
 #define CLOUD_PROTOCOL_TEXT_MAX_LEN         256
 #define CLOUD_PROTOCOL_DATA_JSON_MAX_LEN    512
 
@@ -45,7 +44,6 @@ typedef enum {
     CLOUD_PROTOCOL_MSG_CONNECT_ACK,
     CLOUD_PROTOCOL_MSG_HELLO_ACK,
     CLOUD_PROTOCOL_MSG_EVENT,
-    CLOUD_PROTOCOL_MSG_AUDIO_CHUNK,
     CLOUD_PROTOCOL_MSG_ERROR,
     CLOUD_PROTOCOL_MSG_DISCONNECT,
 } cloud_protocol_message_type_t;
@@ -69,10 +67,7 @@ typedef struct {
     char reason[CLOUD_PROTOCOL_REASON_MAX_LEN];
     char data_json[CLOUD_PROTOCOL_DATA_JSON_MAX_LEN];
 
-    char kind[CLOUD_PROTOCOL_KIND_MAX_LEN];
     char text[CLOUD_PROTOCOL_TEXT_MAX_LEN];
-    int32_t chunk_index;
-    uint32_t duration_ms;
     size_t bytes_len;
 
     cloud_audio_stream_config_t input_audio_config;
@@ -149,7 +144,7 @@ esp_err_t cloud_protocol_build_end(char *buf,
                                    const char *trace_id,
                                    size_t *out_len);
 
-/* 解析 Cloud 下行 JSON text；audio_chunk 的 binary PCM 由上层按 bytes_len 再读取。 */
+/* 解析 Cloud 下行 JSON text；TTS 音频主路径为独立 binary PCM 帧。 */
 esp_err_t cloud_protocol_parse_text(const char *json, size_t len, cloud_protocol_message_t *out);
 
 #ifdef __cplusplus

@@ -240,6 +240,9 @@ static bool test_disconnect_and_watchdog_stop_playback(void)
     ws_client_config_init_defaults(&config);
     config.uri = "ws://test.local";
     config.device_id = "device_protocol";
+    config.send_json_buffer_size = 256;
+    config.recv_json_buffer_size = 256;
+    config.pcm_buffer_size = 64;
     ok = expect_true("TEST_AI_SERVICE_PROTOCOL_WATCHDOG_CLIENT_CREATE",
                      ws_client_create(&client, &config) == ESP_OK) && ok;
     ai_service_test_attach_client(client);
