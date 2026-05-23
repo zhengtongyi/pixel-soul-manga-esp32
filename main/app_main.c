@@ -52,8 +52,18 @@ void app_main(void)
     return;
 #endif
 
+#if TEST_WS_CLIENT_CONTRACT_ENABLED
+    test_run_ws_client_contract();
+    return;
+#endif
+
 #if TEST_AI_SERVICE_SMOKE_ENABLED
     test_run_ai_service_smoke();
+    return;
+#endif
+
+#if TEST_AI_SERVICE_PROTOCOL_ENABLED
+    test_run_ai_service_protocol();
     return;
 #endif
 

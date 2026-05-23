@@ -44,6 +44,16 @@ void test_run_cloud_protocol(void)
                                                 "trace_connect",
                                                 &len)) && ok;
     ok = ok && strstr(buf, "\"type\":\"connect\"") != NULL;
+    ok = ok && strstr(buf, "\"input_audio_config\"") != NULL;
+    ok = ok && strstr(buf, "\"output_audio_config\"") != NULL;
+    ok = ok && strstr(buf, "\"device_id\":\"device_test\"") != NULL;
+    ok = ok && strstr(buf, "\"trace_id\":\"trace_connect\"") != NULL;
+    ok = ok && strstr(buf, "\"format\":\"pcm_s16le\"") != NULL;
+    ok = ok && strstr(buf, "\"sample_rate\":16000") != NULL;
+    ok = ok && strstr(buf, "\"channels\":1") != NULL;
+    ok = ok && strstr(buf, "\"bits_per_sample\":16") != NULL;
+    ok = ok && strstr(buf, "\"gain_db\":6") != NULL;
+    ok = ok && strstr(buf, "\"agent_session_key\"") == NULL;
 
     ok = expect_ok("TEST_CLOUD_PROTOCOL_BUILD_HELLO",
                    cloud_protocol_build_hello(buf,

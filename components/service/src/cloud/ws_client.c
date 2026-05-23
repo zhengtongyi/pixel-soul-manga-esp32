@@ -27,6 +27,12 @@ struct ws_client {
     char *recv_json_buffer;
     uint8_t *pcm_buffer;
     SemaphoreHandle_t send_lock;
+#ifdef WS_CLIENT_TEST_HOOKS
+    bool test_open;
+    const ws_client_test_frame_t *test_frames;
+    size_t test_frame_count;
+    size_t test_frame_index;
+#endif
 };
 
 static bool is_non_empty(const char *value)
@@ -208,6 +214,49 @@ static esp_err_t recv_next_frame(ws_client_t *client,
 {
     esp_err_t ret;
 
+#ifdef WS_CLIENT_TEST_HOOKS
+    if (client->test_open) {
+        (void)timeout_ms;
+        memset(frame, 0, sizeof(*frame));
+        if (client->test_frame_index >= client->test_frame_count) {
+            return fill_transport_result(client, out, ESP_ERR_TIMEOUT);
+        }
+
+        const ws_client_test_frame_t *test_frame = &client->test_frames[client->test_frame_index++];
+        if (test_frame->type == WS_CLIENT_TEST_FRAME_TIMEOUT) {
+            return fill_transport_result(client, out, ESP_ERR_TIMEOUT);
+        }
+        if (test_frame->type == WS_CLIENT_TEST_FRAME_TRANSPORT_ERROR) {
+            return fill_transport_result(client,
+                                         out,
+                                         test_frame->error == ESP_OK ? ESP_FAIL : test_frame->error);
+        }
+        if (test_frame->type == WS_CLIENT_TEST_FRAME_CLOSE) {
+            frame->type = CLOUD_TRANSPORT_FRAME_CLOSE;
+            return ESP_OK;
+        }
+        if (test_frame->type == WS_CLIENT_TEST_FRAME_UNSUPPORTED) {
+            frame->type = CLOUD_TRANSPORT_FRAME_NONE;
+            frame->payload_len = test_frame->len;
+            frame->bytes_read = test_frame->len;
+            return ESP_OK;
+        }
+        if (test_frame->data == NULL || test_frame->len == 0) {
+            return fill_protocol_error(client, out, ESP_ERR_INVALID_ARG);
+        }
+        if (test_frame->len > client->pcm_buffer_size) {
+            return fill_transport_result(client, out, ESP_ERR_INVALID_SIZE);
+        }
+
+        memcpy(client->pcm_buffer, test_frame->data, test_frame->len);
+        frame->type = test_frame->type == WS_CLIENT_TEST_FRAME_TEXT ?
+            CLOUD_TRANSPORT_FRAME_TEXT : CLOUD_TRANSPORT_FRAME_BINARY;
+        frame->payload_len = test_frame->len;
+        frame->bytes_read = test_frame->len;
+        return ESP_OK;
+    }
+#endif
+
     /* 先按最大 PCM buffer 接完整 frame，再按 text/binary 分发，避免独立 PCM 被误判协议错。 */
     ret = cloud_transport_recv(client->transport,
                                frame,
@@ -275,11 +324,21 @@ static esp_err_t recv_audio_binary(ws_client_t *client,
         return fill_protocol_error(client, out, ESP_ERR_INVALID_SIZE);
     }
 
-    ret = cloud_transport_recv(client->transport,
-                               &frame,
-                               client->pcm_buffer,
-                               client->pcm_buffer_size,
-                               client->io_timeout_ms);
+#ifdef WS_CLIENT_TEST_HOOKS
+    if (client->test_open) {
+        ret = recv_next_frame(client, &frame, out, client->io_timeout_ms);
+        if (ret == ESP_OK && out->type == WS_CLIENT_RESULT_TIMEOUT) {
+            return fill_protocol_error(client, out, ESP_ERR_TIMEOUT);
+        }
+    } else
+#endif
+    {
+        ret = cloud_transport_recv(client->transport,
+                                   &frame,
+                                   client->pcm_buffer,
+                                   client->pcm_buffer_size,
+                                   client->io_timeout_ms);
+    }
     if (ret != ESP_OK) {
         if (ret == ESP_ERR_INVALID_SIZE) {
             ESP_LOGE(TAG,
@@ -293,6 +352,9 @@ static esp_err_t recv_audio_binary(ws_client_t *client,
             return fill_protocol_error(client, out, ESP_ERR_TIMEOUT);
         }
         return fill_transport_result(client, out, ret);
+    }
+    if (out->type != WS_CLIENT_RESULT_NONE) {
+        return ESP_OK;
     }
     if (frame.type == CLOUD_TRANSPORT_FRAME_CLOSE) {
         ws_client_enter_closed(client, ESP_ERR_INVALID_STATE);
@@ -878,6 +940,11 @@ esp_err_t ws_client_recv_next_timeout(ws_client_t *client, ws_client_result_t *o
         return ESP_ERR_INVALID_ARG;
     }
     result_init(out);
+#ifdef WS_CLIENT_TEST_HOOKS
+    if (client->test_open && client->state == WS_CLIENT_STATE_CONNECTED) {
+        return ws_client_recv_message_timeout(client, out, timeout_ms);
+    }
+#endif
     ret = require_connected(client);
     if (ret != ESP_OK) {
         return ret;
@@ -900,3 +967,28 @@ esp_err_t ws_client_get_last_error(const ws_client_t *client)
     }
     return client->last_error;
 }
+
+#ifdef WS_CLIENT_TEST_HOOKS
+esp_err_t ws_client_test_open(ws_client_t *client)
+{
+    if (client == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    client->test_open = true;
+    client->state = WS_CLIENT_STATE_CONNECTED;
+    client->last_error = ESP_OK;
+    return ESP_OK;
+}
+
+void ws_client_test_set_frames(ws_client_t *client,
+                               const ws_client_test_frame_t *frames,
+                               size_t frame_count)
+{
+    if (client == NULL) {
+        return;
+    }
+    client->test_frames = frames;
+    client->test_frame_count = frame_count;
+    client->test_frame_index = 0;
+}
+#endif

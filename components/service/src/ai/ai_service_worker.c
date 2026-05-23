@@ -1,5 +1,9 @@
 #include "ai_service_worker.h"
 
+#ifdef AI_SERVICE_TEST_HOOKS
+#include "ai_service_test.h"
+#endif
+
 #include "audio_service.h"
 #include "esp_log.h"
 #include "network_service.h"
@@ -16,6 +20,9 @@
 
 static const char *TAG = "ai_service_worker";
 static audio_output_token_t s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
+#ifdef AI_SERVICE_TEST_HOOKS
+static ai_service_test_playback_stats_t s_test_playback;
+#endif
 
 static esp_err_t consume_pending_control(void);
 static esp_err_t handle_cancel(void);
@@ -69,6 +76,12 @@ static void stop_audio_playback_best_effort(void)
         return;
     }
 
+#ifdef AI_SERVICE_TEST_HOOKS
+    s_test_playback.stop_count++;
+    s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
+    return;
+#endif
+
     esp_err_t ret = audio_service_stop_output(&s_playback_token);
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) {
         ESP_LOGW(TAG, "stop playback failed: %s", esp_err_to_name(ret));
@@ -96,6 +109,12 @@ static esp_err_t write_playback_pcm(const uint8_t *pcm, size_t pcm_len)
     if (pcm == NULL || pcm_len == 0) {
         return ESP_OK;
     }
+
+#ifdef AI_SERVICE_TEST_HOOKS
+    s_test_playback.write_count++;
+    s_test_playback.written_bytes += pcm_len;
+    return ESP_OK;
+#endif
 
     /* 播放长 TTS 时分片写入，片间消费取消/结束命令，避免 BOOT 退出被整段音频阻塞。 */
     while (offset < pcm_len) {
@@ -252,6 +271,13 @@ static esp_err_t ensure_stream_playback_started(const ws_client_result_t *result
     }
 
     fill_playback_config(&playback_config, &result->audio_config);
+#ifdef AI_SERVICE_TEST_HOOKS
+    s_playback_token = 1U;
+    s_test_playback.start_count++;
+    s_test_playback.last_config = playback_config;
+    return ESP_OK;
+#endif
+
     esp_err_t ret = audio_service_start_output(&playback_config, &s_playback_token);
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "start stream playback failed: %s", esp_err_to_name(ret));
@@ -1477,3 +1503,82 @@ void ai_service_rx_worker_task(void *arg)
         }
     }
 }
+
+#ifdef AI_SERVICE_TEST_HOOKS
+static void ai_service_test_ensure_lock(void)
+{
+    if (s_ai.lock == NULL) {
+        s_ai.lock = xSemaphoreCreateMutex();
+    }
+}
+
+void ai_service_test_reset_runtime(void)
+{
+    if (s_ai.queue != NULL) {
+        vQueueDelete(s_ai.queue);
+        s_ai.queue = NULL;
+    }
+    if (s_ai.lock != NULL) {
+        vSemaphoreDelete(s_ai.lock);
+        s_ai.lock = NULL;
+    }
+
+    memset(&s_ai, 0, sizeof(s_ai));
+    memset(&s_test_playback, 0, sizeof(s_test_playback));
+    s_playback_token = AUDIO_SERVICE_TOKEN_NONE;
+    ai_service_test_ensure_lock();
+    s_ai.initialized = true;
+    s_ai.run_enabled = true;
+    s_ai.recv_watchdog_timeout_ms = AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS;
+    s_ai.snapshot.state = AI_SERVICE_STATE_IDLE;
+    s_ai.snapshot.last_error = ESP_OK;
+}
+
+void ai_service_test_prepare_active_turn(const char *session_id, const char *turn_id)
+{
+    ai_service_test_ensure_lock();
+
+    ai_service_lock();
+    s_ai.generation = 1;
+    s_ai.snapshot.session_open = true;
+    s_ai.snapshot.state = AI_SERVICE_STATE_LISTENING;
+    s_ai.snapshot.last_error = ESP_OK;
+    s_ai.snapshot.reply_pcm_len = 0;
+    ai_service_copy_text(s_ai.snapshot.session_id,
+                         sizeof(s_ai.snapshot.session_id),
+                         session_id);
+    ai_service_copy_text(s_ai.snapshot.turn_id,
+                         sizeof(s_ai.snapshot.turn_id),
+                         turn_id);
+    ai_service_copy_text(s_ai.snapshot.last_message,
+                         sizeof(s_ai.snapshot.last_message),
+                         "Listening...");
+    ai_service_unlock();
+}
+
+void ai_service_test_attach_client(ws_client_t *client)
+{
+    s_ai.client = client;
+}
+
+esp_err_t ai_service_test_apply_cloud_result(const ws_client_result_t *result)
+{
+    if (result == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return process_cloud_result(result);
+}
+
+void ai_service_test_trigger_recv_watchdog(void)
+{
+    handle_recv_watchdog_timeout();
+}
+
+void ai_service_test_get_playback_stats(ai_service_test_playback_stats_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+    *out = s_test_playback;
+}
+#endif

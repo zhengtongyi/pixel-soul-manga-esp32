@@ -145,6 +145,29 @@ esp_err_t ws_client_recv_next_timeout(ws_client_t *client, ws_client_result_t *o
 ws_client_state_t ws_client_get_state(const ws_client_t *client);
 esp_err_t ws_client_get_last_error(const ws_client_t *client);
 
+#ifdef WS_CLIENT_TEST_HOOKS
+typedef enum {
+    WS_CLIENT_TEST_FRAME_TEXT = 0,
+    WS_CLIENT_TEST_FRAME_BINARY,
+    WS_CLIENT_TEST_FRAME_CLOSE,
+    WS_CLIENT_TEST_FRAME_TIMEOUT,
+    WS_CLIENT_TEST_FRAME_TRANSPORT_ERROR,
+    WS_CLIENT_TEST_FRAME_UNSUPPORTED,
+} ws_client_test_frame_type_t;
+
+typedef struct {
+    ws_client_test_frame_type_t type;
+    const void *data;
+    size_t len;
+    esp_err_t error;
+} ws_client_test_frame_t;
+
+esp_err_t ws_client_test_open(ws_client_t *client);
+void ws_client_test_set_frames(ws_client_t *client,
+                               const ws_client_test_frame_t *frames,
+                               size_t frame_count);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
