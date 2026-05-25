@@ -14,12 +14,19 @@
 #define CLOUD_TRANSPORT_PATH_MAX_LEN 128
 #define CLOUD_TRANSPORT_DEFAULT_PORT 80
 #define CLOUD_TRANSPORT_SEND_CHUNK_SIZE 4096U
+#define CLOUD_TRANSPORT_PAYLOAD_READ_TIMEOUT_MS 5000U
 
 typedef struct {
     char host[CLOUD_TRANSPORT_HOST_MAX_LEN];
     char path[CLOUD_TRANSPORT_PATH_MAX_LEN];
     int port;
 } cloud_transport_uri_t;
+
+typedef struct {
+    int read_ret;
+    size_t payload_len;
+    cloud_transport_frame_type_t type;
+} cloud_transport_read_head_t;
 
 struct cloud_transport {
     esp_transport_handle_t tcp;
@@ -219,6 +226,87 @@ static uint32_t remaining_timeout_ms(int64_t deadline_ms)
     }
 
     return (uint32_t)(deadline_ms - now_ms);
+}
+
+static esp_err_t validate_recv_args(cloud_transport_t *transport,
+                                    const cloud_transport_frame_t *frame,
+                                    const void *buffer,
+                                    size_t buffer_size)
+{
+    if (frame == NULL || buffer == NULL || buffer_size == 0 || buffer_size > (size_t)INT_MAX) {
+        if (transport != NULL) {
+            transport->last_error = ESP_ERR_INVALID_ARG;
+        }
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!transport_ready(transport)) {
+        if (transport != NULL) {
+            transport->last_error = ESP_ERR_INVALID_STATE;
+        }
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    return ESP_OK;
+}
+
+static esp_err_t read_frame_head(cloud_transport_t *transport,
+                                 void *buffer,
+                                 size_t buffer_size,
+                                 uint32_t timeout_ms,
+                                 cloud_transport_read_head_t *head)
+{
+    int payload_len;
+    ws_transport_opcodes_t opcode;
+
+    memset(head, 0, sizeof(*head));
+    head->read_ret = esp_transport_read(transport->ws, (char *)buffer, (int)buffer_size, (int)timeout_ms);
+    opcode = esp_transport_ws_get_read_opcode(transport->ws);
+    payload_len = esp_transport_ws_get_read_payload_len(transport->ws);
+
+    head->type = type_from_opcode(opcode);
+    head->payload_len = payload_len > 0 ? (size_t)payload_len : 0U;
+    return ESP_OK;
+}
+
+static void fill_frame_metadata(cloud_transport_frame_t *frame, const cloud_transport_read_head_t *head)
+{
+    frame->type = head->type;
+    frame->payload_len = head->payload_len;
+    frame->bytes_read = head->read_ret > 0 ? (size_t)head->read_ret : 0U;
+    if (frame->payload_len < frame->bytes_read) {
+        frame->payload_len = frame->bytes_read;
+    }
+}
+
+static esp_err_t handle_recv_control_frame(cloud_transport_t *transport,
+                                           const cloud_transport_read_head_t *head,
+                                           const cloud_transport_frame_t *frame,
+                                           bool *handled)
+{
+    *handled = true;
+
+    if (head->type == CLOUD_TRANSPORT_FRAME_NONE) {
+        if (head->read_ret == 0) {
+            return ESP_ERR_TIMEOUT;
+        }
+        cloud_transport_enter_error(transport, ESP_ERR_NOT_SUPPORTED);
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    if (frame->type == CLOUD_TRANSPORT_FRAME_CLOSE) {
+        cloud_transport_enter_closed(transport, ESP_OK);
+        return ESP_OK;
+    }
+
+    if (head->read_ret == 0 && frame->payload_len == 0) {
+        return ESP_OK;
+    }
+    if (head->read_ret == 0) {
+        return ESP_ERR_TIMEOUT;
+    }
+
+    *handled = false;
+    return ESP_OK;
 }
 
 static esp_err_t read_remaining_payload(cloud_transport_t *transport,
@@ -496,62 +584,30 @@ esp_err_t cloud_transport_recv(cloud_transport_t *transport,
                                size_t buffer_size,
                                uint32_t timeout_ms)
 {
-    int read_ret;
-    int payload_len;
-    int64_t deadline_ms;
-    ws_transport_opcodes_t opcode;
-    cloud_transport_frame_type_t type;
+    cloud_transport_read_head_t head;
+    bool handled = false;
+    esp_err_t ret;
 
-    if (frame == NULL || buffer == NULL || buffer_size == 0 || buffer_size > (size_t)INT_MAX) {
-        if (transport != NULL) {
-            transport->last_error = ESP_ERR_INVALID_ARG;
-        }
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (!transport_ready(transport)) {
-        if (transport != NULL) {
-            transport->last_error = ESP_ERR_INVALID_STATE;
-        }
-        return ESP_ERR_INVALID_STATE;
+    ret = validate_recv_args(transport, frame, buffer, buffer_size);
+    if (ret != ESP_OK) {
+        return ret;
     }
 
     memset(frame, 0, sizeof(*frame));
 
-    deadline_ms = esp_timer_get_time() / 1000 + timeout_ms;
-    read_ret = esp_transport_read(transport->ws, (char *)buffer, (int)buffer_size, (int)timeout_ms);
-    opcode = esp_transport_ws_get_read_opcode(transport->ws);
-    type = type_from_opcode(opcode);
-    payload_len = esp_transport_ws_get_read_payload_len(transport->ws);
-
-    if (read_ret < 0) {
-        return map_read_error(transport, read_ret);
+    ret = read_frame_head(transport, buffer, buffer_size, timeout_ms, &head);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    if (head.read_ret < 0) {
+        return map_read_error(transport, head.read_ret);
     }
 
-    if (type == CLOUD_TRANSPORT_FRAME_NONE) {
-        if (read_ret == 0) {
-            return ESP_ERR_TIMEOUT;
-        }
-        cloud_transport_enter_error(transport, ESP_ERR_NOT_SUPPORTED);
-        return ESP_ERR_NOT_SUPPORTED;
-    }
+    fill_frame_metadata(frame, &head);
 
-    frame->type = type;
-    frame->payload_len = payload_len > 0 ? (size_t)payload_len : 0U;
-    frame->bytes_read = read_ret > 0 ? (size_t)read_ret : 0U;
-    if (frame->payload_len < frame->bytes_read) {
-        frame->payload_len = frame->bytes_read;
-    }
-
-    if (type == CLOUD_TRANSPORT_FRAME_CLOSE) {
-        cloud_transport_enter_closed(transport, ESP_OK);
-        return ESP_OK;
-    }
-
-    if (read_ret == 0 && frame->payload_len == 0) {
-        return ESP_OK;
-    }
-    if (read_ret == 0) {
-        return ESP_ERR_TIMEOUT;
+    ret = handle_recv_control_frame(transport, &head, frame, &handled);
+    if (handled) {
+        return ret;
     }
 
     if (frame->payload_len > buffer_size) {
@@ -561,7 +617,7 @@ esp_err_t cloud_transport_recv(cloud_transport_t *transport,
 
     return read_remaining_payload(transport,
                                   (uint8_t *)buffer,
-                                  (size_t)read_ret,
-                                  deadline_ms,
+                                  (size_t)head.read_ret,
+                                  esp_timer_get_time() / 1000 + CLOUD_TRANSPORT_PAYLOAD_READ_TIMEOUT_MS,
                                   frame);
 }

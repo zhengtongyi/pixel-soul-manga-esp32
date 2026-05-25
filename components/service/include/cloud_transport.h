@@ -66,6 +66,7 @@ esp_err_t cloud_transport_send_binary(cloud_transport_t *transport,
 
 /*
  * 接收一整个 WebSocket payload。
+ * timeout_ms 只限制等待下一帧起始的时间；一旦当前 frame 已开始，payload 补读使用 transport 内部超时策略。
  * 返回语义：
  * - ESP_OK：frame 已填充；close frame 会进入 CLOSED 状态。
  * - ESP_ERR_TIMEOUT：本次等待没有完整可用帧，连接仍保持 CONNECTED。

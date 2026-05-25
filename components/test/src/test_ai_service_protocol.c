@@ -63,6 +63,31 @@ static ws_client_result_t make_event(const char *event,
     return result;
 }
 
+static ws_client_result_t make_cloud_error(const char *code,
+                                           const char *message,
+                                           const char *session_id,
+                                           const char *turn_id)
+{
+    ws_client_result_t result = {
+        .type = WS_CLIENT_RESULT_CLOUD_ERROR,
+        .error = ESP_OK,
+    };
+
+    if (code != NULL) {
+        copy_text(result.code, sizeof(result.code), code);
+    }
+    if (message != NULL) {
+        copy_text(result.message, sizeof(result.message), message);
+    }
+    if (session_id != NULL) {
+        copy_text(result.session_id, sizeof(result.session_id), session_id);
+    }
+    if (turn_id != NULL) {
+        copy_text(result.turn_id, sizeof(result.turn_id), turn_id);
+    }
+    return result;
+}
+
 static ws_client_result_t make_stream_data(const uint8_t *pcm, size_t pcm_len)
 {
     ws_client_result_t result = {
@@ -207,6 +232,32 @@ static bool test_turn_cancelled_stops_playback_and_clears_turn(void)
                        snap.turn_id[0] == '\0');
 }
 
+static bool test_provider_error_keeps_session_listening(void)
+{
+    ai_service_snapshot_t snap;
+
+    ai_service_test_reset_runtime();
+    ai_service_test_prepare_active_turn("sess_test", "turn_test");
+
+    ws_client_result_t error = make_cloud_error("agent_failed",
+                                                "Agent failed",
+                                                "sess_test",
+                                                "turn_test");
+    esp_err_t ret = ai_service_test_apply_cloud_result(&error);
+    ai_service_get_snapshot(&snap);
+
+    bool ok = true;
+    ok = expect_true("TEST_AI_SERVICE_PROTOCOL_PROVIDER_ERROR_RET",
+                     ret == ESP_OK) && ok;
+    ok = expect_true("TEST_AI_SERVICE_PROTOCOL_PROVIDER_ERROR_SESSION",
+                     snap.session_open &&
+                     snap.state == AI_SERVICE_STATE_LISTENING &&
+                     snap.turn_id[0] == '\0') && ok;
+    ok = expect_true("TEST_AI_SERVICE_PROTOCOL_PROVIDER_ERROR_MESSAGE",
+                     strcmp(snap.last_message, "AI Error") != 0) && ok;
+    return ok;
+}
+
 static bool test_disconnect_and_watchdog_stop_playback(void)
 {
     static const uint8_t pcm[] = {0x01, 0x02};
@@ -258,6 +309,19 @@ static bool test_disconnect_and_watchdog_stop_playback(void)
     return ok;
 }
 
+static bool test_wake_warmup_timeout_is_longer_than_recv_watchdog(void)
+{
+    bool ok = true;
+
+    ok = expect_true("TEST_AI_SERVICE_PROTOCOL_RECV_WATCHDOG_DEFAULT",
+                     AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS == 15000U) && ok;
+    ok = expect_true("TEST_AI_SERVICE_PROTOCOL_WAKE_WARMUP_TIMEOUT",
+                     AI_SERVICE_WAKE_WARMUP_TIMEOUT_MS == 45000U) && ok;
+    ok = expect_true("TEST_AI_SERVICE_PROTOCOL_WAKE_WARMUP_LIMIT",
+                     AI_SERVICE_WAKE_WARMUP_TIMEOUT_MS <= AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS) && ok;
+    return ok;
+}
+
 void test_run_ai_service_protocol(void)
 {
     ESP_LOGW(TAG, "TEST_AI_SERVICE_PROTOCOL: START");
@@ -268,7 +332,9 @@ void test_run_ai_service_protocol(void)
     ok = test_continuous_stream_starts_once_and_stops_on_turn_done() && ok;
     ok = test_stream_data_without_session_is_ignored() && ok;
     ok = test_turn_cancelled_stops_playback_and_clears_turn() && ok;
+    ok = test_provider_error_keeps_session_listening() && ok;
     ok = test_disconnect_and_watchdog_stop_playback() && ok;
+    ok = test_wake_warmup_timeout_is_longer_than_recv_watchdog() && ok;
 
     if (ok) {
         ESP_LOGW(TAG, "TEST_AI_SERVICE_PROTOCOL: PASS");

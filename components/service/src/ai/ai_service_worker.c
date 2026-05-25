@@ -248,6 +248,44 @@ static bool recover_cloud_busy(const ws_client_result_t *result)
     return true;
 }
 
+static bool is_recoverable_cloud_error(const ws_client_result_t *result)
+{
+    return strcmp(result->code, "asr_failed") == 0 ||
+           strcmp(result->code, "agent_failed") == 0 ||
+           strcmp(result->code, "tts_failed") == 0 ||
+           strcmp(result->code, "audio_normalize_failed") == 0;
+}
+
+static bool recover_cloud_turn_error(const ws_client_result_t *result)
+{
+    if (!is_recoverable_cloud_error(result)) {
+        return false;
+    }
+    if (!session_matches_required(result)) {
+        return false;
+    }
+    if (result->turn_id[0] != '\0' && !turn_matches_required(result)) {
+        return false;
+    }
+
+    ESP_LOGW(TAG,
+             "recoverable cloud error code=%s session=%s turn=%s message=%s",
+             result->code,
+             result->session_id,
+             result->turn_id,
+             result->message);
+    stop_audio_playback_best_effort();
+    ai_service_begin_cancel();
+    ai_service_clear_turn_reply();
+    ai_service_drain_pending_sr_events();
+    ai_service_set_state(AI_SERVICE_STATE_LISTENING,
+                         true,
+                         ESP_OK,
+                         result->message[0] != '\0' ? result->message : "AI Failed",
+                         AI_SERVICE_EVENT_LISTENING);
+    return true;
+}
+
 static void map_cloud_error(const ws_client_result_t *result)
 {
     ai_service_set_error("AI Error", result->error == ESP_OK ? ESP_FAIL : result->error);
@@ -588,6 +626,9 @@ static esp_err_t wait_for_hello_ack(uint32_t generation)
             if (recover_cloud_busy(&result)) {
                 return ESP_OK;
             }
+            if (recover_cloud_turn_error(&result)) {
+                return ESP_OK;
+            }
             map_cloud_error(&result);
             return ESP_FAIL;
         default:
@@ -610,7 +651,7 @@ static bool session_event_matches_optional(const ws_client_result_t *result, con
 
 static esp_err_t wait_for_hello_warmup(uint32_t generation)
 {
-    int64_t deadline = ai_service_now_ms() + (int64_t)s_ai.recv_watchdog_timeout_ms;
+    int64_t deadline = ai_service_now_ms() + (int64_t)AI_SERVICE_WAKE_WARMUP_TIMEOUT_MS;
     bool hello_ack_seen = false;
 
     (void)generation;
@@ -659,6 +700,9 @@ static esp_err_t wait_for_hello_warmup(uint32_t generation)
             break;
         case WS_CLIENT_RESULT_CLOUD_ERROR:
             if (recover_cloud_busy(&result)) {
+                return ESP_OK;
+            }
+            if (recover_cloud_turn_error(&result)) {
                 return ESP_OK;
             }
             map_cloud_error(&result);
@@ -1176,6 +1220,9 @@ static esp_err_t process_cloud_result(const ws_client_result_t *result)
 
     case WS_CLIENT_RESULT_CLOUD_ERROR:
         if (recover_cloud_busy(result)) {
+            return ESP_OK;
+        }
+        if (recover_cloud_turn_error(result)) {
             return ESP_OK;
         }
         map_cloud_error(result);
