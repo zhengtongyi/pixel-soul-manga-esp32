@@ -1,6 +1,5 @@
 #include "app_data_flow.h"
 
-#include "app_nav_flow.h"
 #include "app_page_manager.h"
 #include "app_ui.h"
 #include "ai_service.h"
@@ -246,7 +245,7 @@ void app_data_flow_refresh_runtime_status(void)
 {
     project_service_snapshots();
     if (app_page_manager_get_current_page() == APP_PAGE_INFO) {
-        app_nav_flow_refresh_data_bound_page();
+        app_page_manager_refresh_data_bound_page();
     }
 }
 
@@ -261,13 +260,13 @@ void app_data_flow_handle_event(app_event_type_t type)
     switch (type) {
     case APP_EVENT_SENSOR_UPDATED:
         project_service_snapshots();
-        app_nav_flow_refresh_data_bound_page();
+        app_page_manager_refresh_data_bound_page();
         break;
 
     case APP_EVENT_TIME_UPDATED:
         project_service_snapshots();
         app_ui_refresh_status_bar(app_page_manager_get_current_page());
-        app_nav_flow_refresh_data_bound_page();
+        app_page_manager_refresh_data_bound_page();
         break;
 
     case APP_EVENT_NETWORK_UPDATED: {
@@ -283,7 +282,7 @@ void app_data_flow_handle_event(app_event_type_t type)
 
         project_service_snapshots();
         app_ui_refresh_status_bar(app_page_manager_get_current_page());
-        app_nav_flow_refresh_data_bound_page();
+        app_page_manager_refresh_data_bound_page();
         break;
     }
 

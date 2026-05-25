@@ -85,15 +85,10 @@ const char *app_event_type_to_str(app_event_type_t type)
     case APP_EVENT_AI_ACTIVATE:
         return "APP_EVENT_AI_ACTIVATE";
 
-    case APP_EVENT_PAGE_CHANGED:
-        return "APP_EVENT_PAGE_CHANGED";
-
     case APP_EVENT_AI_IDLE:
         return "APP_EVENT_AI_IDLE";
     case APP_EVENT_AI_LISTENING:
         return "APP_EVENT_AI_LISTENING";
-    case APP_EVENT_AI_UPLOADING:
-        return "APP_EVENT_AI_UPLOADING";
     case APP_EVENT_AI_THINKING:
         return "APP_EVENT_AI_THINKING";
     case APP_EVENT_AI_SPEAKING:
@@ -104,29 +99,13 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "APP_EVENT_AI_DONE";
     case APP_EVENT_AI_ERROR:
         return "APP_EVENT_AI_ERROR";
-    case APP_EVENT_AI_WAKE_WORD:
-        return "APP_EVENT_AI_WAKE_WORD";
-    case APP_EVENT_AI_SPEECH_START:
-        return "APP_EVENT_AI_SPEECH_START";
-    case APP_EVENT_AI_SPEECH_END:
-        return "APP_EVENT_AI_SPEECH_END";
     case APP_EVENT_AI_INTERRUPT:
         return "APP_EVENT_AI_INTERRUPT";
-    case APP_EVENT_AI_SR_TIMEOUT:
-        return "APP_EVENT_AI_SR_TIMEOUT";
-    case APP_EVENT_AI_SR_ERROR:
-        return "APP_EVENT_AI_SR_ERROR";
 
-    case APP_EVENT_AUDIO_PLAY_DONE:
-        return "APP_EVENT_AUDIO_PLAY_DONE";
     case APP_EVENT_SENSOR_UPDATED:
         return "APP_EVENT_SENSOR_UPDATED";
     case APP_EVENT_TIME_UPDATED:
         return "APP_EVENT_TIME_UPDATED";
-    case APP_EVENT_NETWORK_CONNECTED:
-        return "APP_EVENT_NETWORK_CONNECTED";
-    case APP_EVENT_NETWORK_DISCONNECTED:
-        return "APP_EVENT_NETWORK_DISCONNECTED";
     case APP_EVENT_NETWORK_UPDATED:
         return "APP_EVENT_NETWORK_UPDATED";
 

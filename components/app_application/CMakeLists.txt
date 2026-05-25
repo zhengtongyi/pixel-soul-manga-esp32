@@ -8,7 +8,6 @@ idf_component_register(
         "src/app_flow/app_data_flow.c"
         "src/app_flow/app_game_flow.c"
         "src/app_flow/app_input_policy.c"
-        "src/app_flow/app_nav_flow.c"
         "src/app_ui/app_ui.c"
         "src/app_ui/app_ui_common.c"
         "src/app_ui/app_footer_bar.c"

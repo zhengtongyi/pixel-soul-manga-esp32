@@ -64,6 +64,13 @@ void app_page_manager_refresh(void)
     app_ui_show_page(s_current_page);
 }
 
+void app_page_manager_refresh_data_bound_page(void)
+{
+    if (s_current_page == APP_PAGE_HOME || s_current_page == APP_PAGE_INFO) {
+        app_page_manager_refresh();
+    }
+}
+
 app_page_t app_page_manager_get_current_page(void)
 {
     return s_current_page;

@@ -6,7 +6,6 @@
 #include "app_data_flow.h"
 #include "app_game_flow.h"
 #include "app_input_policy.h"
-#include "app_nav_flow.h"
 #include "app_page_manager.h"
 #include "app_ui.h"
 #include "display_service.h"
@@ -165,11 +164,11 @@ static void dispatch_event(const app_event_t *event)
         break;
 
     case APP_EVENT_NAV_NEXT_PAGE:
-        app_nav_flow_next_page();
+        app_page_manager_next_page();
         break;
 
     case APP_EVENT_NAV_HOME:
-        app_nav_flow_go_home();
+        app_page_manager_go_home();
         break;
 
     case APP_EVENT_AI_ACTIVATE:

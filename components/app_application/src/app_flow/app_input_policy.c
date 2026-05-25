@@ -1,7 +1,7 @@
 #include "app_input_policy.h"
 
 #include "app_ai_flow.h"
-#include "app_nav_flow.h"
+#include "app_game_flow.h"
 #include "app_page_manager.h"
 #include "app_types.h"
 #include "esp_log.h"
@@ -35,7 +35,7 @@ static void handle_key_button(button_action_t action)
         return;
     }
 
-    app_nav_flow_handle_key_button(action);
+    app_game_flow_handle_key_button(action);
 }
 
 static void handle_boot_button(button_action_t action)
@@ -43,11 +43,11 @@ static void handle_boot_button(button_action_t action)
     /* BOOT 只负责页面导航和 AI 会话开关。 */
     switch (action) {
     case BUTTON_ACTION_SINGLE_CLICK:
-        app_nav_flow_next_page();
+        app_page_manager_next_page();
         break;
 
     case BUTTON_ACTION_DOUBLE_CLICK:
-        app_nav_flow_go_home();
+        app_page_manager_go_home();
         break;
 
     case BUTTON_ACTION_LONG_PRESS:
