@@ -88,7 +88,7 @@ void test_run_ai_service_smoke(void)
     ai_service_config_init_defaults(&config);
     config.cloud_uri = TEST_AI_SERVICE_SMOKE_URI;
     config.device_id = TEST_AI_SERVICE_SMOKE_DEVICE_ID;
-    config.recv_watchdog_timeout_ms = TEST_AI_SERVICE_TIMEOUT_MS;
+    config.server_message_timeout_ms = TEST_AI_SERVICE_TIMEOUT_MS;
     config.event_cb = test_ai_service_on_event;
 
     ret = ai_service_init(&config);
@@ -114,14 +114,6 @@ void test_run_ai_service_smoke(void)
         return;
     }
     ESP_LOGW(TAG, "TEST_AI_SERVICE_ENABLE: PASS");
-
-    ret = ai_service_start_session();
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "TEST_AI_SERVICE_ACTIVATE: FAIL err=%s", esp_err_to_name(ret));
-        ESP_LOGE(TAG, "TEST_AI_SERVICE: FAIL");
-        return;
-    }
-    ESP_LOGW(TAG, "TEST_AI_SERVICE_ACTIVATE: PASS");
 
     const int loops = TEST_AI_SERVICE_TIMEOUT_MS / TEST_AI_SERVICE_POLL_MS;
     for (int i = 0; i < loops; ++i) {

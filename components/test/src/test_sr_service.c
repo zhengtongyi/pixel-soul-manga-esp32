@@ -49,7 +49,6 @@ void test_run_sr_service_smoke(void)
     sr_service_config_t config;
     sr_service_config_init_defaults(&config);
     config.enable_wake_word = true;
-    config.enable_vad = true;
 
     ret = sr_service_start(&config, test_sr_service_on_event, NULL);
     if (ret != ESP_OK) {
@@ -64,14 +63,12 @@ void test_run_sr_service_smoke(void)
         sr_service_snapshot_t snapshot = sr_service_get_snapshot();
         if (snapshot.state == SR_SERVICE_STATE_LISTENING &&
             snapshot.wake_ready &&
-            snapshot.vad_ready &&
             snapshot.last_error == ESP_OK &&
             audio_service_is_input_active()) {
             ESP_LOGW(TAG,
-                     "TEST_SR_SERVICE: PASS state=%d wake=%d vad=%d input=%d rms=%lu peak=%d events=%d",
+                     "TEST_SR_SERVICE: PASS state=%d wake=%d input=%d rms=%lu peak=%d events=%d",
                      snapshot.state,
                      snapshot.wake_ready ? 1 : 0,
-                     snapshot.vad_ready ? 1 : 0,
                      audio_service_is_input_active() ? 1 : 0,
                      (unsigned long)snapshot.rms,
                      (int)snapshot.peak,
@@ -84,10 +81,9 @@ void test_run_sr_service_smoke(void)
 
     sr_service_snapshot_t snapshot = sr_service_get_snapshot();
     ESP_LOGE(TAG,
-             "TEST_SR_SERVICE: FAIL state=%d wake=%d vad=%d err=%s input=%d events=%d",
+             "TEST_SR_SERVICE: FAIL state=%d wake=%d err=%s input=%d events=%d",
              snapshot.state,
              snapshot.wake_ready ? 1 : 0,
-             snapshot.vad_ready ? 1 : 0,
              esp_err_to_name(snapshot.last_error),
              audio_service_is_input_active() ? 1 : 0,
              (int)s_sr_events);

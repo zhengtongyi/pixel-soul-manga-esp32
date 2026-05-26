@@ -7,6 +7,7 @@
 #include "app_game_flow.h"
 #include "app_input_policy.h"
 #include "app_page_manager.h"
+#include "app_test_boot_injector.h"
 #include "app_ui.h"
 #include "display_service.h"
 #include "ai_service.h"
@@ -133,6 +134,11 @@ esp_err_t app_core_start(void)
     esp_err_t net_err = network_service_start_async();
     if (net_err != ESP_OK) {
         ESP_LOGW(TAG, "network async start failed: %s", esp_err_to_name(net_err));
+    }
+
+    esp_err_t inject_err = app_test_boot_injector_start();
+    if (inject_err != ESP_OK) {
+        ESP_LOGW(TAG, "auto test BOOT injector start failed: %s", esp_err_to_name(inject_err));
     }
 
     while (true) {

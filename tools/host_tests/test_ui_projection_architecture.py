@@ -130,18 +130,18 @@ class UiProjectionArchitectureTests(unittest.TestCase):
         self.assertIn("return;", footer_set_page_body)
         self.assertIn("footer_render_default_locked", footer_set_page_body)
 
-    def test_info_model_includes_runtime_ai_sr_mic_status(self) -> None:
+    def test_info_model_includes_runtime_ai_mic_status(self) -> None:
         view_models = read_text("components/app_application/include/app_view_models.h")
         info_page = read_text("components/app_application/src/app_ui/info/app_info_page.c")
         data_flow = read_text("components/app_application/src/app_flow/app_data_flow.c")
 
-        for token in ("sr_text", "time_text", "mic_text"):
+        for token in ("ai_text", "time_text", "mic_text"):
             self.assertIn(token, view_models)
             self.assertIn(token, info_page)
 
         for token in ("info_ai_state_text", "build_mic_text"):
             self.assertIn(token, data_flow)
-        self.assertNotIn("info_sr_state_text", data_flow)
+        self.assertNotIn('#include "sr_service.h"', data_flow)
 
 
 if __name__ == "__main__":

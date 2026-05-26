@@ -55,7 +55,7 @@ void test_run_ws_client_smoke(void)
 
     ret = ws_client_connect(client, &s_ws_result);
     if (ret != ESP_OK ||
-        s_ws_result.type != WS_CLIENT_RESULT_CONNECT_ACK ||
+        s_ws_result.type != WS_CLIENT_RESULT_SESSION_START_ACK ||
         !s_ws_result.accepted) {
         ESP_LOGE(TAG,
                  "TEST_WS_CLIENT_CONNECT: FAIL err=%s type=%d accepted=%d message=%s",
@@ -68,22 +68,37 @@ void test_run_ws_client_smoke(void)
         return;
     }
     ESP_LOGW(TAG,
-             "TEST_WS_CLIENT_CONNECT: PASS device_id=%s input_sr=%lu output_sr=%lu",
-             s_ws_result.device_id,
+             "TEST_WS_CLIENT_CONNECT: PASS client_id=%s session=%s input_sr=%lu output_sr=%lu",
+             s_ws_result.client_id,
+             s_ws_result.session_id,
              (unsigned long)s_ws_result.input_audio_config.sample_rate,
              (unsigned long)s_ws_result.output_audio_config.sample_rate);
 
-    ret = ws_client_send_hello(client, "sess_smoke_ws", false);
+    char session_id[CLOUD_PROTOCOL_ID_MAX_LEN];
+    strncpy(session_id, s_ws_result.session_id, sizeof(session_id) - 1);
+    session_id[sizeof(session_id) - 1] = '\0';
+
+    ret = ws_client_send_wake_start(client, session_id, "wake_word", true);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "TEST_WS_CLIENT_HELLO_SEND: FAIL err=%s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "TEST_WS_CLIENT_WAKE_SEND: FAIL err=%s", esp_err_to_name(ret));
         ws_client_destroy(client);
         ESP_LOGE(TAG, "TEST_WS_CLIENT: FAIL");
         return;
     }
-    ESP_LOGW(TAG, "TEST_WS_CLIENT_HELLO_SEND: PASS");
+    ESP_LOGW(TAG, "TEST_WS_CLIENT_WAKE_SEND: PASS");
 
-    bool hello_seen = false;
-    for (int i = 0; i < 20 && !hello_seen; ++i) {
+    uint8_t pcm[320] = {0};
+    ret = ws_client_send_binary_stream_chunk(client, pcm, sizeof(pcm));
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "TEST_WS_CLIENT_BINARY_SEND: FAIL err=%s", esp_err_to_name(ret));
+        ws_client_destroy(client);
+        ESP_LOGE(TAG, "TEST_WS_CLIENT: FAIL");
+        return;
+    }
+    ESP_LOGW(TAG, "TEST_WS_CLIENT_BINARY_SEND: PASS");
+
+    bool response_seen = false;
+    for (int i = 0; i < 20 && !response_seen; ++i) {
         ret = ws_client_recv_next(client, &s_ws_result);
         if (ret != ESP_OK) {
             ESP_LOGE(TAG,
@@ -93,29 +108,37 @@ void test_run_ws_client_smoke(void)
             break;
         }
         ESP_LOGI(TAG,
-                 "TEST_WS_CLIENT_RECV: type=%d event=%s session=%s",
+                 "TEST_WS_CLIENT_RECV: type=%d session=%s turn=%s text=%s reason=%s",
                  s_ws_result.type,
-                 s_ws_result.event,
-                 s_ws_result.session_id);
+                 s_ws_result.session_id,
+                 s_ws_result.turn_id,
+                 s_ws_result.text,
+                 s_ws_result.reason);
+        if (s_ws_result.type == WS_CLIENT_RESULT_TIMEOUT) {
+            continue;
+        }
         if (s_ws_result.type == WS_CLIENT_RESULT_STREAM_DATA) {
             ESP_LOGI(TAG,
                      "TEST_WS_CLIENT_STREAM_DATA: bytes=%u",
                      (unsigned)s_ws_result.pcm_len);
-            continue;
-        }
-        if (s_ws_result.type == WS_CLIENT_RESULT_HELLO_ACK &&
-            strcmp(s_ws_result.session_id, "sess_smoke_ws") == 0) {
-            hello_seen = true;
+            response_seen = true;
+        } else if (s_ws_result.type == WS_CLIENT_RESULT_TURN_NEW ||
+                   s_ws_result.type == WS_CLIENT_RESULT_OUTPUT_TEXT ||
+                   s_ws_result.type == WS_CLIENT_RESULT_TURN_DONE ||
+                   s_ws_result.type == WS_CLIENT_RESULT_SESSION_CLOSE) {
+            response_seen = true;
         }
     }
 
-    (void)ws_client_end_session(client, "sess_smoke_ws", NULL);
+    if (ws_client_get_state(client) == WS_CLIENT_STATE_CONNECTED) {
+        (void)ws_client_send_session_close(client, session_id, "client_request");
+    }
     ws_client_destroy(client);
 
-    if (hello_seen) {
+    if (response_seen) {
         ESP_LOGW(TAG, "TEST_WS_CLIENT: PASS");
     } else {
-        ESP_LOGE(TAG, "TEST_WS_CLIENT: FAIL hello_ack_missing");
+        ESP_LOGE(TAG, "TEST_WS_CLIENT: FAIL server_response_missing");
     }
 }
 

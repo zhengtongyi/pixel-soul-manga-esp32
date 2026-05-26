@@ -25,7 +25,7 @@ Pixel Soul Manga ESP32 是一个运行在 ESP32 设备上的像素漫画风 AI �
 2. 根据系统状态、时间、传感器数据切换宠物表现。
 3. 显示 Wi-Fi、IP、传感器、AI 服务等设备信息。
 4. 支持语音输入、唤醒、云端 ASR / LLM / TTS。
-5. 支持聊天浮层状态显示。
+5. 支持全局 AI Footer 状态显示。
 6. 支持后续模块化扩展，例如更多页面、更多宠物状态、更多 AI 能力。
 
 整体设计目标是：
@@ -56,9 +56,13 @@ ESP-IDF / Hardware
 flowchart TD
     subgraph APP["Application Layer 应用层"]
         APP_HOME["app_home_page<br/>首页 / 宠物显示"]
+        APP_GAME["app_game_page<br/>计分 / 页面业务"]
         APP_INFO["app_info_page<br/>系统信息页"]
-        APP_CHAT["app_chat_overlay_controller<br/>聊天浮层状态调度"]
-        APP_PET["app_pet_state<br/>宠物状态管理"]
+        APP_CORE["AppApplication / app_core<br/>事件调度"]
+        APP_FLOW["app_ai_flow<br/>AI 模式 / Footer 编排"]
+        APP_DATA["app_data_flow<br/>Service snapshot 投影"]
+        PAGE_MANAGER["app_page_manager<br/>页面切换管理"]
+        FOOTER["AI Footer<br/>AI 状态展示"]
     end
 
     subgraph SERVICE["Service Layer 基础服务层"]
@@ -66,9 +70,11 @@ flowchart TD
         TIME["time_service<br/>系统时间 / SNTP"]
         SENSOR["sensor_service<br/>温湿度数据"]
         AUDIO["audio_service<br/>音频输入/输出链路"]
-        SR["sr_service<br/>唤醒词 / 语音识别入口"]
-        AI["ai_service<br/>ASR / LLM / TTS 云端调用"]
+        SR["sr_service<br/>WakeNet / AFE mono PCM stream"]
+        AI["ai_service<br/>session / stream / playback owner"]
         STORAGE["storage_service<br/>配置 / 持久化"]
+        BUTTON["button_service<br/>按键事件"]
+        NETWORK["network_service<br/>网络连接 / 配网"]
     end
 
     subgraph HAL["HAL / Driver Layer 外设驱动层"]
@@ -87,21 +93,31 @@ flowchart TD
         BSP_DISPLAY["bsp_display<br/>屏幕引脚 / 背光"]
     end
 
-    APP_HOME --> WIFI
-    APP_HOME --> TIME
-    APP_HOME --> SENSOR
-    APP_HOME --> APP_PET
-    APP_INFO --> WIFI
-    APP_INFO --> SENSOR
-    APP_INFO --> AI
-    APP_CHAT --> AUDIO
-    APP_CHAT --> SR
-    APP_CHAT --> AI
-
+    BUTTON --> APP_CORE
+    WIFI --> APP_DATA
+    NETWORK --> APP_DATA
+    TIME --> APP_DATA
+    SENSOR --> APP_DATA
+    AUDIO --> APP_DATA
+    AI --> APP_CORE
+    APP_CORE --> PAGE_MANAGER
+    APP_CORE --> APP_FLOW
+    APP_CORE --> APP_DATA
+    PAGE_MANAGER --> APP_HOME
+    PAGE_MANAGER --> APP_GAME
+    PAGE_MANAGER --> APP_INFO
+    APP_DATA --> APP_HOME
+    APP_DATA --> APP_INFO
+    APP_FLOW --> FOOTER
+    APP_FLOW --> AI
+    AI --> SR
+    AI --> AUDIO
+    SR --> AUDIO
     AUDIO --> AUDIO_IN
     AUDIO --> AUDIO_OUT
     SENSOR --> SENSOR_DRV
     TIME --> WIFI
+    NETWORK --> WIFI
     WIFI --> BSP_BOARD
 
     AUDIO_IN --> BSP_AUDIO
@@ -193,8 +209,8 @@ Service 是项目后续模块化开发的核心边界。
 - 管理系统时间
 - 管理传感器数据
 - 管理音频输入/输出链路
-- 管理唤醒词 / 语音输入入口
-- 管理云端 AI 请求
+- 管理 WakeNet 唤醒事件与 AFE 后 mono PCM stream
+- 管理云端 AI 会话、WebSocket、播放和超时收口
 - 管理配置和持久化数据
 
 ### 典型模块
@@ -205,8 +221,8 @@ Service 是项目后续模块化开发的核心边界。
 | `time_service` | SNTP 同步、本地时间、时间段判断 |
 | `sensor_service` | 温湿度数据读取、缓存、状态判断 |
 | `audio_service` | 音频输入/输出链路统一管理 |
-| `sr_service` | Wake Word / 语音识别入口 |
-| `ai_service` | 云端 ASR / LLM / TTS 调用与 AI 状态 |
+| `sr_service` | WakeNet 事件与 AFE mono PCM stream source |
+| `ai_service` | AI session / turn / WebSocket / playback / watchdog owner |
 | `storage_service` | NVS 配置、用户偏好、持久化数据 |
 
 ### 设计原则
@@ -226,9 +242,11 @@ Application 层负责产品逻辑、页面调度和用户体验。
 ### 职责
 
 - 主页 UI 展示
+- Game 页业务与 UI 展示
 - 信息页 UI 展示
-- 聊天浮层状态展示
-- 宠物状态调度
+- AI Footer 状态展示
+- Home 宠物时段图和运行状态投影
+- BOOT / KEY 按键产品语义编排
 - 组合多个 Service 完成业务逻辑
 
 ### 典型模块
@@ -236,10 +254,12 @@ Application 层负责产品逻辑、页面调度和用户体验。
 | 模块 | 职责 |
 |---|---|
 | `app_home_page` | 首页布局、宠物图像、状态显示 |
+| `app_game_page` | Game 页计分展示和交互反馈 |
 | `app_info_page` | Wi-Fi / IP / Sensor / AI 状态展示 |
-| `app_chat_overlay_controller` | 聊天浮层状态机 |
-| `app_pet_state` | 宠物状态、表情、动作选择 |
-| `app_page_router` | 页面切换与页面生命周期管理 |
+| `app_page_manager` | Home / Game / Info 页面切换和页面刷新收口 |
+| `app_data_flow` | Service snapshot 到 Home / Info / Status ViewModel 的投影 |
+| `app_ai_flow` | AI active 开关和 AI Footer 状态编排 |
+| `app_input_policy` | BOOT / KEY 的产品语义分发 |
 
 ### 设计原则
 
@@ -275,7 +295,8 @@ APP → Driver                原则上避免
 ```text
 app_info_page → wifi_service → ESP-IDF Wi-Fi
 app_info_page → sensor_service → sensor_driver → bsp_i2c
-app_chat_overlay_controller → audio_service → audio_input/audio_output → bsp_audio
+app_ai_flow → ai_service → sr_service → audio_service → audio_input → bsp_audio
+ai_service → audio_service → audio_output → bsp_audio
 ```
 
 不推荐：
@@ -284,7 +305,8 @@ app_chat_overlay_controller → audio_service → audio_input/audio_output → b
 app_info_page → sensor_driver
 app_home_page → bsp_i2c
 sensor_driver → app_home_page
-audio_output → app_chat_overlay_controller
+audio_output → app_ai_flow
+sr_service → app_ai_flow
 ```
 
 ---
@@ -296,10 +318,12 @@ audio_output → app_chat_overlay_controller
 | 模块 | 说明 |
 |---|---|
 | `app_home_page` | 首页 UI，显示宠物、时间状态、基础状态 |
+| `app_game_page` | Game 页 UI，显示计分和页面反馈 |
 | `app_info_page` | 信息页，显示 Wi-Fi、IP、Sensor、AI 状态 |
-| `app_chat_overlay_controller` | 聊天浮层，显示 IDLE / LISTENING / THINKING / SPEAKING / ERROR |
-| `app_pet_state` | 根据时间、传感器、AI 状态选择宠物状态 |
-| `app_page_router` | 页面切换管理 |
+| `app_page_manager` | Home / Game / Info 页面切换管理 |
+| `app_data_flow` | 将 Service snapshot 投影为 Status / Home / Info ViewModel |
+| `app_ai_flow` | AI 模式开关和 AI Footer 状态编排 |
+| `app_input_policy` | BOOT / KEY 按键语义分发 |
 
 ---
 
@@ -311,8 +335,8 @@ audio_output → app_chat_overlay_controller
 | `time_service` | 管理 SNTP、本地时间、时间段判断 |
 | `sensor_service` | 管理温湿度读取、缓存、异常状态 |
 | `audio_service` | 管理音频输入链路和输出链路 |
-| `sr_service` | 管理唤醒词和语音输入入口 |
-| `ai_service` | 管理 ASR / LLM / TTS 请求和 AI 状态 |
+| `sr_service` | 提供 WakeNet 事件和 AFE mono PCM stream |
+| `ai_service` | 管理 session/turn/stream/ws/playback/watchdog |
 | `storage_service` | 管理 NVS 配置和资源配置 |
 | `event_service` | 可选，用于模块间事件分发 |
 
@@ -351,7 +375,7 @@ flowchart TD
     START["app_main()"] --> BSP_INIT["BSP 初始化<br/>board / i2c / spi / display / audio"]
     BSP_INIT --> DRIVER_INIT["Driver 初始化<br/>display / sensor / audio io"]
     DRIVER_INIT --> SERVICE_INIT["Service 初始化<br/>wifi / time / sensor / audio / ai"]
-    SERVICE_INIT --> UI_INIT["UI 初始化<br/>LVGL / page router"]
+    SERVICE_INIT --> UI_INIT["UI 初始化<br/>LVGL / PageManager"]
     UI_INIT --> HOME_PAGE["进入 Home Page"]
     HOME_PAGE --> RUNTIME["运行主循环 / 任务调度"]
 ```
@@ -389,16 +413,18 @@ UI 层不直接读取硬件，而是从 Service 获取状态。
 
 ```mermaid
 flowchart LR
-    WIFI["wifi_service"] --> HOME["app_home_page"]
-    TIME["time_service"] --> HOME
-    SENSOR["sensor_service"] --> HOME
-    PET["app_pet_state"] --> HOME
+    WIFI["wifi_service"] --> DATA["app_data_flow"]
+    TIME["time_service"] --> DATA
+    SENSOR["sensor_service"] --> DATA
+    AUDIO["audio_service"] --> DATA
+    AI["ai_service"] --> DATA
 
-    WIFI --> INFO["app_info_page"]
-    SENSOR --> INFO
-    AI["ai_service"] --> INFO
+    DATA --> STATUS["Status Bar"]
+    DATA --> HOME["app_home_page"]
+    DATA --> INFO["app_info_page"]
 
-    CHAT["app_chat_overlay_controller"] --> UI["聊天浮层 UI"]
+    AI --> FLOW["app_ai_flow"]
+    FLOW --> FOOTER["AI Footer"]
 ```
 
 ### Home Page 逻辑
@@ -421,12 +447,13 @@ flowchart LR
 - 基础 UI 元素
 
 首页不直接判断硬件状态，而是通过 Service 获取数据。
+实际代码中，Home 页消费 `app_data_flow` 生成的 ViewModel；时间段宠物图、温湿度、网络和 AI 状态都先在 App 层完成投影，再交给 UI 渲染。
 
 ---
 
 ## 10. 宠物状态逻辑
 
-`app_pet_state` 负责把系统状态转换为宠物表现。
+当前没有独立宠物状态模块。Home 宠物表现由 `app_data_flow` 根据 Service snapshot 投影到 `app_home_model_t`，再由 `app_home_page` 渲染。
 
 ### 输入数据
 
@@ -436,13 +463,13 @@ flowchart LR
 | 温湿度 | `sensor_service` |
 | Wi-Fi 状态 | `wifi_service` |
 | AI 状态 | `ai_service` |
-| 聊天状态 | `app_chat_overlay_controller` |
+| AI Footer active 状态 | `app_ai_flow` / `ai_service` |
 
 ### 输出数据
 
 | 输出 | 用途 |
 |---|---|
-| 宠物状态 | idle / happy / sleepy / listening / speaking / error |
+| 宠物时段图 | morning / study / lunch / dinner / fun / sleep 等 |
 | 图像资源 ID | 首页显示 |
 | 动作策略 | 后续动画扩展 |
 | 状态文案 | UI 提示 |
@@ -453,7 +480,8 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    TIME["time_service 获取当前时间"] --> PERIOD{"判断时间段"}
+    TIME["time_service 获取当前时间"] --> DATA["app_data_flow 投影"]
+    DATA --> PERIOD{"判断时间段"}
     PERIOD -->|Morning| IMG_MORNING["img_home_pet_morning"]
     PERIOD -->|Day| IMG_DAY["img_home_pet_day"]
     PERIOD -->|Evening| IMG_EVENING["img_home_pet_evening"]
@@ -465,14 +493,18 @@ flowchart TD
     IMG_NIGHT --> HOME
 ```
 
-建议时间段：
+当前建议时间段：
 
 | 时间段 | 宠物状态 |
 |---|---|
-| 06:00 - 11:59 | morning |
-| 12:00 - 17:59 | day |
-| 18:00 - 21:59 | evening |
-| 22:00 - 05:59 | night |
+| 05:30 - 08:30 | morning |
+| 08:30 - 11:30 | study_am |
+| 11:30 - 13:30 | lunch |
+| 13:30 - 17:30 | study_pm |
+| 17:30 - 19:30 | dinner |
+| 19:30 - 22:00 | fun |
+| 其他有效时间 | sleep |
+| 时间无效 | study_am |
 
 具体资源命名建议：
 
@@ -553,7 +585,8 @@ audio_service                负责统一管理输入/输出链路
 
 ```mermaid
 flowchart TD
-    APP_CHAT["app_chat_overlay_controller"] --> AUDIO_SERVICE["audio_service"]
+    SR["sr_service<br/>AudioService input token"] --> AUDIO_SERVICE["audio_service"]
+    AI["ai_service<br/>TTS playback owner"] --> AUDIO_SERVICE
 
     AUDIO_SERVICE --> AUDIO_INPUT["audio_input<br/>start / stop / read / status"]
     AUDIO_SERVICE --> AUDIO_OUTPUT["audio_output<br/>start / stop / write / status"]
@@ -582,16 +615,17 @@ flowchart TD
 音频输入链路：
 
 ```text
-Mic → I2S → audio_input → audio_service → sr_service / ai_service
+Mic → I2S → audio_input → audio_service → sr_service → AFE mono PCM stream → ai_service
 ```
 
 音频输出链路：
 
 ```text
-ai_service / TTS → audio_service → audio_output → I2S → Speaker
+cloud TTS PCM → ai_service → audio_service → audio_output → I2S → Speaker
 ```
 
 输入和输出链路应尽量独立，避免把系统设计成固定半双工模式。是否暂停输入、是否允许播放时继续监听，应由上层业务策略决定。
+当前主链路中，播放期打断不依赖本地 VAD；设备在 WakeNet 后持续上行 AFE 后 PCM，cloud 负责 endpointing、stop intent 和 `turn_new` 输出边界，AIService 根据新的 turn 边界停止旧播放并丢弃迟到输出。
 
 ---
 
@@ -602,43 +636,58 @@ AI 对话链路由多个模块协作完成。
 ```mermaid
 sequenceDiagram
     participant User as 用户
+    participant App as AppApplication / app_ai_flow
     participant Audio as audio_service
     participant SR as sr_service
     participant AI as ai_service
     participant WS as ws_client
-    participant Cloud as cloud_new
-    participant Chat as app_chat_overlay_controller
+    participant Cloud as Cloud endpointing / ASR / LLM / TTS
+    participant Footer as AI Footer
     participant Speaker as audio_output
 
+    User->>App: BOOT 长按打开 AI Footer
+    App->>AI: ai_service_set_enabled(true)
+    App->>Footer: THINKING / Connecting
+    AI->>SR: sr_service_set_active(true)
+    AI->>WS: session_start
+    WS->>Cloud: session_start
+    Cloud->>WS: session_start_ack(session_id)
+    WS->>AI: session active
+    AI->>App: AI_SERVICE_EVENT_LISTENING
+    App->>Footer: LISTENING / 等待唤醒
     User->>SR: 唤醒词
-    SR->>AI: wake word event
-    AI->>WS: connect / hello / audio_stream_start
-    Chat->>Chat: 状态 = LISTENING
-    User->>Audio: 会话语音输入
-    Audio->>SR: PCM 音频流
+    SR->>AI: SR_SERVICE_EVENT_WAKE_WORD
+    AI->>WS: wake_start(reason="wake_word")
+    AI->>SR: sr_service_stream_reset()
+    AI->>App: AI_SERVICE_EVENT_LISTENING
+    App->>Footer: LISTENING / 开始上行
+    Audio->>SR: AudioService input PCM
     SR->>AI: AFE mono PCM stream
     AI->>WS: binary PCM stream
     WS->>Cloud: WebSocket binary PCM
-    Chat->>Chat: 状态 = THINKING
-    Cloud->>WS: event(reply_text)
-    WS->>AI: reply text
-    AI->>Chat: 更新 AI 文本
+    Cloud->>Cloud: endpointing / stop intent
+    Cloud->>WS: turn_new / output_text
+    WS->>AI: turn boundary / reply text
+    AI->>App: AI_SERVICE_EVENT_THINKING / REPLY_TEXT
+    App->>Footer: THINKING / 文本
     Cloud->>WS: binary PCM stream
     WS->>AI: stream PCM
     AI->>Audio: 连续写入 TTS PCM
-    Chat->>Chat: 状态 = SPEAKING
+    AI->>App: AI_SERVICE_EVENT_SPEAKING
+    App->>Footer: SPEAKING
     Audio->>Speaker: 播放语音
-    Cloud->>WS: event(turn_done)
-    WS->>AI: turn done
-    AI->>Audio: stop output
-    Chat->>Chat: 状态 = LISTENING
+    Cloud->>WS: turn_done 或 session_close
+    WS->>AI: turn 收口
+    AI->>Audio: stop output if needed
+    AI->>App: AI_SERVICE_EVENT_LISTENING / DONE / ERROR
+    App->>Footer: 更新 AI Footer
 ```
 
 ---
 
-## 14. 聊天浮层状态机
+## 14. AI Footer 状态机
 
-聊天浮层状态应保持简单，建议收敛为：
+AI Footer 是全局底栏的 AI 状态投影，不是独立页面。状态应保持简单，建议收敛为：
 
 ```text
 IDLE
@@ -652,10 +701,10 @@ ERROR
 
 | 状态 | 说明 |
 |---|---|
-| `IDLE` | 空闲状态，等待唤醒或用户操作 |
-| `LISTENING` | 正在监听用户语音 |
-| `THINKING` | 已收到输入，正在等待 ASR / LLM / TTS |
-| `SPEAKING` | 正在播放 TTS 回复 |
+| `IDLE` | AI 未激活，或远端/本地主动收口后回到默认 Footer |
+| `LISTENING` | AI Session 已 active；WakeNet 前 gate 关闭，WakeNet 后 AFE mono PCM 持续上行 |
+| `THINKING` | cloud 已用 `turn_new` 确认新输出上下文，设备等待文本或音频 |
+| `SPEAKING` | 正在播放 cloud 返回的 TTS PCM |
 | `ERROR` | 网络、音频、AI 请求等异常 |
 
 ### 状态转换图
@@ -664,30 +713,35 @@ ERROR
 stateDiagram-v2
     [*] --> IDLE
 
-    IDLE --> LISTENING: wake word / button
-    LISTENING --> THINKING: cloud asr_final
-    THINKING --> SPEAKING: reply_text / stream pcm
-    SPEAKING --> LISTENING: playback finished
-    THINKING --> LISTENING: cloud turn_cancelled
-    SPEAKING --> LISTENING: cloud turn_cancelled / stop playback
+    IDLE --> THINKING: enable AI / session_start
+    THINKING --> LISTENING: session_start_ack
+    LISTENING --> LISTENING: wake_start / input gate open
+    LISTENING --> THINKING: cloud turn_new
+    THINKING --> SPEAKING: output_text / binary PCM
+    SPEAKING --> LISTENING: turn_done
+    THINKING --> THINKING: new turn_new replaces old turn
+    SPEAKING --> THINKING: new turn_new / stop old playback
 
-    LISTENING --> IDLE: session end / idle timeout
-    THINKING --> ERROR: ai request failed
+    LISTENING --> IDLE: session_close idle/no_voice/client_request
+    THINKING --> IDLE: session_close idle/no_voice/client_request
+    SPEAKING --> IDLE: session_close idle/no_voice/client_request
+    THINKING --> ERROR: ai request failed / protocol error
     SPEAKING --> ERROR: playback failed
     ERROR --> IDLE: recover / timeout
 ```
 
 ### 设计原则
 
-`app_chat_overlay_controller` 只负责聊天状态和 UI 表现，不直接实现：
+`app_ai_flow` 只负责 AI 模式开关和 Footer 表现，不直接实现：
 
 - 麦克风驱动
 - 扬声器驱动
+- WakeNet / AFE 处理
 - ASR 协议细节
 - LLM 协议细节
 - TTS 协议细节
 
-这些能力应由 `audio_service`、`sr_service`、`ai_service` 提供。
+这些能力分别由 `audio_service`、`sr_service`、`ai_service` 和 cloud 提供。App 层只消费 `AI_SERVICE_EVENT_*`，并把状态和文本投影到 Footer。
 
 ---
 
@@ -707,41 +761,49 @@ flowchart TD
 
     subgraph SERVICE["服务处理"]
         AUDIO_SERVICE["audio_service"]
+        SR_SERVICE["sr_service"]
         SENSOR_SERVICE["sensor_service"]
         WIFI_SERVICE["wifi_service"]
         TIME_SERVICE["time_service"]
         AI_SERVICE["ai_service"]
-        PET_STATE["app_pet_state"]
     end
 
     subgraph APP["应用表现"]
+        APP_DATA["app_data_flow"]
+        APP_AI["app_ai_flow"]
+        PAGE_MANAGER["app_page_manager"]
         HOME["Home Page"]
+        GAME["Game Page"]
         INFO["Info Page"]
-        CHAT["Chat Overlay"]
+        FOOTER["AI Footer"]
         SPEAKER["扬声器输出"]
     end
 
     MIC --> AUDIO_SERVICE
-    AUDIO_SERVICE --> AI_SERVICE
+    AUDIO_SERVICE --> SR_SERVICE
+    SR_SERVICE --> AI_SERVICE
     AI_SERVICE --> AUDIO_SERVICE
     AUDIO_SERVICE --> SPEAKER
 
     SENSOR_HW --> SENSOR_SERVICE
     WIFI_HW --> WIFI_SERVICE
     TIME_SRC --> TIME_SERVICE
-    USER_INPUT --> CHAT
+    USER_INPUT --> PAGE_MANAGER
+    USER_INPUT --> APP_AI
 
-    SENSOR_SERVICE --> PET_STATE
-    WIFI_SERVICE --> PET_STATE
-    TIME_SERVICE --> PET_STATE
-    AI_SERVICE --> PET_STATE
+    SENSOR_SERVICE --> APP_DATA
+    WIFI_SERVICE --> APP_DATA
+    TIME_SERVICE --> APP_DATA
+    AUDIO_SERVICE --> APP_DATA
+    AI_SERVICE --> APP_DATA
+    AI_SERVICE --> APP_AI
 
-    PET_STATE --> HOME
-    WIFI_SERVICE --> INFO
-    SENSOR_SERVICE --> INFO
-    TIME_SERVICE --> INFO
-    AI_SERVICE --> INFO
-    AI_SERVICE --> CHAT
+    PAGE_MANAGER --> HOME
+    PAGE_MANAGER --> GAME
+    PAGE_MANAGER --> INFO
+    APP_DATA --> HOME
+    APP_DATA --> INFO
+    APP_AI --> FOOTER
 ```
 
 ---
@@ -765,7 +827,7 @@ UI 更新：统一回到 UI 线程执行
 |---|---|---|
 | 低频状态 | Wi-Fi、IP、AI Ready | 查询 / 事件 |
 | 传感器数据 | 温度、湿度 | 定时查询 |
-| UI 状态 | 页面切换、聊天状态 | APP 内部状态机 |
+| UI 状态 | 页面切换、AI Footer 状态 | APP 内部状态机 |
 | 音频 PCM | Mic PCM、TTS PCM | Buffer / Queue |
 | 错误状态 | 网络错误、播放失败 | 事件 |
 
@@ -783,8 +845,10 @@ UI 更新：统一回到 UI 线程执行
 | Sensor Task | 周期性读取温湿度 |
 | Audio Input Task | 麦克风采集 |
 | Audio Output Task | 扬声器播放 |
-| AI Task | ASR / LLM / TTS 请求 |
-| SR Task | 唤醒词 / 语音检测 |
+| SR Feed Task | 从 AudioService 读取输入并 feed ESP-SR AFE |
+| SR Detect Task | fetch AFE 输出、产生 WakeNet 事件、写 stream ringbuf |
+| AI TX Worker | 管理 session、发送协议消息和 binary PCM |
+| AI RX Worker | 接收 cloud 下行事件、文本、TTS PCM 和收口事件 |
 
 ### 任务关系图
 
@@ -795,15 +859,21 @@ flowchart TD
     MAIN --> SENSOR["Sensor Service Task"]
     MAIN --> AUDIO_IN["Audio Input Task"]
     MAIN --> AUDIO_OUT["Audio Output Task"]
-    MAIN --> AI["AI Service Task"]
+    MAIN --> SR_FEED["SR Feed Task"]
+    MAIN --> SR_DETECT["SR Detect Task"]
+    MAIN --> AI_TX["AI TX Worker"]
+    MAIN --> AI_RX["AI RX Worker"]
 
-    AUDIO_IN --> SR["SR / Wake Word Task"]
-    SR --> AI
-    AI --> AUDIO_OUT
+    AUDIO_IN --> SR_FEED
+    SR_FEED --> SR_DETECT
+    SR_DETECT --> AI_TX
+    AI_TX --> AI_RX
+    AI_RX --> AUDIO_OUT
 
     WIFI --> UI
     SENSOR --> UI
-    AI --> UI
+    AI_TX --> UI
+    AI_RX --> UI
 ```
 
 ### 设计原则
@@ -864,10 +934,10 @@ icon_ai_error
 | Wi-Fi 断开 | Info Page 显示 Offline，AI 状态显示 Offline |
 | 传感器读取失败 | 显示 N/A，不影响首页 |
 | 时间未同步 | 使用默认时间段或 RTC 时间 |
-| ASR 失败 | 聊天状态进入 ERROR 后回到 IDLE |
-| LLM 失败 | 显示错误状态，不影响其他页面 |
-| TTS 失败 | 不播放语音，状态回到 IDLE |
-| 音频输入失败 | 禁用语音输入，显示错误状态 |
+| ASR / endpointing 失败 | AIService 收口当前 session，AI Footer 显示 ERROR 后恢复 |
+| LLM 失败 | AI Footer 显示错误状态，不影响其他页面 |
+| TTS 失败 | 停止播放，AI Footer 回到可恢复状态 |
+| 音频输入失败 | SRService 上报 fatal ERROR，AIService 收口 AI 会话 |
 | 音频输出失败 | 禁用播放，系统继续运行 |
 
 ---
@@ -907,16 +977,17 @@ audio_output
 audio_service
 sr_service
 ai_service
-app_chat_overlay_controller
+app_ai_flow / AI Footer
 ```
 
 其中：
 
 - `audio_input` / `audio_output` 只处理输入输出。
 - `audio_service` 只管理音频链路。
-- `sr_service` 处理唤醒和语音入口。
-- `ai_service` 处理云端 ASR / LLM / TTS。
-- `app_chat_overlay_controller` 只处理聊天状态和 UI。
+- `sr_service` 只处理 WakeNet 事件和 AFE mono PCM stream。
+- `ai_service` 处理 session/gate/turn/ws/playback/watchdog。
+- `app_ai_flow` 只处理 AI active 开关和 AI Footer 投影。
+- cloud 负责 endpointing、stop intent、`turn_new` 边界和 session 收口。
 
 ---
 
@@ -937,6 +1008,16 @@ Application → Service → HAL / Driver → BSP → ESP-IDF
 - Service 提供稳定基础能力。
 - Application 组合 Service 完成产品体验。
 
-项目底层通过 BSP 和 Driver 接入硬件，通过 Service 将硬件能力转化为系统能力，再由 Application 层完成桌宠主页、信息页、聊天浮层和 AI 交互等业务逻辑。
+项目底层通过 BSP 和 Driver 接入硬件，通过 Service 将硬件能力转化为系统能力，再由 Application 层完成 Home / Game / Info 页面、AI Footer 和按键产品语义等业务逻辑。
+
+当前 AI 主链路是：
+
+```text
+AppApplication / app_ai_flow
+  -> AIService session / input gate / turn / playback
+  -> SRService WakeNet + AFE mono PCM stream
+  -> AudioService input/output
+  -> Cloud endpointing / ASR / LLM / TTS / stop intent / session close
+```
 
 该设计的目标不是一次性定义所有接口，而是为后续模块化开发提供清晰边界，避免模块职责混乱，使项目可以逐步扩展和维护。

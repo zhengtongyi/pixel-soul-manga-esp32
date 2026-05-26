@@ -9,6 +9,17 @@ def read_text(path: str) -> str:
     return (REPO_ROOT / path).read_text(encoding="utf-8")
 
 
+def source_text_under(*roots: str) -> str:
+    chunks: list[str] = []
+    for root in roots:
+        for path in (REPO_ROOT / root).rglob("*"):
+            if "docs/archive" in path.as_posix() or "__pycache__" in path.parts:
+                continue
+            if path.suffix in {".c", ".h", ".py", ".md"}:
+                chunks.append(path.read_text(encoding="utf-8"))
+    return "\n".join(chunks)
+
+
 def function_body(source: str, name: str) -> str:
     marker = f"{name}("
     search_from = 0
@@ -40,18 +51,38 @@ def function_body(source: str, name: str) -> str:
 
 
 class AiServiceWorkerArchitectureTests(unittest.TestCase):
+    def test_current_tree_has_no_removed_protocol_names(self) -> None:
+        source = source_text_under("components", "main", "tools", "docs")
+        forbidden = (
+            "audio" + "_chunk",
+            "audio_stream" + "_start",
+            "audio_stream" + "_end",
+            "turn" + "_cancelled",
+            "recv" + "_watchdog",
+            "wake" + "_done",
+        )
+
+        for token in forbidden:
+            self.assertNotIn(token, source)
+
     def test_public_ai_service_is_controller_not_io_worker(self) -> None:
         controller = read_text("components/service/src/ai/ai_service.c")
+        public_header = read_text("components/service/include/ai_service.h")
+        private_header = read_text("components/service/src/ai/ai_service_worker.h")
+        removed_submit_api = "ai_service_" "submit_pcm_turn"
 
         for token in (
             '#include "audio_service.h"',
             '#include "network_service.h"',
             "ws_client_recv_next",
-            "ws_client_send_audio_turn",
             "audio_service_write_output",
             "audio_service_start_output",
+            removed_submit_api,
         ):
             self.assertNotIn(token, controller)
+            self.assertNotIn(token, public_header)
+
+        self.assertNotIn("AI_CMD_" "SUBMIT_PCM_TURN", private_header)
 
         self.assertIn("ai_service_ctx_t s_ai", controller)
         self.assertIn("ai_service_worker_task", controller)
@@ -59,43 +90,25 @@ class AiServiceWorkerArchitectureTests(unittest.TestCase):
         self.assertIn("ai_service_on_sr_event", controller)
         self.assertIn("sr_service_start(&sr_config, ai_service_on_sr_event, NULL)", controller)
 
-    def test_worker_owns_cloud_and_playback_io(self) -> None:
+    def test_worker_owns_cloud_session_gate_and_playback_io(self) -> None:
         worker = read_text("components/service/src/ai/ai_service_worker.c")
         cmake = read_text("components/service/CMakeLists.txt")
 
         for token in (
             '#include "audio_service.h"',
             '#include "network_service.h"',
-            "ws_client_recv_next",
-            "ws_client_send_audio_turn",
+            "ws_client_recv_next_timeout",
+            "ws_client_send_wake_start",
+            "ws_client_send_binary_stream_chunk",
+            "ws_client_send_session_close",
+            "sr_service_stream_read",
+            "reset_input_stream_current",
             "audio_service_write_output",
-            "connect_hello_with_retries",
-            "reconnect_to_listening",
-            "handle_sr_event",
-            "sr_service_take_speech_end_audio",
+            "audio_service_start_output",
         ):
             self.assertIn(token, worker)
 
         self.assertIn('"src/ai/ai_service_worker.c"', cmake)
-
-    def test_worker_does_not_own_public_snapshot_or_events(self) -> None:
-        controller = read_text("components/service/src/ai/ai_service.c")
-        worker = read_text("components/service/src/ai/ai_service_worker.c")
-
-        for token in (
-            "s_ai.snapshot",
-            "s_ai.generation",
-            "ai_service_notify_event",
-        ):
-            self.assertNotIn(token, worker)
-
-        for token in (
-            "ai_service_begin_session",
-            "ai_service_update_audio_chunk",
-            "ai_service_publish_audio_reply",
-            "ai_service_can_report_flow_error",
-        ):
-            self.assertIn(token, controller)
 
     def test_private_worker_boundary_is_not_public_api(self) -> None:
         public_header = read_text("components/service/include/ai_service.h")
@@ -105,90 +118,90 @@ class AiServiceWorkerArchitectureTests(unittest.TestCase):
         self.assertIn("extern ai_service_ctx_t s_ai", private_header)
         self.assertIn("ai_service_worker_handle_command", private_header)
 
-    def test_recv_watchdog_timeout_has_product_upper_bound(self) -> None:
+    def test_session_message_timeout_has_product_upper_bound(self) -> None:
         public_header = read_text("components/service/include/ai_service.h")
         controller = read_text("components/service/src/ai/ai_service.c")
         worker = read_text("components/service/src/ai/ai_service_worker.c")
 
-        self.assertIn("#define AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS 45000U", public_header)
-        self.assertIn("#define AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS     120000U", public_header)
-        self.assertIn("resolve_recv_watchdog_timeout_ms", controller)
-        self.assertIn("configured_ms > AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS", controller)
-        self.assertIn("return AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS;", controller)
-        self.assertIn("ws_client_recv_next_timeout", worker)
+        self.assertIn("#define AI_SERVICE_DEFAULT_SERVER_MESSAGE_TIMEOUT_MS  60000U", public_header)
+        self.assertIn("#define AI_SERVICE_MAX_SERVER_MESSAGE_TIMEOUT_MS      120000U", public_header)
+        self.assertIn("resolve_server_message_timeout_ms", controller)
+        self.assertIn("configured_ms > AI_SERVICE_MAX_SERVER_MESSAGE_TIMEOUT_MS", controller)
+        self.assertIn("return AI_SERVICE_MAX_SERVER_MESSAGE_TIMEOUT_MS;", controller)
         self.assertIn("AI_SERVICE_RECV_POLL_TIMEOUT_MS", worker)
-        self.assertIn("AI_SERVICE_RECV_WATCHDOG_REASON", worker)
-        self.assertNotIn("send_current_audio_turn_and_wait", worker)
+        self.assertIn("handle_server_message_timeout", worker)
+        self.assertIn("last_server_message_ms", worker)
 
-    def test_enabled_gate_uses_task_notify_and_worker_owned_cleanup(self) -> None:
-        controller = read_text("components/service/src/ai/ai_service.c")
+    def test_wake_path_requires_reset_before_opening_gate(self) -> None:
         worker = read_text("components/service/src/ai/ai_service_worker.c")
-        header = read_text("components/service/include/ai_service.h")
+        body = function_body(worker, "send_wake_start_and_open_gate")
 
-        self.assertIn("esp_err_t ai_service_set_enabled(bool enabled)", header)
-        self.assertIn("esp_err_t ai_service_start_session(void)", header)
-        self.assertIn("sr_service_set_active(true)", controller)
-        self.assertIn("sr_service_set_active(false)", controller)
-        self.assertIn("s_ai.run_enabled = enabled;", controller)
-        self.assertIn("xTaskNotifyGive(s_ai.worker)", controller)
-        self.assertIn("wait_until_worker_enabled", worker)
-        self.assertIn("ulTaskNotifyTake(pdTRUE, portMAX_DELAY)", worker)
+        self.assertIn("send_wake_start_current()", body)
+        self.assertIn("reset_input_stream_current()", body)
+        self.assertIn("AI_SERVICE_CLIENT_INTERNAL_REASON", body)
+        self.assertIn("set_input_audio_gate(true);", body)
+        self.assertLess(body.index("reset_input_stream_current()"), body.index("set_input_audio_gate(true);"))
 
-        self.assertIn("static void stop_audio_playback_best_effort(void)", worker)
-        self.assertIn("audio_service_stop_output(&s_playback_token)", worker)
-        self.assertIn("static void handle_worker_disabled(void)", worker)
-        disabled_body = function_body(worker, "handle_worker_disabled")
-        self.assertIn("drain_pending_commands();", disabled_body)
-        self.assertIn("stop_audio_playback_best_effort();", disabled_body)
-        self.assertIn('ws_client_end_session(s_ai.client, session_id, "app_disabled")', disabled_body)
-        self.assertIn("ai_service_cleanup_runtime();", disabled_body)
-
-    def test_listening_setter_is_atomic_and_drains_are_explicit(self) -> None:
-        controller = read_text("components/service/src/ai/ai_service.c")
+    def test_cloud_results_follow_session_turn_protocol(self) -> None:
         worker = read_text("components/service/src/ai/ai_service_worker.c")
+        body = function_body(worker, "process_cloud_result")
 
-        listening_body = function_body(controller, "ai_service_set_listening_state")
-        self.assertNotIn("ai_service_drain_pending_sr_events", listening_body)
-        self.assertIn("AI_SERVICE_STATE_LISTENING", listening_body)
-        self.assertIn("AI_SERVICE_EVENT_LISTENING", listening_body)
-
-        for function in (
-            "finish_remote_session_end",
-            "reconnect_to_listening",
-            "handle_start_session",
-            "handle_end_with_reason",
-            "handle_recv_watchdog_timeout",
+        for token in (
+            "WS_CLIENT_RESULT_TURN_NEW",
+            "WS_CLIENT_RESULT_OUTPUT_TEXT",
+            "WS_CLIENT_RESULT_STREAM_DATA",
+            "WS_CLIENT_RESULT_TURN_DONE",
+            "WS_CLIENT_RESULT_SESSION_CLOSE",
+            "WS_CLIENT_RESULT_CLOUD_ERROR",
+            "recover_server_busy(result)",
         ):
-            body = function_body(worker, function)
-            self.assertIn("ai_service_drain_pending_sr_events", body)
+            self.assertIn(token, body)
 
-        process_body = function_body(worker, "process_cloud_result")
-        self.assertIn('session_event_matches_optional(result, "wake_done")', process_body)
-        self.assertIn('current_turn_event_matches(result, "turn_done")', process_body)
-        self.assertGreaterEqual(process_body.count("ai_service_drain_pending_sr_events();"), 2)
+        self.assertIn("session_matches_required(result)", body)
+        self.assertIn("report_session_close_mismatch(result)", body)
+        self.assertNotIn("session_matches_optional(result)", body)
 
-    def test_vad_start_cancel_keeps_sr_speech_end_available(self) -> None:
+    def test_output_text_is_not_audio_playback_state(self) -> None:
         worker = read_text("components/service/src/ai/ai_service_worker.c")
+        text_body = function_body(worker, "handle_output_text")
+        stream_body = function_body(worker, "apply_stream_data_if_current")
 
-        self.assertIn("static bool handle_cancel_on_vad_start(void)", worker)
-        self.assertIn('send_cancel_for_current_turn("vad_start")', worker)
-        self.assertIn("SR_SERVICE_EVENT_SPEECH_START", worker)
+        self.assertIn("ai_service_update_reply_text(result->text);", text_body)
+        self.assertNotIn("AI_SERVICE_STATE_SPEAKING", text_body)
+        self.assertIn("AI_SERVICE_STATE_SPEAKING", stream_body)
 
-        vad_cancel_body = function_body(worker, "handle_cancel_on_vad_start")
-        self.assertIn("AI_SERVICE_STATE_THINKING", vad_cancel_body)
-        self.assertIn("AI_SERVICE_STATE_SPEAKING", vad_cancel_body)
-        self.assertIn("ai_service_begin_cancel();", vad_cancel_body)
-        self.assertIn("stop_audio_playback_best_effort();", vad_cancel_body)
-        self.assertIn("ai_service_set_listening_state();", vad_cancel_body)
-        self.assertNotIn("ai_service_drain_pending_sr_events", vad_cancel_body)
+    def test_worker_disabled_closes_current_session(self) -> None:
+        worker = read_text("components/service/src/ai/ai_service_worker.c")
+        body = function_body(worker, "handle_worker_disabled")
 
-        consume_body = function_body(worker, "consume_pending_control")
-        self.assertIn("cmd.type == AI_CMD_SR_EVENT", consume_body)
-        self.assertIn("cmd.sr_event == SR_SERVICE_EVENT_SPEECH_START", consume_body)
-        self.assertIn("cancelled ? AI_SERVICE_FLOW_DONE : ESP_OK", consume_body)
+        self.assertIn("drain_pending_commands();", body)
+        self.assertIn("stop_audio_playback_best_effort();", body)
+        self.assertIn("set_input_audio_gate(false);", body)
+        self.assertIn("send_session_close_current(AI_SERVICE_CLIENT_CLOSE_REASON)", body)
+        self.assertIn("ai_service_cleanup_runtime();", body)
 
-        audio_body = function_body(worker, "apply_audio_chunk_if_current")
-        self.assertIn("ret == AI_SERVICE_FLOW_DONE", audio_body)
+    def test_ws_client_control_messages_carry_trace_id(self) -> None:
+        source = read_text("components/service/src/cloud/ws_client.c")
+
+        self.assertIn("static void next_trace_id", source)
+        self.assertGreaterEqual(source.count("next_trace_id(client, trace_id, sizeof(trace_id));"), 4)
+        self.assertIn("cloud_protocol_build_session_start", source)
+        self.assertIn("cloud_protocol_build_wake_start", source)
+        self.assertIn("cloud_protocol_build_session_close", source)
+        self.assertIn("cloud_protocol_build_error", source)
+
+    def test_mock_and_docs_match_current_protocol_boundaries(self) -> None:
+        mock = read_text("tools/ai_session_mock_server.py")
+        docs_readme = read_text("docs/README.md")
+        protocol = read_text("docs/抽象AI会话WebSocket协议.md")
+        summary = read_text("docs/端云协议摘要.md")
+
+        self.assertNotIn("session_" "mismatch", mock)
+        self.assertIn("session_id_mismatch", mock)
+        self.assertIn("keep_session_open_after_busy", mock)
+        self.assertNotIn("设备侧" "AI会话业务模型", docs_readme)
+        self.assertIn("| `error` | Client 上报协议错误或诊断错误", protocol)
+        self.assertIn("设备可发送 `error(code=\"session_id_mismatch\"", summary)
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ idf_component_register(
         "src/app_core.c"
         "src/app_event_bus.c"
         "src/app_page_manager.c"
+        "src/app_test_boot_injector.c"
         "src/app_types.c"
         "src/app_flow/app_ai_flow.c"
         "src/app_flow/app_data_flow.c"

@@ -49,7 +49,6 @@ components/app_application/src/app_ui/
 | `include/app_events.h` | AppEvent 类型定义。 |
 | `include/app_event_bus.h` / `src/app_event_bus.c` | App 层事件队列，统一串行化回调输入。 |
 | `src/app_flow/app_input_policy.c` | BOOT / KEY 的产品语义分发。 |
-| `src/app_flow/app_nav_flow.c` | 页面导航 flow。 |
 | `src/app_page_manager.c` | 当前页面状态和页面切换。 |
 | `src/app_flow/app_data_flow.c` | Service snapshot 到 UI ViewModel 的投影。 |
 | `src/app_flow/app_ai_flow.c` | AI active 开关和 AI Footer 状态编排。 |
@@ -69,7 +68,7 @@ components/app_application/src/app_ui/
 3. app_input_policy.c
    -> 看 BOOT / KEY 如何映射成产品行为。
 
-4. app_nav_flow.c / app_page_manager.c
+4. app_page_manager.c
    -> 看页面如何切换。
 
 5. app_data_flow.c / app_view_models.h
@@ -128,7 +127,7 @@ NetworkService callback
 AIService callback
   -> app_event_bus_post(AppEvent)
   -> app_core dispatch_event()
-  -> app_input_policy / app_data_flow / app_ai_flow / app_nav_flow
+  -> app_input_policy / app_data_flow / app_ai_flow / app_page_manager
   -> PageManager / UI model / Service narrow API
 ```
 
@@ -166,8 +165,8 @@ BOOT 只负责系统导航和 AI 会话入口/退出：
 
 | 动作 | 行为 |
 | --- | --- |
-| 单击 | `app_nav_flow_next_page()` |
-| 双击 | `app_nav_flow_go_home()` |
+| 单击 | `app_page_manager_next_page()` |
+| 双击 | `app_page_manager_go_home()` |
 | 长按，AI 未激活 | `app_ai_flow_activate()` |
 | 长按，AI 已激活 | `app_ai_flow_deactivate()` |
 
@@ -185,7 +184,6 @@ KEY action
   -> other very long press
        -> ignore
   -> otherwise
-       -> app_nav_flow_handle_key_button()
        -> app_game_flow_handle_key_button()
 ```
 
@@ -219,7 +217,6 @@ switch_to_page(page)
 ```text
 Service snapshot updated
   -> app_data_flow_handle_event()
-  -> app_nav_flow_refresh_data_bound_page()
   -> current page is Home or Info ? app_page_manager_refresh() : no-op
 ```
 
@@ -303,7 +300,7 @@ BOOT long press
   -> ai_service_set_enabled(true)
   -> Footer: 请说：你好小智
 
-Wake/VAD/cloud/TTS
+Wake/cloud/TTS
   -> AIService 内部处理
   -> AI_SERVICE_EVENT_*
   -> app_ai_flow_on_ai_service_event()
@@ -346,7 +343,7 @@ app_ai_flow_deactivate()
 
 播放打断、多轮 turn、迟到结果丢弃、cloud busy 恢复和 watchdog 超时都属于 AIService 内部业务。App 层只接收最终投影出来的状态和文本。
 
-`APP_EVENT_AI_INTERRUPT` 当前只作为 App 层保留兼容入口，进入 `app_ai_flow_handle_event()` 后调用 `ai_service_cancel()`。实际播放打断主链路不依赖这个 AppEvent，而是由 `AIService` 内部消费 `SR_SERVICE_EVENT_SPEECH_START`，按 `THINKING/SPEAKING` 状态取消当前 turn，必要时停止播放。
+`APP_EVENT_AI_INTERRUPT` 当前只作为 App 层保留兼容入口，进入 `app_ai_flow_handle_event()` 后调用 `ai_service_cancel()`。当前输入策略没有生产该事件；实际播放打断主链路由 cloud 下发新的 `turn_new` 建立强边界，AIService 停止旧播放、切换 active turn 并丢弃迟到输出。
 
 ## 9. Game 和 Info 页特殊业务
 
@@ -409,7 +406,6 @@ components/app_application/src/app_core.c
 components/app_application/include/app_events.h
 components/app_application/src/app_event_bus.c
 components/app_application/src/app_flow/app_input_policy.c
-components/app_application/src/app_flow/app_nav_flow.c
 components/app_application/src/app_page_manager.c
 components/app_application/src/app_flow/app_data_flow.c
 components/app_application/src/app_flow/app_ai_flow.c

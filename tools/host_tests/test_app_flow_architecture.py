@@ -29,15 +29,16 @@ def function_body(source: str, name: str) -> str:
 
 
 class AppFlowArchitectureTests(unittest.TestCase):
+    REMOVED_PCM_TURN_API = "ai_service_" "submit_pcm_turn"
+
     def test_app_core_dispatches_to_flows_not_business_details(self) -> None:
         source = read_text("components/app_application/src/app_core.c")
 
         for token in (
             "network_service_reset_credentials",
             "network_service_start_provisioning",
-            "ai_service_submit_pcm_turn",
+            self.REMOVED_PCM_TURN_API,
             "sr_service_",
-            "app_page_manager_next_page",
             "app_page_manager_handle_key_button",
             "app_chat_overlay_controller_show_error",
             "app_chat_overlay_controller_show_idle",
@@ -48,8 +49,8 @@ class AppFlowArchitectureTests(unittest.TestCase):
             "app_input_policy_handle_button",
             "app_ai_flow_handle_event",
             "app_data_flow_handle_event",
-            "app_nav_flow_next_page",
-            "app_nav_flow_go_home",
+            "app_page_manager_next_page",
+            "app_page_manager_go_home",
         ):
             self.assertIn(token, source)
 
@@ -57,12 +58,13 @@ class AppFlowArchitectureTests(unittest.TestCase):
         input_policy = read_text("components/app_application/src/app_flow/app_input_policy.c")
         ai_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")
         data_flow = read_text("components/app_application/src/app_flow/app_data_flow.c")
-        nav_flow = read_text("components/app_application/src/app_flow/app_nav_flow.c")
 
         self.assertIn("handle_boot_button", input_policy)
         self.assertIn("handle_key_button", input_policy)
-        self.assertIn("app_nav_flow_handle_key_button(action)", input_policy)
-        self.assertNotIn("ai_service_submit_pcm_turn", input_policy)
+        self.assertIn("app_page_manager_next_page()", input_policy)
+        self.assertIn("app_page_manager_go_home()", input_policy)
+        self.assertIn("app_game_flow_handle_key_button(action)", input_policy)
+        self.assertNotIn(self.REMOVED_PCM_TURN_API, input_policy)
         self.assertNotIn("sr_service_", input_policy)
 
         self.assertIn("ai_service_set_enabled(true)", ai_flow)
@@ -79,10 +81,6 @@ class AppFlowArchitectureTests(unittest.TestCase):
         self.assertNotIn('#include "sr_service.h"', data_flow)
         self.assertIn("audio_service_get_snapshot", data_flow)
 
-        self.assertIn("app_page_manager_next_page", nav_flow)
-        self.assertIn("app_page_manager_go_home", nav_flow)
-        self.assertIn("app_game_flow_handle_key_button", nav_flow)
-
     def test_boot_long_press_toggles_ai_via_ai_flow_only(self) -> None:
         input_policy = read_text("components/app_application/src/app_flow/app_input_policy.c")
         boot_body = function_body(input_policy, "handle_boot_button")
@@ -95,6 +93,18 @@ class AppFlowArchitectureTests(unittest.TestCase):
         self.assertNotIn("ai_service_deactivate", input_policy)
         self.assertNotIn("audio_service_stop_output", input_policy)
         self.assertNotIn('#include "audio_service.h"', input_policy)
+
+    def test_auto_test_boot_injector_uses_product_button_path(self) -> None:
+        source = read_text("components/app_application/src/app_test_boot_injector.c")
+
+        self.assertIn("AI_SESSION_AUTO_TEST_ENABLED", source)
+        self.assertIn("APP_EVENT_BUTTON", source)
+        self.assertIn("BUTTON_ID_BOOT", source)
+        self.assertIn("BUTTON_ACTION_LONG_PRESS", source)
+        self.assertIn("app_event_bus_post", source)
+        self.assertNotIn("app_ai_flow_activate", source)
+        self.assertNotIn("ai_service_set_enabled", source)
+        self.assertNotIn("ws_client_", source)
 
     def test_ai_deactivate_flow_does_not_own_audio_output(self) -> None:
         ai_flow = read_text("components/app_application/src/app_flow/app_ai_flow.c")

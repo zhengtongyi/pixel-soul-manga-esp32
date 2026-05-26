@@ -77,6 +77,13 @@ venv/
 
 # Local scripts, references, and exported firmware artifacts
 tools/
+!tools/
+tools/*
+!tools/host_tests/
+!tools/host_tests/**
+!tools/ai_session_mock_server.py
+tools/**/__pycache__/
+tools/**/*.pyc
 assets/
 firmware/
 

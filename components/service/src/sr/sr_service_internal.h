@@ -34,9 +34,6 @@
 #define SR_SERVICE_TASK_PRIORITY           5U
 #define SR_SERVICE_READ_TIMEOUT_MS         100U
 #define SR_SERVICE_FETCH_TIMEOUT_MS        2000U
-#define SR_SERVICE_AFE_VAD_MIN_SPEECH_MS   256
-#define SR_SERVICE_AFE_VAD_MIN_NOISE_MS    800
-#define SR_SERVICE_AFE_VAD_DELAY_MS        256
 #define SR_SERVICE_MIC_GAIN_DB             27.0f
 #define SR_SERVICE_STREAM_DROP_LOG_MS      1000U
 
@@ -47,15 +44,6 @@ typedef struct {
     void *event_ctx;
     SemaphoreHandle_t lock;
 
-    uint8_t *pre_roll;
-    size_t pre_roll_capacity;
-    size_t pre_roll_size;
-    size_t pre_roll_write;
-
-    uint8_t *turn;
-    size_t turn_capacity;
-    size_t turn_size;
-
     uint8_t *stream_ring;
     size_t stream_capacity;
     size_t stream_size;
@@ -64,14 +52,7 @@ typedef struct {
     size_t stream_dropped_bytes;
     int64_t last_stream_drop_log_ms;
 
-    int64_t wake_suppress_until_ms;
-    uint32_t wake_suppress_silence_ms;
-    uint32_t speech_ms;
-    uint32_t silence_ms;
-    uint32_t interrupt_ms;
-    int64_t last_vad_log_ms;
     int64_t last_tdm_log_ms;
-    bool wake_suppress_wait_silence;
     bool started;
     bool run_enabled;
     bool reset_afe_on_resume;
@@ -94,8 +75,6 @@ extern sr_service_ctx_t s_sr;
 int64_t sr_now_ms(void);
 void sr_lock(void);
 void sr_unlock(void);
-uint32_t resolve_u32(uint32_t value, uint32_t fallback);
-uint32_t bytes_to_ms(size_t bytes);
 
 void update_state_locked(sr_service_state_t state);
 void clear_runtime_state_locked(void);
@@ -110,10 +89,5 @@ esp_err_t start_audio_input_if_needed_locked(void);
 void stop_audio_input_if_needed(void);
 
 void update_levels_locked(const void *pcm, size_t bytes);
-void write_pre_roll_locked(const void *pcm, size_t bytes);
-esp_err_t append_turn_locked(const void *pcm, size_t bytes);
-esp_err_t begin_turn_locked(int64_t now_ms);
-void end_turn_locked(int64_t now_ms);
 void stream_ring_reset_locked(void);
 void stream_ring_write_locked(const void *pcm, size_t bytes);
-void log_vad_trace_locked(bool speech, uint32_t frame_ms, const char *stage);

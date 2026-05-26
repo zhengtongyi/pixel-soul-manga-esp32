@@ -5,9 +5,7 @@
 #include "esp_mac.h"
 #include "esp_timer.h"
 
-#include <inttypes.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #ifndef AI_SERVICE_CLOUD_URI
@@ -98,6 +96,11 @@ void ai_service_set_error(const char *message, esp_err_t error)
     ESP_LOGW(TAG, "AI error: %s (%s)",
              message != NULL ? message : "AI Error",
              esp_err_to_name(error));
+    ai_service_lock();
+    s_ai.session_starting = false;
+    s_ai.input_audio_gate_open = false;
+    s_ai.pending_wake = false;
+    ai_service_unlock();
     ai_service_set_state(AI_SERVICE_STATE_ERROR,
                          false,
                          error == ESP_OK ? ESP_FAIL : error,
@@ -123,12 +126,24 @@ void ai_service_set_listening_state(void)
                          AI_SERVICE_EVENT_LISTENING);
 }
 
+void ai_service_update_reply_text(const char *message)
+{
+    ai_service_lock();
+    if (message != NULL) {
+        ai_service_copy_text(s_ai.snapshot.last_message,
+                             sizeof(s_ai.snapshot.last_message),
+                             message);
+    }
+    s_ai.snapshot.updated_at_ms = ai_service_now_ms();
+    ai_service_unlock();
+
+    ai_service_notify_event(AI_SERVICE_EVENT_REPLY_TEXT);
+}
+
 void ai_service_free_command(ai_command_t *cmd)
 {
-    if (cmd != NULL && cmd->pcm != NULL) {
-        free(cmd->pcm);
-        cmd->pcm = NULL;
-        cmd->pcm_len = 0;
+    if (cmd != NULL) {
+        memset(cmd, 0, sizeof(*cmd));
     }
 }
 
@@ -155,26 +170,6 @@ static void make_device_id(char *out, size_t out_size, const char *configured)
     }
 
     ai_service_copy_text(out, out_size, "device_local");
-}
-
-void ai_service_make_session_id(void)
-{
-    ++s_ai.session_counter;
-    (void)snprintf(s_ai.snapshot.session_id,
-                   sizeof(s_ai.snapshot.session_id),
-                   "sess_%08" PRIx32 "_%" PRId64,
-                   s_ai.session_counter,
-                   ai_service_now_ms());
-}
-
-void ai_service_make_turn_id(void)
-{
-    ++s_ai.turn_counter;
-    (void)snprintf(s_ai.snapshot.turn_id,
-                   sizeof(s_ai.snapshot.turn_id),
-                   "turn_%08" PRIx32 "_%" PRId64,
-                   s_ai.turn_counter,
-                   ai_service_now_ms());
 }
 
 void ai_service_copy_session_id(char *out, size_t out_size)
@@ -233,7 +228,8 @@ bool ai_service_is_current_active(uint32_t generation)
     bool current;
 
     ai_service_lock();
-    current = s_ai.snapshot.session_open && s_ai.generation == generation;
+    current = (s_ai.snapshot.session_open || s_ai.session_starting) &&
+              s_ai.generation == generation;
     ai_service_unlock();
     return current;
 }
@@ -248,29 +244,12 @@ bool ai_service_worker_enabled(void)
     return enabled;
 }
 
-bool ai_service_can_submit_turn(ai_service_state_t *state, bool *session_open)
-{
-    bool can_submit;
-
-    ai_service_lock();
-    if (state != NULL) {
-        *state = s_ai.snapshot.state;
-    }
-    if (session_open != NULL) {
-        *session_open = s_ai.snapshot.session_open;
-    }
-    can_submit = s_ai.snapshot.session_open &&
-                 s_ai.snapshot.state == AI_SERVICE_STATE_LISTENING;
-    ai_service_unlock();
-    return can_submit;
-}
-
 bool ai_service_can_report_flow_error(void)
 {
     bool can_report;
 
     ai_service_lock();
-    can_report = s_ai.snapshot.session_open &&
+    can_report = (s_ai.snapshot.session_open || s_ai.session_starting) &&
                  s_ai.snapshot.state != AI_SERVICE_STATE_ERROR;
     ai_service_unlock();
     return can_report;
@@ -285,12 +264,15 @@ void ai_service_begin_session(uint32_t *generation)
     if (generation != NULL) {
         *generation = s_ai.generation;
     }
-    s_ai.snapshot.session_open = true;
+    s_ai.snapshot.session_open = false;
     s_ai.snapshot.state = AI_SERVICE_STATE_THINKING;
     s_ai.snapshot.last_error = ESP_OK;
     s_ai.snapshot.reply_pcm_len = 0;
+    s_ai.snapshot.session_id[0] = '\0';
     s_ai.snapshot.turn_id[0] = '\0';
-    ai_service_make_session_id();
+    s_ai.session_starting = true;
+    s_ai.input_audio_gate_open = false;
+    s_ai.pending_wake = false;
     ai_service_copy_text(s_ai.snapshot.last_message,
                          sizeof(s_ai.snapshot.last_message),
                          "Connecting...");
@@ -298,6 +280,35 @@ void ai_service_begin_session(uint32_t *generation)
     ai_service_unlock();
 
     ai_service_notify_event(AI_SERVICE_EVENT_THINKING);
+}
+
+void ai_service_mark_session_active(const char *session_id)
+{
+    ai_service_lock();
+    if (session_id != NULL) {
+        ai_service_copy_text(s_ai.snapshot.session_id,
+                             sizeof(s_ai.snapshot.session_id),
+                             session_id);
+    }
+    s_ai.snapshot.session_open = true;
+    s_ai.session_starting = false;
+    s_ai.snapshot.updated_at_ms = ai_service_now_ms();
+    ai_service_unlock();
+}
+
+void ai_service_set_active_turn(const char *turn_id)
+{
+    ai_service_lock();
+    if (turn_id != NULL) {
+        ai_service_copy_text(s_ai.snapshot.turn_id,
+                             sizeof(s_ai.snapshot.turn_id),
+                             turn_id);
+    } else {
+        s_ai.snapshot.turn_id[0] = '\0';
+    }
+    s_ai.snapshot.reply_pcm_len = 0;
+    s_ai.snapshot.updated_at_ms = ai_service_now_ms();
+    ai_service_unlock();
 }
 
 void ai_service_begin_reconnect(uint32_t *generation)
@@ -316,6 +327,9 @@ void ai_service_begin_cancel(void)
 {
     ai_service_lock();
     ++s_ai.generation;
+    s_ai.session_starting = false;
+    s_ai.input_audio_gate_open = false;
+    s_ai.pending_wake = false;
     ai_service_unlock();
 }
 
@@ -334,7 +348,6 @@ void ai_service_begin_audio_turn(const char *message, uint32_t *generation)
     if (generation != NULL) {
         *generation = s_ai.generation;
     }
-    ai_service_make_turn_id();
     s_ai.snapshot.state = AI_SERVICE_STATE_THINKING;
     s_ai.snapshot.last_error = ESP_OK;
     s_ai.snapshot.reply_pcm_len = 0;
@@ -452,13 +465,13 @@ static esp_err_t post_command(ai_command_t *cmd)
     return ESP_OK;
 }
 
-static uint32_t resolve_recv_watchdog_timeout_ms(uint32_t configured_ms)
+static uint32_t resolve_server_message_timeout_ms(uint32_t configured_ms)
 {
     if (configured_ms == 0) {
-        return AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS;
+        return AI_SERVICE_DEFAULT_SERVER_MESSAGE_TIMEOUT_MS;
     }
-    if (configured_ms > AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS) {
-        return AI_SERVICE_MAX_RECV_WATCHDOG_TIMEOUT_MS;
+    if (configured_ms > AI_SERVICE_MAX_SERVER_MESSAGE_TIMEOUT_MS) {
+        return AI_SERVICE_MAX_SERVER_MESSAGE_TIMEOUT_MS;
     }
     return configured_ms;
 }
@@ -487,7 +500,7 @@ void ai_service_config_init_defaults(ai_service_config_t *config)
     *config = (ai_service_config_t){
         .cloud_uri = AI_SERVICE_CLOUD_URI,
         .device_id = AI_SERVICE_DEVICE_ID,
-        .recv_watchdog_timeout_ms = AI_SERVICE_DEFAULT_RECV_WATCHDOG_TIMEOUT_MS,
+        .server_message_timeout_ms = AI_SERVICE_DEFAULT_SERVER_MESSAGE_TIMEOUT_MS,
     };
 }
 
@@ -507,7 +520,8 @@ esp_err_t ai_service_init(const ai_service_config_t *config)
     memset(&s_ai, 0, sizeof(s_ai));
     ai_service_copy_text(s_ai.cloud_uri, sizeof(s_ai.cloud_uri), config->cloud_uri);
     make_device_id(s_ai.device_id, sizeof(s_ai.device_id), config->device_id);
-    s_ai.recv_watchdog_timeout_ms = resolve_recv_watchdog_timeout_ms(config->recv_watchdog_timeout_ms);
+    s_ai.server_message_timeout_ms =
+        resolve_server_message_timeout_ms(config->server_message_timeout_ms);
     s_ai.event_cb = config->event_cb;
     s_ai.event_ctx = config->event_ctx;
 
@@ -546,8 +560,6 @@ esp_err_t ai_service_start(void)
     sr_service_config_t sr_config;
     sr_service_config_init_defaults(&sr_config);
     sr_config.start_active = false;
-    /* 业务分段由 Cloud server-side endpointing 完成；设备侧 SR 只保留 WakeNet 和 stream PCM。 */
-    sr_config.enable_vad = false;
     ret = sr_service_start(&sr_config, ai_service_on_sr_event, NULL);
     if (ret != ESP_OK) {
         return ret;
@@ -581,17 +593,35 @@ esp_err_t ai_service_set_enabled(bool enabled)
     }
 
     if (enabled) {
+        ai_service_lock();
+        s_ai.run_enabled = true;
+        ai_service_unlock();
+
         esp_err_t ret = sr_service_set_active(true);
         if (ret != ESP_OK) {
+            ai_service_lock();
+            s_ai.run_enabled = false;
+            ai_service_unlock();
+            return ret;
+        }
+
+        ai_command_t cmd = {
+            .type = AI_CMD_START_SESSION,
+        };
+        ret = post_command(&cmd);
+        if (ret != ESP_OK) {
+            (void)sr_service_set_active(false);
+            ai_service_lock();
+            s_ai.run_enabled = false;
+            ai_service_unlock();
             return ret;
         }
     } else {
         (void)sr_service_set_active(false);
+        ai_service_lock();
+        s_ai.run_enabled = false;
+        ai_service_unlock();
     }
-
-    ai_service_lock();
-    s_ai.run_enabled = enabled;
-    ai_service_unlock();
 
     if (s_ai.worker != NULL) {
         xTaskNotifyGive(s_ai.worker);
@@ -643,33 +673,6 @@ esp_err_t ai_service_end(void)
     ai_command_t cmd = {
         .type = AI_CMD_END,
     };
-
-    return post_command(&cmd);
-}
-
-esp_err_t ai_service_submit_pcm_turn(const void *pcm, size_t pcm_len, uint32_t duration_ms)
-{
-    ai_command_t cmd = {
-        .type = AI_CMD_SUBMIT_PCM_TURN,
-        .pcm_len = pcm_len,
-        .duration_ms = duration_ms,
-    };
-
-    if (pcm == NULL || pcm_len == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    if (pcm_len > AI_SERVICE_MAX_UPLOAD_PCM_BYTES) {
-        return ESP_ERR_INVALID_SIZE;
-    }
-    if (!ai_service_worker_enabled()) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    cmd.pcm = malloc(pcm_len);
-    if (cmd.pcm == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-    memcpy(cmd.pcm, pcm, pcm_len);
 
     return post_command(&cmd);
 }

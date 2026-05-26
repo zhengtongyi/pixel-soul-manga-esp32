@@ -206,7 +206,7 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - BOOT 单击翻页。
 - BOOT 双击返回 Home。
 - BOOT 长按打开或退出 AI Footer。
-- 唤醒词、VAD、云端会话和 TTS 播放闭环。
+- 唤醒词、AFE 音频流、云端 endpointing、云端会话和 TTS 播放闭环。
 - 多轮对话、播放期打断、主动退出、超时降级和 `AI BUSY` 恢复。
 - Game 页 KEY 单击得分。
 - 1bit UI 清晰可读。
@@ -225,6 +225,6 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 |---|---|
 | P0 | 固件产品壳闭环，AI Footer 入口和三主页面 |
 | P1 | RTC / SHTC3 / SdService / Info 状态，音频输入输出链路 |
-| P2 | WakeNet / VAD / AudioService / AIService 接入 |
+| P2 | WakeNet / AFE stream / AudioService / AIService 接入 |
 | P3 | 自研云端 AI 16000Hz PCM 多轮对话 |
 | v0.6-showcase | 端云拆仓、关键 AI 场景验收、公开展示文档整理 |

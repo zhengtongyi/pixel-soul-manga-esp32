@@ -56,6 +56,10 @@ if(TEST_CLOUD_PROTOCOL_ENABLED)
     add_compile_definitions(TEST_CLOUD_PROTOCOL_ENABLED=1)
 endif()
 
+if(AI_SESSION_AUTO_TEST_ENABLED)
+    add_compile_definitions(AI_SESSION_AUTO_TEST_ENABLED=1)
+endif()
+
 if(DEFINED TEST_WS_CLIENT_SMOKE_URI)
     add_compile_definitions(TEST_WS_CLIENT_SMOKE_URI="${TEST_WS_CLIENT_SMOKE_URI}")
 endif()

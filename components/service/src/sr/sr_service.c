@@ -84,10 +84,6 @@ static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
     int64_t now_ms;
     sr_tdm_metrics_t metrics = {0};
 
-    /*
-     * 播放打断排查需要看 AFE 之前的 4-slot TDM 原始输入：
-     * slot0/2 是 mic，slot1 是 playback ref，slot3 当前为空。
-     */
     if (!output_active || pcm == NULL || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
         return;
     }
@@ -113,10 +109,10 @@ static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
 #endif
 
 static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
-                                                              sr_service_event_t *event)
+                                                              bool *wake_detected)
 {
-    if (event != NULL) {
-        *event = SR_SERVICE_EVENT_ERROR;
+    if (wake_detected != NULL) {
+        *wake_detected = false;
     }
 
     if (!s_sr.started || !s_sr.config.enable_wake_word || !s_sr.snapshot.active) {
@@ -128,54 +124,12 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
     }
 
     s_sr.snapshot.last_wake_ms = now_ms;
-    s_sr.wake_suppress_until_ms = now_ms + (int64_t)SR_SERVICE_WAKE_SUPPRESS_MS;
-    s_sr.wake_suppress_silence_ms = 0;
-    s_sr.wake_suppress_wait_silence = true;
     s_sr.snapshot.last_error = ESP_OK;
     update_state_locked(SR_SERVICE_STATE_WAKE_DETECTED);
-    if (event != NULL) {
-        *event = SR_SERVICE_EVENT_WAKE_WORD;
+    if (wake_detected != NULL) {
+        *wake_detected = true;
     }
     return ESP_OK;
-}
-
-static bool should_use_interrupt_path_locked(void)
-{
-    /*
-     * 现阶段先关闭播放中抢话路径：实测 wake greeting/TTS 播放会被官方 VAD
-     * 报成 speech，若在 guard 内触发 interrupt，会把 AIService 带入 cancel/error。
-     * 后续确认 AEC/ref 稳定后，再单独打开 barge-in 策略。
-     */
-    return false;
-}
-
-static esp_err_t finish_on_limits_locked(int64_t now_ms, sr_service_event_t *event)
-{
-    if (!s_sr.snapshot.speech_active) {
-        return ESP_OK;
-    }
-
-    if (s_sr.snapshot.current_duration_ms >= s_sr.config.max_record_ms ||
-        s_sr.snapshot.current_bytes >= s_sr.config.max_bytes) {
-        end_turn_locked(now_ms);
-        if (event != NULL) {
-            *event = SR_SERVICE_EVENT_TIMEOUT;
-        }
-    }
-    return ESP_OK;
-}
-
-static esp_err_t SR_SERVICE_HOST_TEST_ONLY process_vad_locked(bool speech,
-                                                              const void *pcm,
-                                                              size_t bytes,
-                                                              uint32_t frame_ms,
-                                                              sr_service_event_t *event);
-
-static void SR_SERVICE_ESP_SR_ONLY process_detect_event(sr_service_event_t event)
-{
-    if (event != SR_SERVICE_EVENT_ERROR) {
-        emit_event(event);
-    }
 }
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
@@ -194,7 +148,7 @@ static esp_err_t sr_backend_init_locked(void)
     int feed_chunksize;
     int feed_channels;
 
-    if (!s_sr.config.enable_wake_word && !s_sr.config.enable_vad) {
+    if (!s_sr.config.enable_wake_word) {
         return ESP_OK;
     }
 
@@ -234,15 +188,7 @@ static esp_err_t sr_backend_init_locked(void)
     afe_cfg->wakenet_model_name = s_sr.config.enable_wake_word ?
         (char *)s_sr.config.wakenet_model_name : NULL;
     afe_cfg->wakenet_mode = DET_MODE_2CH_90;
-    afe_cfg->vad_init = s_sr.config.enable_vad;
-    /*
-     * VAD 的主要去抖交给 ESP-SR。SRService 只保留很薄的状态确认层，
-     * 避免键盘声/短噪声直接触发上传，同时用 pre-roll 补回句首。
-     */
-    afe_cfg->vad_mode = VAD_MODE_2;
-    afe_cfg->vad_min_speech_ms = SR_SERVICE_AFE_VAD_MIN_SPEECH_MS;
-    afe_cfg->vad_min_noise_ms = SR_SERVICE_AFE_VAD_MIN_NOISE_MS;
-    afe_cfg->vad_delay_ms = SR_SERVICE_AFE_VAD_DELAY_MS;
+    afe_cfg->vad_init = false;
     afe_cfg->agc_init = false;
     afe_cfg->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
     afe_cfg->fixed_output_channel = false;
@@ -405,9 +351,7 @@ static void sr_detect_task(void *arg)
             s_sr.afe_handle->fetch_with_delay(s_sr.afe_data,
                                               pdMS_TO_TICKS(SR_SERVICE_FETCH_TIMEOUT_MS)) :
             s_sr.afe_handle->fetch(s_sr.afe_data);
-        sr_service_event_t wake_event = SR_SERVICE_EVENT_ERROR;
-        sr_service_event_t vad_event = SR_SERVICE_EVENT_ERROR;
-        uint32_t frame_ms = 0;
+        bool wake_detected = false;
 
         if (!sr_service_run_enabled()) {
             continue;
@@ -424,27 +368,16 @@ static void sr_detect_task(void *arg)
 
         sr_lock();
         if (s_sr.config.enable_wake_word && res->wakeup_state == WAKENET_DETECTED) {
-            (void)handle_wake_locked(sr_now_ms(), &wake_event);
+            (void)handle_wake_locked(sr_now_ms(), &wake_detected);
         }
         if (res->data != NULL && res->data_size > 0) {
-            frame_ms = bytes_to_ms((size_t)res->data_size);
-            if (frame_ms == 0) {
-                frame_ms = 10;
-            }
+            update_levels_locked(res->data, (size_t)res->data_size);
             stream_ring_write_locked(res->data, (size_t)res->data_size);
-            if (s_sr.config.enable_vad) {
-                (void)process_vad_locked(res->vad_state == VAD_SPEECH,
-                                         res->data,
-                                         (size_t)res->data_size,
-                                         frame_ms,
-                                         &vad_event);
-            }
         }
         sr_unlock();
 
-        if (sr_service_run_enabled()) {
-            process_detect_event(wake_event);
-            process_detect_event(vad_event);
+        if (sr_service_run_enabled() && wake_detected) {
+            emit_event(SR_SERVICE_EVENT_WAKE_WORD);
         }
     }
 
@@ -454,7 +387,7 @@ static void sr_detect_task(void *arg)
 
 static esp_err_t sr_backend_start_tasks_locked(void)
 {
-    if (!s_sr.config.enable_wake_word && !s_sr.config.enable_vad) {
+    if (!s_sr.config.enable_wake_word) {
         return ESP_OK;
     }
 
@@ -534,131 +467,6 @@ static void sr_backend_wait_stopped(void)
 }
 #endif
 
-static esp_err_t SR_SERVICE_HOST_TEST_ONLY process_vad_locked(bool speech,
-                                                              const void *pcm,
-                                                              size_t bytes,
-                                                              uint32_t frame_ms,
-                                                              sr_service_event_t *event)
-{
-    int64_t now_ms = sr_now_ms();
-    bool was_active;
-    esp_err_t ret;
-
-    if (event != NULL) {
-        *event = SR_SERVICE_EVENT_ERROR;
-    }
-    if (!s_sr.started || !s_sr.config.enable_vad || !s_sr.snapshot.active) {
-        return ESP_OK;
-    }
-
-    update_levels_locked(pcm, bytes);
-    if (s_sr.wake_suppress_wait_silence) {
-        bool suppress_timeout = s_sr.wake_suppress_until_ms > 0 &&
-                                now_ms >= s_sr.wake_suppress_until_ms;
-        if (speech) {
-            s_sr.wake_suppress_silence_ms = 0;
-        } else {
-            s_sr.wake_suppress_silence_ms += frame_ms;
-        }
-        /* WakeNet 命中后丢弃唤醒词尾音，直到静音或最大保护窗口结束。 */
-        s_sr.speech_ms = 0;
-        s_sr.silence_ms = 0;
-        s_sr.interrupt_ms = 0;
-        s_sr.turn_size = 0;
-        s_sr.snapshot.speech_active = false;
-        s_sr.snapshot.current_bytes = 0;
-        s_sr.snapshot.current_duration_ms = 0;
-        if (!suppress_timeout &&
-            s_sr.wake_suppress_silence_ms < s_sr.config.silence_end_window_ms) {
-            return ESP_OK;
-        }
-        s_sr.wake_suppress_wait_silence = false;
-        s_sr.wake_suppress_until_ms = 0;
-        s_sr.wake_suppress_silence_ms = 0;
-        return ESP_OK;
-    }
-    if (s_sr.wake_suppress_until_ms > 0 && now_ms < s_sr.wake_suppress_until_ms) {
-        /* WakeNet 命中后先丢掉唤醒词尾音，避免“你好小智”被提交成第一轮 turn。 */
-        s_sr.speech_ms = 0;
-        s_sr.silence_ms = 0;
-        s_sr.interrupt_ms = 0;
-        s_sr.turn_size = 0;
-        s_sr.snapshot.speech_active = false;
-        s_sr.snapshot.current_bytes = 0;
-        s_sr.snapshot.current_duration_ms = 0;
-        return ESP_OK;
-    }
-    write_pre_roll_locked(pcm, bytes);
-    log_vad_trace_locked(speech, frame_ms, "afe");
-
-    was_active = s_sr.snapshot.speech_active;
-    if (speech && !was_active &&
-        s_sr.config.speech_start_min_rms > 0 &&
-        s_sr.snapshot.rms < s_sr.config.speech_start_min_rms) {
-        /* VAD 偶尔会把键盘等瞬态噪声判成人声；起始阶段先用 RMS 做轻量门限。 */
-        speech = false;
-        log_vad_trace_locked(speech, frame_ms, "rms_gate");
-    }
-
-    if (speech) {
-        s_sr.silence_ms = 0;
-
-        if (should_use_interrupt_path_locked() && !was_active) {
-            s_sr.interrupt_ms += frame_ms;
-            if (s_sr.interrupt_ms >= s_sr.config.interrupt_confirm_ms) {
-                ret = begin_turn_locked(now_ms);
-                if (ret != ESP_OK) {
-                    set_error_locked(ret);
-                    return ret;
-                }
-                if (event != NULL) {
-                    *event = SR_SERVICE_EVENT_INTERRUPT;
-                }
-            }
-            return finish_on_limits_locked(now_ms, event);
-        }
-
-        s_sr.speech_ms += frame_ms;
-        if (!was_active && s_sr.speech_ms >= s_sr.config.speech_start_window_ms) {
-            ret = begin_turn_locked(now_ms);
-            if (ret != ESP_OK) {
-                set_error_locked(ret);
-                return ret;
-            }
-            if (event != NULL) {
-                *event = SR_SERVICE_EVENT_SPEECH_START;
-            }
-            return finish_on_limits_locked(now_ms, event);
-        }
-    } else {
-        s_sr.speech_ms = 0;
-        s_sr.interrupt_ms = 0;
-        if (was_active) {
-            s_sr.silence_ms += frame_ms;
-            if (s_sr.silence_ms >= s_sr.config.silence_end_window_ms) {
-                end_turn_locked(now_ms);
-                if (event != NULL) {
-                    *event = SR_SERVICE_EVENT_SPEECH_END;
-                }
-                return ESP_OK;
-            }
-        }
-    }
-
-    if (was_active && s_sr.snapshot.speech_active) {
-        ret = append_turn_locked(pcm, bytes);
-        if (ret != ESP_OK) {
-            end_turn_locked(now_ms);
-            if (event != NULL) {
-                *event = SR_SERVICE_EVENT_TIMEOUT;
-            }
-            return ESP_OK;
-        }
-    }
-
-    return finish_on_limits_locked(now_ms, event);
-}
-
 void sr_service_config_init_defaults(sr_service_config_t *config)
 {
     if (config == NULL) {
@@ -667,17 +475,9 @@ void sr_service_config_init_defaults(sr_service_config_t *config)
 
     *config = (sr_service_config_t){
         .enable_wake_word = true,
-        .enable_vad = true,
         .start_active = true,
         .model_partition_label = SR_SERVICE_MODEL_PARTITION_LABEL,
         .wakenet_model_name = SR_SERVICE_WAKENET_MODEL_NAME,
-        .speech_start_window_ms = SR_SERVICE_SPEECH_START_WINDOW_MS,
-        .silence_end_window_ms = SR_SERVICE_SILENCE_END_WINDOW_MS,
-        .interrupt_confirm_ms = SR_SERVICE_INTERRUPT_CONFIRM_MS,
-        .speech_start_min_rms = SR_SERVICE_SPEECH_START_MIN_RMS,
-        .max_record_ms = SR_SERVICE_MAX_RECORD_MS,
-        .max_bytes = SR_SERVICE_MAX_AUDIO_BYTES,
-        .pre_roll_ms = SR_SERVICE_PRE_ROLL_MS,
     };
 }
 
@@ -695,17 +495,6 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     }
 
     copy_text_config(&resolved, config);
-    resolved.speech_start_window_ms =
-        resolve_u32(resolved.speech_start_window_ms, SR_SERVICE_SPEECH_START_WINDOW_MS);
-    resolved.silence_end_window_ms =
-        resolve_u32(resolved.silence_end_window_ms, SR_SERVICE_SILENCE_END_WINDOW_MS);
-    resolved.interrupt_confirm_ms =
-        resolve_u32(resolved.interrupt_confirm_ms, SR_SERVICE_INTERRUPT_CONFIRM_MS);
-    resolved.speech_start_min_rms =
-        resolve_u32(resolved.speech_start_min_rms, SR_SERVICE_SPEECH_START_MIN_RMS);
-    resolved.max_record_ms = resolve_u32(resolved.max_record_ms, SR_SERVICE_MAX_RECORD_MS);
-    resolved.max_bytes = resolve_u32(resolved.max_bytes, SR_SERVICE_MAX_AUDIO_BYTES);
-    resolved.pre_roll_ms = resolve_u32(resolved.pre_roll_ms, SR_SERVICE_PRE_ROLL_MS);
 
     if (s_sr.lock == NULL) {
         s_sr.lock = xSemaphoreCreateMutex();
@@ -729,7 +518,6 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     s_sr.run_enabled = resolved.start_active;
     s_sr.snapshot.state = SR_SERVICE_STATE_INIT;
     s_sr.snapshot.wake_ready = resolved.enable_wake_word;
-    s_sr.snapshot.vad_ready = resolved.enable_vad;
     s_sr.snapshot.active = resolved.start_active;
     s_sr.snapshot.last_error = ESP_OK;
     ret = alloc_buffers_locked();
@@ -782,9 +570,8 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     sr_unlock();
 
     ESP_LOGI(TAG,
-             "SR service started wake=%d vad=%d enabled=%d",
-             resolved.enable_wake_word,
-             resolved.enable_vad,
+             "SR service started wake=%d enabled=%d",
+             resolved.enable_wake_word ? 1 : 0,
              resolved.start_active ? 1 : 0);
     return ESP_OK;
 }
@@ -838,49 +625,6 @@ esp_err_t sr_service_set_active(bool active)
     sr_notify_tasks();
 #endif
     return ESP_OK;
-}
-
-esp_err_t sr_service_take_speech_end_audio(uint8_t **data,
-                                           size_t *size,
-                                           uint32_t *duration_ms)
-{
-    uint8_t *copy;
-
-    if (data == NULL || size == NULL || duration_ms == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    *data = NULL;
-    *size = 0;
-    *duration_ms = 0;
-
-    sr_lock();
-    if (s_sr.turn_size == 0 || s_sr.turn == NULL) {
-        sr_unlock();
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    copy = malloc(s_sr.turn_size);
-    if (copy == NULL) {
-        sr_unlock();
-        return ESP_ERR_NO_MEM;
-    }
-
-    memcpy(copy, s_sr.turn, s_sr.turn_size);
-    *data = copy;
-    *size = s_sr.turn_size;
-    *duration_ms = s_sr.snapshot.current_duration_ms;
-
-    s_sr.turn_size = 0;
-    s_sr.snapshot.current_bytes = 0;
-    s_sr.snapshot.current_duration_ms = 0;
-    sr_unlock();
-    return ESP_OK;
-}
-
-void sr_service_release_speech_audio(uint8_t *data)
-{
-    free(data);
 }
 
 esp_err_t sr_service_stream_reset(void)
@@ -944,36 +688,15 @@ void sr_service_test_reset(void)
 
 esp_err_t sr_service_test_feed_wake(void)
 {
-    sr_service_event_t event = SR_SERVICE_EVENT_ERROR;
+    bool wake_detected = false;
     esp_err_t ret;
 
     sr_lock();
-    ret = handle_wake_locked(sr_now_ms(), &event);
+    ret = handle_wake_locked(sr_now_ms(), &wake_detected);
     sr_unlock();
 
-    if (ret == ESP_OK && event == SR_SERVICE_EVENT_WAKE_WORD) {
-        emit_event(event);
-    }
-    return ret;
-}
-
-esp_err_t sr_service_test_feed_vad(bool speech,
-                                   const void *pcm,
-                                   size_t bytes,
-                                   uint32_t frame_ms)
-{
-    sr_service_event_t event = SR_SERVICE_EVENT_ERROR;
-    esp_err_t ret;
-
-    sr_lock();
-    stream_ring_write_locked(pcm, bytes);
-    ret = process_vad_locked(speech, pcm, bytes, frame_ms, &event);
-    sr_unlock();
-
-    if (ret == ESP_OK && event != SR_SERVICE_EVENT_ERROR) {
-        emit_event(event);
-    } else if (ret != ESP_OK) {
-        emit_event(SR_SERVICE_EVENT_ERROR);
+    if (ret == ESP_OK && wake_detected) {
+        emit_event(SR_SERVICE_EVENT_WAKE_WORD);
     }
     return ret;
 }

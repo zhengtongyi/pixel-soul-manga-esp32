@@ -29,7 +29,12 @@ static esp_err_t copy_string(char *dst, size_t dst_size, const char *src)
 
 static esp_err_t validate_audio_config(const cloud_audio_stream_config_t *cfg)
 {
-    if (cfg == NULL || !is_non_empty(cfg->format)) {
+    if (cfg == NULL ||
+        !is_non_empty(cfg->media_type) ||
+        !is_non_empty(cfg->format)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (strcmp(cfg->media_type, CLOUD_PROTOCOL_DEFAULT_MEDIA_TYPE) != 0) {
         return ESP_ERR_INVALID_ARG;
     }
     if (cfg->sample_rate == 0 || cfg->channels == 0 || cfg->bits_per_sample == 0) {
@@ -49,6 +54,7 @@ void cloud_protocol_default_audio_config(cloud_audio_stream_config_t *out)
     }
 
     memset(out, 0, sizeof(*out));
+    (void)copy_string(out->media_type, sizeof(out->media_type), CLOUD_PROTOCOL_DEFAULT_MEDIA_TYPE);
     (void)copy_string(out->format, sizeof(out->format), CLOUD_PROTOCOL_DEFAULT_AUDIO_FORMAT);
     out->sample_rate = CLOUD_PROTOCOL_DEFAULT_SAMPLE_RATE;
     out->channels = CLOUD_PROTOCOL_DEFAULT_CHANNELS;
@@ -64,11 +70,14 @@ static bool add_optional_string(cJSON *root, const char *name, const char *value
     return cJSON_AddStringToObject(root, name, value) != NULL;
 }
 
-static bool add_audio_config(cJSON *root, const char *name, const cloud_audio_stream_config_t *cfg)
+static bool add_media_config(cJSON *root, const char *name, const cloud_audio_stream_config_t *cfg)
 {
     cJSON *audio = cJSON_AddObjectToObject(root, name);
 
     if (audio == NULL) {
+        return false;
+    }
+    if (cJSON_AddStringToObject(audio, "media_type", cfg->media_type) == NULL) {
         return false;
     }
     if (cJSON_AddStringToObject(audio, "format", cfg->format) == NULL) {
@@ -80,13 +89,9 @@ static bool add_audio_config(cJSON *root, const char *name, const cloud_audio_st
     if (cJSON_AddNumberToObject(audio, "channels", cfg->channels) == NULL) {
         return false;
     }
-    if (cJSON_AddNumberToObject(audio, "bits_per_sample", cfg->bits_per_sample) == NULL) {
-        return false;
-    }
-    return cJSON_AddNumberToObject(audio, "gain_db", cfg->gain_db) != NULL;
+    return cJSON_AddNumberToObject(audio, "bits_per_sample", cfg->bits_per_sample) != NULL;
 }
 
-/* 阶段 1：所有上行 builder 统一通过 cJSON 生成 compact JSON，调用方负责提供发送缓冲。 */
 static esp_err_t print_json(cJSON *root, char *buf, size_t buf_size, size_t *out_len)
 {
     char *json;
@@ -123,17 +128,17 @@ static esp_err_t build_json(cJSON *root, char *buf, size_t buf_size, size_t *out
     return ret;
 }
 
-esp_err_t cloud_protocol_build_connect(char *buf,
-                                       size_t buf_size,
-                                       const char *device_id,
-                                       const cloud_audio_stream_config_t *input_cfg,
-                                       const cloud_audio_stream_config_t *output_cfg,
-                                       const char *trace_id,
-                                       size_t *out_len)
+esp_err_t cloud_protocol_build_session_start(char *buf,
+                                             size_t buf_size,
+                                             const char *client_id,
+                                             const cloud_audio_stream_config_t *input_cfg,
+                                             const cloud_audio_stream_config_t *output_cfg,
+                                             const char *trace_id,
+                                             size_t *out_len)
 {
     cJSON *root;
 
-    if (buf == NULL || !is_non_empty(device_id) ||
+    if (buf == NULL || !is_non_empty(client_id) ||
         validate_audio_config(input_cfg) != ESP_OK ||
         validate_audio_config(output_cfg) != ESP_OK) {
         return ESP_ERR_INVALID_ARG;
@@ -144,10 +149,11 @@ esp_err_t cloud_protocol_build_connect(char *buf,
         return ESP_ERR_NO_MEM;
     }
 
-    if (cJSON_AddStringToObject(root, "type", "connect") == NULL ||
-        cJSON_AddStringToObject(root, "device_id", device_id) == NULL ||
-        !add_audio_config(root, "input_audio_config", input_cfg) ||
-        !add_audio_config(root, "output_audio_config", output_cfg) ||
+    if (cJSON_AddStringToObject(root, "type", "session_start") == NULL ||
+        cJSON_AddStringToObject(root, "protocol_version", CLOUD_PROTOCOL_VERSION) == NULL ||
+        cJSON_AddStringToObject(root, "client_id", client_id) == NULL ||
+        !add_media_config(root, "input_media_config", input_cfg) ||
+        !add_media_config(root, "output_media_config", output_cfg) ||
         !add_optional_string(root, "trace_id", trace_id)) {
         cJSON_Delete(root);
         return ESP_ERR_NO_MEM;
@@ -156,12 +162,13 @@ esp_err_t cloud_protocol_build_connect(char *buf,
     return build_json(root, buf, buf_size, out_len);
 }
 
-esp_err_t cloud_protocol_build_hello(char *buf,
-                                     size_t buf_size,
-                                     const char *session_id,
-                                     bool cold_start_warmup,
-                                     const char *trace_id,
-                                     size_t *out_len)
+esp_err_t cloud_protocol_build_wake_start(char *buf,
+                                          size_t buf_size,
+                                          const char *session_id,
+                                          const char *reason,
+                                          bool cold_start_warmup,
+                                          const char *trace_id,
+                                          size_t *out_len)
 {
     cJSON *root;
 
@@ -174,9 +181,10 @@ esp_err_t cloud_protocol_build_hello(char *buf,
         return ESP_ERR_NO_MEM;
     }
 
-    if (cJSON_AddStringToObject(root, "type", "hello") == NULL ||
+    if (cJSON_AddStringToObject(root, "type", "wake_start") == NULL ||
         cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
         cJSON_AddBoolToObject(root, "cold_start_warmup", cold_start_warmup) == NULL ||
+        !add_optional_string(root, "reason", reason) ||
         !add_optional_string(root, "trace_id", trace_id)) {
         cJSON_Delete(root);
         return ESP_ERR_NO_MEM;
@@ -185,21 +193,16 @@ esp_err_t cloud_protocol_build_hello(char *buf,
     return build_json(root, buf, buf_size, out_len);
 }
 
-esp_err_t cloud_protocol_build_audio_with_purpose(char *buf,
-                                                  size_t buf_size,
-                                                  const char *session_id,
-                                                  const char *turn_id,
-                                                  const cloud_audio_stream_config_t *cfg,
-                                                  size_t actual_bytes,
-                                                  uint32_t duration_ms,
-                                                  const char *purpose,
-                                                  const char *trace_id,
-                                                  size_t *out_len)
+esp_err_t cloud_protocol_build_session_close(char *buf,
+                                             size_t buf_size,
+                                             const char *session_id,
+                                             const char *reason,
+                                             const char *trace_id,
+                                             size_t *out_len)
 {
     cJSON *root;
 
-    if (buf == NULL || !is_non_empty(session_id) || !is_non_empty(turn_id) ||
-        validate_audio_config(cfg) != ESP_OK) {
+    if (buf == NULL || !is_non_empty(session_id)) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -208,16 +211,9 @@ esp_err_t cloud_protocol_build_audio_with_purpose(char *buf,
         return ESP_ERR_NO_MEM;
     }
 
-    if (cJSON_AddStringToObject(root, "type", "audio") == NULL ||
+    if (cJSON_AddStringToObject(root, "type", "session_close") == NULL ||
         cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
-        cJSON_AddStringToObject(root, "turn_id", turn_id) == NULL ||
-        cJSON_AddStringToObject(root, "audio_format", cfg->format) == NULL ||
-        cJSON_AddNumberToObject(root, "sample_rate", cfg->sample_rate) == NULL ||
-        cJSON_AddNumberToObject(root, "channels", cfg->channels) == NULL ||
-        cJSON_AddNumberToObject(root, "bits_per_sample", cfg->bits_per_sample) == NULL ||
-        cJSON_AddNumberToObject(root, "actual_bytes", (double)actual_bytes) == NULL ||
-        cJSON_AddNumberToObject(root, "duration_ms", duration_ms) == NULL ||
-        !add_optional_string(root, "purpose", purpose) ||
+        !add_optional_string(root, "reason", reason) ||
         !add_optional_string(root, "trace_id", trace_id)) {
         cJSON_Delete(root);
         return ESP_ERR_NO_MEM;
@@ -226,41 +222,23 @@ esp_err_t cloud_protocol_build_audio_with_purpose(char *buf,
     return build_json(root, buf, buf_size, out_len);
 }
 
-esp_err_t cloud_protocol_build_audio(char *buf,
+esp_err_t cloud_protocol_build_error(char *buf,
                                      size_t buf_size,
+                                     const char *code,
+                                     const char *message,
+                                     bool retryable,
+                                     const char *scope,
                                      const char *session_id,
                                      const char *turn_id,
-                                     const cloud_audio_stream_config_t *cfg,
-                                     size_t actual_bytes,
-                                     uint32_t duration_ms,
                                      const char *trace_id,
                                      size_t *out_len)
 {
-    return cloud_protocol_build_audio_with_purpose(buf,
-                                                   buf_size,
-                                                   session_id,
-                                                   turn_id,
-                                                   cfg,
-                                                   actual_bytes,
-                                                   duration_ms,
-                                                   NULL,
-                                                    trace_id,
-                                                    out_len);
-}
-
-esp_err_t cloud_protocol_build_audio_stream_start(char *buf,
-                                                  size_t buf_size,
-                                                  const char *session_id,
-                                                  const char *turn_id,
-                                                  const char *stream_id,
-                                                  const char *trace_id,
-                                                  size_t *out_len)
-{
     cJSON *root;
 
-    if (buf == NULL || !is_non_empty(session_id) ||
-        !is_non_empty(turn_id) || !is_non_empty(stream_id) ||
-        !is_non_empty(trace_id)) {
+    if (buf == NULL ||
+        !is_non_empty(code) ||
+        !is_non_empty(message) ||
+        !is_non_empty(scope)) {
         return ESP_ERR_INVALID_ARG;
     }
 
@@ -269,70 +247,13 @@ esp_err_t cloud_protocol_build_audio_stream_start(char *buf,
         return ESP_ERR_NO_MEM;
     }
 
-    if (cJSON_AddStringToObject(root, "type", "audio_stream_start") == NULL ||
-        cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
-        cJSON_AddStringToObject(root, "turn_id", turn_id) == NULL ||
-        cJSON_AddStringToObject(root, "stream_id", stream_id) == NULL ||
-        cJSON_AddStringToObject(root, "trace_id", trace_id) == NULL) {
-        cJSON_Delete(root);
-        return ESP_ERR_NO_MEM;
-    }
-
-    return build_json(root, buf, buf_size, out_len);
-}
-
-esp_err_t cloud_protocol_build_audio_stream_end(char *buf,
-                                                size_t buf_size,
-                                                const char *session_id,
-                                                const char *stream_id,
-                                                const char *reason,
-                                                size_t *out_len)
-{
-    cJSON *root;
-
-    if (buf == NULL || !is_non_empty(session_id) || !is_non_empty(stream_id)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    root = cJSON_CreateObject();
-    if (root == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    if (cJSON_AddStringToObject(root, "type", "audio_stream_end") == NULL ||
-        cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
-        cJSON_AddStringToObject(root, "stream_id", stream_id) == NULL ||
-        !add_optional_string(root, "reason", reason)) {
-        cJSON_Delete(root);
-        return ESP_ERR_NO_MEM;
-    }
-
-    return build_json(root, buf, buf_size, out_len);
-}
-
-esp_err_t cloud_protocol_build_cancel(char *buf,
-                                      size_t buf_size,
-                                      const char *session_id,
-                                      const char *turn_id,
-                                      const char *reason,
-                                      const char *trace_id,
-                                      size_t *out_len)
-{
-    cJSON *root;
-
-    if (buf == NULL || !is_non_empty(session_id)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    root = cJSON_CreateObject();
-    if (root == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    if (cJSON_AddStringToObject(root, "type", "cancel") == NULL ||
-        cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
+    if (cJSON_AddStringToObject(root, "type", "error") == NULL ||
+        cJSON_AddStringToObject(root, "code", code) == NULL ||
+        cJSON_AddStringToObject(root, "message", message) == NULL ||
+        cJSON_AddBoolToObject(root, "retryable", retryable) == NULL ||
+        cJSON_AddStringToObject(root, "scope", scope) == NULL ||
+        !add_optional_string(root, "session_id", session_id) ||
         !add_optional_string(root, "turn_id", turn_id) ||
-        !add_optional_string(root, "reason", reason) ||
         !add_optional_string(root, "trace_id", trace_id)) {
         cJSON_Delete(root);
         return ESP_ERR_NO_MEM;
@@ -341,36 +262,6 @@ esp_err_t cloud_protocol_build_cancel(char *buf,
     return build_json(root, buf, buf_size, out_len);
 }
 
-esp_err_t cloud_protocol_build_end(char *buf,
-                                   size_t buf_size,
-                                   const char *session_id,
-                                   const char *reason,
-                                   const char *trace_id,
-                                   size_t *out_len)
-{
-    cJSON *root;
-
-    if (buf == NULL || !is_non_empty(session_id)) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    root = cJSON_CreateObject();
-    if (root == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-
-    if (cJSON_AddStringToObject(root, "type", "end") == NULL ||
-        cJSON_AddStringToObject(root, "session_id", session_id) == NULL ||
-        !add_optional_string(root, "reason", reason) ||
-        !add_optional_string(root, "trace_id", trace_id)) {
-        cJSON_Delete(root);
-        return ESP_ERR_NO_MEM;
-    }
-
-    return build_json(root, buf, buf_size, out_len);
-}
-
-/* 阶段 2：下行 parser 只复制固定字段，未知字段不进入设备侧结构体。 */
 static cJSON *get_item(const cJSON *root, const char *name)
 {
     return cJSON_GetObjectItemCaseSensitive(root, name);
@@ -395,6 +286,29 @@ static esp_err_t get_optional_string(const cJSON *root, const char *name, char *
     }
     if (!cJSON_IsString(item) || !is_non_empty(item->valuestring)) {
         return ESP_ERR_INVALID_ARG;
+    }
+    return copy_string(dst, dst_size, item->valuestring);
+}
+
+static esp_err_t get_optional_string_allow_empty(const cJSON *root,
+                                                const char *name,
+                                                char *dst,
+                                                size_t dst_size)
+{
+    cJSON *item = get_item(root, name);
+
+    if (dst == NULL || dst_size == 0) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (item == NULL || cJSON_IsNull(item)) {
+        return ESP_OK;
+    }
+    if (!cJSON_IsString(item)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (item->valuestring == NULL || item->valuestring[0] == '\0') {
+        dst[0] = '\0';
+        return ESP_OK;
     }
     return copy_string(dst, dst_size, item->valuestring);
 }
@@ -509,7 +423,7 @@ static esp_err_t get_signed_number(const cJSON *root,
     return ESP_OK;
 }
 
-static esp_err_t parse_audio_config(const cJSON *root,
+static esp_err_t parse_media_config(const cJSON *root,
                                     const char *name,
                                     cloud_audio_stream_config_t *out)
 {
@@ -520,6 +434,12 @@ static esp_err_t parse_audio_config(const cJSON *root,
 
     if (!cJSON_IsObject(audio) || out == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+
+    memset(out, 0, sizeof(*out));
+    ret = get_required_string(audio, "media_type", out->media_type, sizeof(out->media_type));
+    if (ret != ESP_OK) {
+        return ret;
     }
 
     ret = get_required_string(audio, "format", out->format, sizeof(out->format));
@@ -558,63 +478,44 @@ static esp_err_t parse_audio_config(const cJSON *root,
     return validate_audio_config(out);
 }
 
-/* connect_ack 绑定本连接实际音频能力，后续 ws_client 可据此校验本地配置。 */
-static esp_err_t parse_connect_ack(const cJSON *root, cloud_protocol_message_t *out)
+static esp_err_t parse_session_start_ack(const cJSON *root, cloud_protocol_message_t *out)
 {
     esp_err_t ret;
 
-    ret = get_required_string(root, "device_id", out->device_id, sizeof(out->device_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
     ret = get_required_bool(root, "accepted", &out->accepted);
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = parse_audio_config(root, "input_audio_config", &out->input_audio_config);
+    ret = get_optional_string(root, "client_id", out->client_id, sizeof(out->client_id));
     if (ret != ESP_OK) {
         return ret;
     }
-    return parse_audio_config(root, "output_audio_config", &out->output_audio_config);
+    if (out->client_id[0] != '\0') {
+        ret = copy_string(out->device_id, sizeof(out->device_id), out->client_id);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+    }
+    ret = get_required_string(root, "session_id", out->session_id, sizeof(out->session_id));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = parse_media_config(root, "input_media_config", &out->input_audio_config);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return parse_media_config(root, "output_media_config", &out->output_audio_config);
 }
 
-static esp_err_t parse_hello_ack(const cJSON *root, cloud_protocol_message_t *out)
+static esp_err_t parse_turn_new(const cJSON *root, cloud_protocol_message_t *out)
 {
     esp_err_t ret;
 
-    ret = get_optional_string(root, "device_id", out->device_id, sizeof(out->device_id));
+    ret = get_required_string(root, "session_id", out->session_id, sizeof(out->session_id));
     if (ret != ESP_OK) {
         return ret;
     }
-    ret = get_required_bool(root, "started", &out->started);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    return get_required_string(root, "session_id", out->session_id, sizeof(out->session_id));
-}
-
-/* event 只承载会话/turn/控制类事件；data 仍留给后续业务层按需扩展。 */
-static esp_err_t parse_event(const cJSON *root, cloud_protocol_message_t *out)
-{
-    esp_err_t ret;
-
-    ret = get_optional_string(root, "device_id", out->device_id, sizeof(out->device_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_required_string(root, "event", out->event, sizeof(out->event));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_optional_string(root, "session_id", out->session_id, sizeof(out->session_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_optional_string(root, "turn_id", out->turn_id, sizeof(out->turn_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_optional_string(root, "stream_id", out->stream_id, sizeof(out->stream_id));
+    ret = get_required_string(root, "turn_id", out->turn_id, sizeof(out->turn_id));
     if (ret != ESP_OK) {
         return ret;
     }
@@ -628,33 +529,67 @@ static esp_err_t parse_event(const cJSON *root, cloud_protocol_message_t *out)
             return ret;
         }
     }
-    ret = get_optional_string(root, "reason", out->reason, sizeof(out->reason));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    if (out->reason[0] == '\0') {
-        ret = get_optional_data_string(root, "reason", out->reason, sizeof(out->reason));
-        if (ret != ESP_OK) {
-            return ret;
-        }
-    }
     return get_optional_json(root, "data", out->data_json, sizeof(out->data_json));
 }
 
-/* error 只暴露 Cloud 对设备公开的错误码和消息，不解析内部 provider 字段。 */
+static esp_err_t parse_output_text(const cJSON *root, cloud_protocol_message_t *out)
+{
+    esp_err_t ret;
+
+    ret = get_required_string(root, "session_id", out->session_id, sizeof(out->session_id));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = get_required_string(root, "turn_id", out->turn_id, sizeof(out->turn_id));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = get_required_string(root, "text", out->text, sizeof(out->text));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return get_number(root, "chunk_index", false, UINT32_MAX, &out->chunk_index);
+}
+
+static esp_err_t parse_turn_done(const cJSON *root, cloud_protocol_message_t *out)
+{
+    esp_err_t ret;
+
+    ret = get_required_string(root, "session_id", out->session_id, sizeof(out->session_id));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return get_required_string(root, "turn_id", out->turn_id, sizeof(out->turn_id));
+}
+
+static esp_err_t parse_session_close(const cJSON *root, cloud_protocol_message_t *out)
+{
+    esp_err_t ret;
+
+    ret = get_optional_string_allow_empty(root, "session_id", out->session_id, sizeof(out->session_id));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    return get_optional_string_allow_empty(root, "reason", out->reason, sizeof(out->reason));
+}
+
 static esp_err_t parse_error(const cJSON *root, cloud_protocol_message_t *out)
 {
     esp_err_t ret;
 
-    ret = get_optional_string(root, "device_id", out->device_id, sizeof(out->device_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
     ret = get_required_string(root, "code", out->code, sizeof(out->code));
     if (ret != ESP_OK) {
         return ret;
     }
     ret = get_required_string(root, "message", out->message, sizeof(out->message));
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = get_required_bool(root, "retryable", &out->retryable);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = get_required_string(root, "scope", out->scope, sizeof(out->scope));
     if (ret != ESP_OK) {
         return ret;
     }
@@ -665,37 +600,25 @@ static esp_err_t parse_error(const cJSON *root, cloud_protocol_message_t *out)
     return get_optional_string(root, "turn_id", out->turn_id, sizeof(out->turn_id));
 }
 
-static esp_err_t parse_disconnect(const cJSON *root, cloud_protocol_message_t *out)
-{
-    esp_err_t ret;
-
-    ret = get_optional_string(root, "device_id", out->device_id, sizeof(out->device_id));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    ret = get_required_string(root, "reason", out->reason, sizeof(out->reason));
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    return get_optional_string(root, "session_id", out->session_id, sizeof(out->session_id));
-}
-
 static cloud_protocol_message_type_t message_type_from_string(const char *type)
 {
-    if (strcmp(type, "connect_ack") == 0) {
-        return CLOUD_PROTOCOL_MSG_CONNECT_ACK;
+    if (strcmp(type, "session_start_ack") == 0) {
+        return CLOUD_PROTOCOL_MSG_SESSION_START_ACK;
     }
-    if (strcmp(type, "hello_ack") == 0) {
-        return CLOUD_PROTOCOL_MSG_HELLO_ACK;
+    if (strcmp(type, "turn_new") == 0) {
+        return CLOUD_PROTOCOL_MSG_TURN_NEW;
     }
-    if (strcmp(type, "event") == 0) {
-        return CLOUD_PROTOCOL_MSG_EVENT;
+    if (strcmp(type, "output_text") == 0) {
+        return CLOUD_PROTOCOL_MSG_OUTPUT_TEXT;
+    }
+    if (strcmp(type, "turn_done") == 0) {
+        return CLOUD_PROTOCOL_MSG_TURN_DONE;
+    }
+    if (strcmp(type, "session_close") == 0) {
+        return CLOUD_PROTOCOL_MSG_SESSION_CLOSE;
     }
     if (strcmp(type, "error") == 0) {
         return CLOUD_PROTOCOL_MSG_ERROR;
-    }
-    if (strcmp(type, "disconnect") == 0) {
-        return CLOUD_PROTOCOL_MSG_DISCONNECT;
     }
     return CLOUD_PROTOCOL_MSG_UNKNOWN;
 }
@@ -703,19 +626,21 @@ static cloud_protocol_message_type_t message_type_from_string(const char *type)
 static esp_err_t parse_known_message(const cJSON *root, cloud_protocol_message_t *out)
 {
     switch (out->type) {
-    case CLOUD_PROTOCOL_MSG_CONNECT_ACK:
-        return parse_connect_ack(root, out);
-    case CLOUD_PROTOCOL_MSG_HELLO_ACK:
-        return parse_hello_ack(root, out);
-    case CLOUD_PROTOCOL_MSG_EVENT:
-        return parse_event(root, out);
+    case CLOUD_PROTOCOL_MSG_SESSION_START_ACK:
+        return parse_session_start_ack(root, out);
+    case CLOUD_PROTOCOL_MSG_TURN_NEW:
+        return parse_turn_new(root, out);
+    case CLOUD_PROTOCOL_MSG_OUTPUT_TEXT:
+        return parse_output_text(root, out);
+    case CLOUD_PROTOCOL_MSG_TURN_DONE:
+        return parse_turn_done(root, out);
+    case CLOUD_PROTOCOL_MSG_SESSION_CLOSE:
+        return parse_session_close(root, out);
     case CLOUD_PROTOCOL_MSG_ERROR:
         return parse_error(root, out);
-    case CLOUD_PROTOCOL_MSG_DISCONNECT:
-        return parse_disconnect(root, out);
     case CLOUD_PROTOCOL_MSG_UNKNOWN:
     default:
-        return ESP_OK;
+        return ESP_ERR_INVALID_RESPONSE;
     }
 }
 
@@ -757,11 +682,6 @@ esp_err_t cloud_protocol_parse_text(const char *json, size_t len, cloud_protocol
     }
 
     out->type = message_type_from_string(out->raw_type);
-    if (out->type == CLOUD_PROTOCOL_MSG_UNKNOWN) {
-        cJSON_Delete(root);
-        return ESP_ERR_INVALID_RESPONSE;
-    }
-
     ret = parse_known_message(root, out);
     cJSON_Delete(root);
     return ret;

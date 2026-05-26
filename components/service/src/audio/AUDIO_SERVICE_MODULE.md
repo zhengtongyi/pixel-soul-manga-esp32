@@ -695,7 +695,7 @@ sr_feed_task loop
 audio_service_read_input(input_token, buffer)
   |
   v
-ESP-SR AFE feed / VAD / WakeNet
+ESP-SR AFE feed / WakeNet
   |
   v
 sr_service_stop()

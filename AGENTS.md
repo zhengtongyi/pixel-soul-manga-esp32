@@ -49,7 +49,7 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 6. LVGL API 只允许在 LVGL/UI Task 中调用。
 7. AI 后端必须通过 `AIService` 统一管理，固件 mock 阶段可使用本地 mock，云端联调阶段通过 `WsClient` 对接 `cloud_new`。
 8. 音频播放、录音、TTS、提示音必须通过 `AudioService` 统一管理。
-9. 唤醒词和 VAD 必须通过 `sr` 模块统一管理，不得绕过 AudioService 直接抢占麦克风。
+9. 唤醒词和 AFE mono PCM stream 必须通过 `sr` 模块统一管理，不得绕过 AudioService 直接抢占麦克风；当前主链路不在设备侧重新引入本地 VAD 分段或 stop intent 判断。
 10. 页面不得直接访问底层驱动。
 11. 不得使用整屏复杂 bitmap 作为 UI 主体。
 12. Footer 长文本滚动不强制实现，允许先截断或分段轮播。
