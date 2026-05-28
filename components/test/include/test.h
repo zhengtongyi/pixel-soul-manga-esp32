@@ -64,6 +64,18 @@
 #define TEST_WEBSOCKET_TASK_T08_ENABLED 0
 #endif
 
+#ifndef TEST_TTS_PLAYER_T01_ENABLED
+#define TEST_TTS_PLAYER_T01_ENABLED 0
+#endif
+
+#ifndef TEST_TTS_PLAYER_T02_ENABLED
+#define TEST_TTS_PLAYER_T02_ENABLED 0
+#endif
+
+#ifndef TEST_PROTOCOL_ENABLED
+#define TEST_PROTOCOL_ENABLED 0
+#endif
+
 #ifndef TEST_SR_SERVICE_SMOKE_ENABLED
 #define TEST_SR_SERVICE_SMOKE_ENABLED 0
 #endif
@@ -146,6 +158,18 @@ void test_run_websocket_task_t07(void);
 
 #if TEST_WEBSOCKET_TASK_T08_ENABLED
 void test_run_websocket_task_t08(void);
+#endif
+
+#if TEST_TTS_PLAYER_T01_ENABLED
+void test_run_tts_player_t01(void);
+#endif
+
+#if TEST_TTS_PLAYER_T02_ENABLED
+void test_run_tts_player_t02(void);
+#endif
+
+#if TEST_PROTOCOL_ENABLED
+void test_run_protocol(void);
 #endif
 
 #if TEST_SR_SERVICE_SMOKE_ENABLED

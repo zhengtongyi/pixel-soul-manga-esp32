@@ -136,7 +136,7 @@ wait active
 
 关键规则：
 
-- `res->wakeup_state == WAKENET_DETECTED` 时由 `sr_wakeup_open_locked()` 统一完成 wake 去重、状态更新、stream gate 打开和 shared ringbuf reset。
+- `res->wakeup_state == WAKENET_DETECTED` 时由 `sr_enter_streaming_locked()` 统一完成 wake 去重、状态迁移和 shared ringbuf reset。
 - `res->data` 是 AFE 后输出，格式为 `pcm_s16le / 16000Hz / mono / 16-bit`。
 - 唤醒前只检测，不写 ringbuf。
 - 唤醒后写入调用方传入的 `audio_tx_ringbuf`，由上层会话/网络模块决定何时读取和上传。
@@ -152,8 +152,8 @@ WakeNet：
 
 - 只在 `active=true` 时生效。
 - 200ms 内重复 wake 会被丢弃，避免重复触发 wake 事件。
-- 命中后由 `sr_wakeup_open_locked()` 统一更新 `last_wake_ms / state / stream_enabled` 并 reset shared ringbuf。
-- `active=false`、stop 和 runtime clear 统一通过 `sr_wakeup_close_locked()` 关闭 stream gate 并 reset shared ringbuf。
+- 命中后由 `sr_enter_streaming_locked()` 统一更新 `last_wake_ms / run_state` 并 reset shared ringbuf。
+- `active=false` 和 stop 会进入 `SR_RUN_PAUSED / SR_RUN_STOPPED`，同时 reset shared ringbuf。
 
 Shared ringbuf：
 
@@ -172,7 +172,7 @@ SRService
 
 Upper session/network flow
   -> consumes WAKE_WORD
-  -> sends wake_start / controls WebSocket audio tx gate
+  -> sends wake_start / owns session and pipeline reset policy
   -> owns session, turn, WebSocket, TTS and Footer policy
 ```
 

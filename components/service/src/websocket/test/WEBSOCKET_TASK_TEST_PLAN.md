@@ -19,7 +19,6 @@ public input:
   - websocket_task_start()
   - websocket_task_notify_connect()
   - websocket_task_send_json()
-  - websocket_task_set_audio_tx_enabled()
   - websocket_task_close()
   - tx_queue
   - audio_tx_ringbuf
@@ -83,7 +82,7 @@ components/service/src/websocket/test/
   test_01_connect_and_send_json.py
   test_02_recv_json.py
   test_03_timeout_keeps_connection.py
-  test_04_send_binary_when_audio_enabled.py
+  test_04_send_binary_when_connected.py
   test_05_recv_binary_to_audio_ringbuf.py
   test_06_close_and_error_disconnect.py
 ```
@@ -256,18 +255,18 @@ test_03_timeout_keeps_connection.py
 
 ---
 
-### T04 send binary when audio enabled
+### T04 send binary when connected
 
 脚本：
 
 ```text
-test_04_send_binary_when_audio_enabled.py
+test_04_send_binary_when_connected.py
 ```
 
 行为描述：
 
 ```text
-给定 WebSocketTask 已连接且 audio tx enabled，
+给定 WebSocketTask 已连接，
 当外部向 audio_tx_ringbuf 写入 bytes，
 则 mock server 收到相同内容的 WebSocket binary frame。
 ```
@@ -278,9 +277,8 @@ test_04_send_binary_when_audio_enabled.py
 1. 启动 mock server。
 2. 设备侧启动 WebSocketTask 并 notify connect。
 3. 等待连接建立。
-4. 设备侧调用 websocket_task_set_audio_tx_enabled(true)。
-5. 设备侧向 audio_tx_ringbuf 写入 bytes：00 01 02 03 04 05。
-6. mock server 等待 binary frame。
+4. 设备侧向 audio_tx_ringbuf 写入 bytes：00 01 02 03 04 05。
+5. mock server 等待 binary frame。
 ```
 
 预期结果：
@@ -537,7 +535,7 @@ TDD 执行顺序：
 test_01_connect_and_send_json.py PASS
 test_02_recv_json.py PASS
 test_03_timeout_keeps_connection.py PASS
-test_04_send_binary_when_audio_enabled.py PASS
+test_04_send_binary_when_connected.py PASS
 test_05_recv_binary_to_audio_ringbuf.py PASS
 test_06_close_and_error_disconnect.py PASS
 ```

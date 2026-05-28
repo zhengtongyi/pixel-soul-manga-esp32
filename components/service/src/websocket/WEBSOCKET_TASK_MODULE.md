@@ -73,10 +73,6 @@ esp_err_t websocket_task_send_json(websocket_task_t *task,
                                    size_t len,
                                    TickType_t ticks_to_wait);
 
-esp_err_t websocket_task_set_audio_tx_enabled(websocket_task_t *task,
-                                              bool enabled,
-                                              TickType_t ticks_to_wait);
-
 esp_err_t websocket_task_close(websocket_task_t *task,
                                TickType_t ticks_to_wait);
 ```
@@ -88,17 +84,11 @@ websocket_task_send_json()
   -> WEBSOCKET_TX_JSON
   -> WebSocketTask 发送 text frame
 
-websocket_task_set_audio_tx_enabled(true)
-  -> WEBSOCKET_TX_AUDIO_TX_ENABLE
-  -> WebSocketTask 开始从 audio_tx_ringbuf 读取并发送 binary
-
-websocket_task_set_audio_tx_enabled(false)
-  -> WEBSOCKET_TX_AUDIO_TX_ENABLE
-  -> WebSocketTask 停止读取 audio_tx_ringbuf
-
 websocket_task_close()
   -> WEBSOCKET_TX_CLOSE
   -> WebSocketTask 主动关闭连接并回到 DISCONNECTED
+
+connected 状态下 WebSocketTask 默认从 audio_tx_ringbuf 尝试读取上行音频；ringbuf 为空时不发送 binary。
 ```
 
 注意：
@@ -195,12 +185,10 @@ cloud -> WebSocketTask -> rx_queue -> 外部
 typedef enum {
     WEBSOCKET_TX_JSON = 0,
     WEBSOCKET_TX_CLOSE,
-    WEBSOCKET_TX_AUDIO_TX_ENABLE,
 } websocket_tx_type_t;
 
 typedef struct {
     websocket_tx_type_t type;
-    bool enabled;
     size_t len;
     char data[WEBSOCKET_TASK_JSON_MAX_LEN];
 } websocket_tx_item_t;
@@ -212,10 +200,6 @@ typedef struct {
 WEBSOCKET_TX_JSON
   - data/len 是要发送的 JSON text
   - WebSocketTask 不解析 JSON
-
-WEBSOCKET_TX_AUDIO_TX_ENABLE
-  - enabled 控制是否从 audio_tx_ringbuf 读取上行音频
-  - 它不是 cloud 协议帧，只是本地 IO control
 
 WEBSOCKET_TX_CLOSE
   - 主动关闭 WebSocket 连接
@@ -368,11 +352,10 @@ while (true) {
 核心行为：
 
 ```text
-1. audio_tx_enabled = false
-2. ulTaskNotifyTake(pdTRUE, portMAX_DELAY)
-3. websocket_connect()
-4. 成功：last_error = ESP_OK，state = WS_STATE_CONNECTED
-5. 失败：post WEBSOCKET_RX_ERROR，state = WS_STATE_DISCONNECTED
+1. ulTaskNotifyTake(pdTRUE, portMAX_DELAY)
+2. websocket_connect()
+3. 成功：last_error = ESP_OK，state = WS_STATE_CONNECTED
+4. 失败：post WEBSOCKET_RX_ERROR，state = WS_STATE_DISCONNECTED
 ```
 
 注意：
@@ -393,9 +376,6 @@ WEBSOCKET_TX_JSON
   -> websocket_send_text()
   -> send 失败则 close + error
 
-WEBSOCKET_TX_AUDIO_TX_ENABLE
-  -> 更新 audio_tx_enabled
-
 WEBSOCKET_TX_CLOSE
   -> close + closed
 ```
@@ -410,16 +390,15 @@ WEBSOCKET_TX_CLOSE
 
 ### 7.3 websocket_audio_tx_ringbuf_get()
 
-职责：当 `audio_tx_enabled == true` 时，从 `audio_tx_ringbuf` 读取 PCM 并发送 binary frame。
+职责：connected 状态下默认从 `audio_tx_ringbuf` 读取 PCM 并发送 binary frame。
 
 核心行为：
 
 ```text
-1. 如果 audio_tx_enabled == false，直接返回。
-2. 如果 state 已不是 CONNECTED，直接返回。
-3. 每轮最多读取 audio_frames_per_loop 次。
-4. rb_read(..., 0) 返回 <= 0 表示当前无可发音频，直接返回。
-5. websocket_send_binary() 失败则 close + error。
+1. 如果 state 已不是 CONNECTED，直接返回。
+2. 每轮最多读取 audio_frames_per_loop 次。
+3. rb_read(..., 0) 返回 <= 0 表示当前无可发音频，直接返回。
+4. websocket_send_binary() 失败则 close + error。
 ```
 
 设计原因：
@@ -427,7 +406,7 @@ WEBSOCKET_TX_CLOSE
 ```text
 - ringbuf 空不是错误。
 - 每轮限制 audio frame 数，避免 audio 连续发送导致 recv 饿死。
-- 是否打开上行 audio 由外部业务控制，WebSocketTask 不知道 WakeNet / turn 状态。
+- WebSocketTask 不提供独立 audio tx gate；是否产生上行音频由外部 producer 控制。
 ```
 
 ### 7.4 websocket_recv_once()
@@ -496,11 +475,10 @@ WEBSOCKET_FRAME_ERROR
 核心行为：
 
 ```text
-1. audio_tx_enabled = false
-2. websocket_force_close()
-3. reason == ESP_OK：post WEBSOCKET_RX_CLOSED
-4. reason != ESP_OK：post WEBSOCKET_RX_ERROR
-5. state = WS_STATE_DISCONNECTED
+1. websocket_force_close()
+2. reason == ESP_OK：post WEBSOCKET_RX_CLOSED
+3. reason != ESP_OK：post WEBSOCKET_RX_ERROR
+4. state = WS_STATE_DISCONNECTED
 ```
 
 ## 8. WebSocket 连接实现
@@ -574,7 +552,7 @@ rx ringbuf 写失败
 - 不新增自动重连。
 - 不让 binary audio 走 rx_queue / tx_queue。
 - 不在 WebSocketTask 内 reset ringbuf。
-- 不把 audio_tx_enabled 解释成业务状态。
+- 不增加独立 audio tx gate；是否有上行音频由 audio_tx_ringbuf producer 决定。
 ```
 
 如果未来需要扩展，推荐方向是：

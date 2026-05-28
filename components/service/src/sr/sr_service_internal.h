@@ -39,21 +39,31 @@
 #endif
 #define SR_SERVICE_RINGBUF_DROP_LOG_MS     1000U
 
+typedef enum {
+    SR_RUN_STOPPED = 0,
+    SR_RUN_PAUSED,
+    SR_RUN_LISTENING,
+    SR_RUN_STREAMING,
+    SR_RUN_ERROR,
+} sr_run_state_t;
+
 typedef struct {
     sr_service_config_t config;
-    sr_service_snapshot_t snapshot;
     sr_service_event_cb_t event_cb;
     void *event_ctx;
     SemaphoreHandle_t lock;
 
+    esp_err_t last_error;
+    int64_t last_wake_ms;
+    uint32_t rms;
+    int16_t peak;
+
     int64_t last_ringbuf_drop_log_ms;
     size_t ringbuf_dropped_bytes;
-    bool stream_enabled;
 
     int64_t last_tdm_log_ms;
     int64_t last_afe_log_ms;
-    bool started;
-    bool run_enabled;
+    sr_run_state_t run_state;
     bool reset_afe_on_resume;
     audio_input_token_t input_token;
 
@@ -75,10 +85,15 @@ int64_t sr_now_ms(void);
 void sr_lock(void);
 void sr_unlock(void);
 
-void update_state_locked(sr_service_state_t state);
-void clear_runtime_state_locked(void);
+void sr_enter_paused_locked(void);
+void sr_enter_listening_locked(void);
+bool sr_enter_streaming_locked(int64_t now_ms);
+void sr_enter_error_locked(esp_err_t error);
+bool sr_run_state_is_started(sr_run_state_t state);
+bool sr_run_state_is_enabled(sr_run_state_t state);
+bool sr_run_state_is_streaming(sr_run_state_t state);
+sr_service_snapshot_t sr_snapshot_build_locked(void);
 void emit_event(sr_service_event_t event);
-void set_error_locked(esp_err_t error);
 
 void free_buffers(void);
 void copy_text_config(sr_service_config_t *dst, const sr_service_config_t *src);
@@ -90,6 +105,5 @@ void stop_audio_input_if_needed(void);
 void update_levels_locked(const void *pcm, size_t bytes);
 void log_tdm_trace_if_needed(const void *pcm, size_t bytes);
 void log_afe_trace_if_needed(const void *pcm, size_t bytes);
-void sr_wakeup_close_locked(void);
 void sr_stream_reset_locked(void);
 void sr_stream_write_locked(const void *pcm, size_t bytes);

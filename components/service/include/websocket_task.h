@@ -33,12 +33,10 @@ typedef enum {
 typedef enum {
     WEBSOCKET_TX_JSON = 0,
     WEBSOCKET_TX_CLOSE,
-    WEBSOCKET_TX_AUDIO_TX_ENABLE,
 } websocket_tx_type_t;
 
 typedef struct {
     websocket_tx_type_t type;
-    bool enabled;
     size_t len;
     char data[WEBSOCKET_TASK_JSON_MAX_LEN];
 } websocket_tx_item_t;
@@ -76,7 +74,6 @@ void websocket_task_destroy(websocket_task_t *task);
 esp_err_t websocket_task_start(websocket_task_t *task);
 void websocket_task_notify_connect(websocket_task_t *task);
 esp_err_t websocket_task_send_json(websocket_task_t *task, const char *json, size_t len, TickType_t ticks_to_wait);
-esp_err_t websocket_task_set_audio_tx_enabled(websocket_task_t *task, bool enabled, TickType_t ticks_to_wait);
 esp_err_t websocket_task_close(websocket_task_t *task, TickType_t ticks_to_wait);
 
 websocket_state_t websocket_task_get_state(const websocket_task_t *task);

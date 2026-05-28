@@ -294,7 +294,7 @@ WebSocketTask 是独立 WebSocket IO pump。
 external controller
   -> websocket_task_notify_connect()
   -> websocket_task_send_json()
-  -> websocket_task_set_audio_tx_enabled()
+  -> WebSocket connected 后默认读取 audio_tx_ringbuf
   -> audio_tx_ringbuf bytes
   -> WebSocket text/binary frames
 ```

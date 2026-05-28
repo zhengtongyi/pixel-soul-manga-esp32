@@ -40,7 +40,6 @@ struct websocket_task {
     websocket_task_config_t config;
     websocket_state_t state;
     esp_err_t last_error;
-    bool audio_tx_enabled;
     TaskHandle_t task_handle;
     esp_transport_handle_t parent_transport;
     esp_transport_handle_t ws_transport;
@@ -140,17 +139,6 @@ esp_err_t websocket_task_send_json(websocket_task_t *task, const char *json, siz
     return xQueueSend(task->config.tx_queue, &item, ticks_to_wait) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
 }
 
-esp_err_t websocket_task_set_audio_tx_enabled(websocket_task_t *task, bool enabled, TickType_t ticks_to_wait)
-{
-    if (task == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    websocket_tx_item_t item = {
-        .type = WEBSOCKET_TX_AUDIO_TX_ENABLE,
-        .enabled = enabled,
-    };
-    return xQueueSend(task->config.tx_queue, &item, ticks_to_wait) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
-}
 
 esp_err_t websocket_task_close(websocket_task_t *task, TickType_t ticks_to_wait)
 {
@@ -199,7 +187,6 @@ static void websocket_task_main(void *arg)
 
 static void websocket_wait_and_connect(websocket_task_t *task)
 {
-    task->audio_tx_enabled = false;
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
 
     esp_err_t ret = websocket_connect(task);
@@ -226,10 +213,6 @@ static void websocket_tx_queue_get(websocket_task_t *task)
             }
             break;
 
-        case WEBSOCKET_TX_AUDIO_TX_ENABLE:
-            task->audio_tx_enabled = item.enabled;
-            break;
-
         case WEBSOCKET_TX_CLOSE:
             websocket_close_and_disconnect(task, ESP_OK);
             return;
@@ -239,7 +222,7 @@ static void websocket_tx_queue_get(websocket_task_t *task)
 
 static void websocket_audio_tx_ringbuf_get(websocket_task_t *task)
 {
-    if (!task->audio_tx_enabled || task->state != WS_STATE_CONNECTED) {
+    if (task->state != WS_STATE_CONNECTED) {
         return;
     }
 
@@ -332,7 +315,6 @@ static esp_err_t websocket_connect(websocket_task_t *task)
 
 static void websocket_close_and_disconnect(websocket_task_t *task, esp_err_t reason)
 {
-    task->audio_tx_enabled = false;
     task->last_error = reason;
     websocket_force_close(task);
 

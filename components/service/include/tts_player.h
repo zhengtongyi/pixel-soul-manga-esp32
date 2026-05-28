@@ -1,0 +1,33 @@
+#pragma once
+
+#include <stdint.h>
+
+#include "esp_err.h"
+#include "ringbuf.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct tts_player tts_player_t;
+
+typedef struct {
+    ringbuf_handle_t audio_rx_ringbuf;
+    uint32_t sample_rate_hz;
+    uint8_t channel_count;
+    uint8_t bits_per_sample;
+    uint16_t frame_samples;
+    int volume;
+} tts_player_config_t;
+
+void tts_player_config_init_defaults(tts_player_config_t *config);
+
+esp_err_t tts_player_create(tts_player_t **out_player, const tts_player_config_t *config);
+esp_err_t tts_player_start(tts_player_t *player);
+esp_err_t tts_player_clear(tts_player_t *player);
+esp_err_t tts_player_stop(tts_player_t *player);
+void tts_player_destroy(tts_player_t *player);
+
+#ifdef __cplusplus
+}
+#endif

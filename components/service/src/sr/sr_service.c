@@ -25,37 +25,11 @@ sr_service_ctx_t s_sr;
 #define SR_SERVICE_AEC_NLP_LEVEL_NAME "VERYAGGR"
 #endif
 
-static esp_err_t SR_SERVICE_HOST_TEST_ONLY sr_wakeup_open_locked(int64_t now_ms,
-                                                                  bool *wake_emitted)
-{
-    if (wake_emitted != NULL) {
-        *wake_emitted = false;
-    }
-
-    if (!s_sr.started || !s_sr.config.enable_wake_word || !s_sr.snapshot.active) {
-        return ESP_OK;
-    }
-    if (s_sr.snapshot.last_wake_ms > 0 &&
-        (now_ms - s_sr.snapshot.last_wake_ms) * 1000 < SR_SERVICE_WAKE_DEDUP_US) {
-        return ESP_OK;
-    }
-
-    s_sr.snapshot.last_wake_ms = now_ms;
-    s_sr.snapshot.last_error = ESP_OK;
-    s_sr.stream_enabled = true;
-    sr_stream_reset_locked();
-    update_state_locked(SR_SERVICE_STATE_WAKE_DETECTED);
-    if (wake_emitted != NULL) {
-        *wake_emitted = true;
-    }
-    return ESP_OK;
-}
-
 #ifdef SR_SERVICE_ESP_SR_ENABLED
 static void sr_backend_report_error(esp_err_t error)
 {
     sr_lock();
-    set_error_locked(error);
+    sr_enter_error_locked(error);
     s_sr.stop_requested = true;
     sr_unlock();
     emit_event(SR_SERVICE_EVENT_ERROR);
@@ -185,12 +159,12 @@ static void sr_backend_deinit_locked(void)
     s_sr.feed_bytes = 0;
 }
 
-static bool sr_service_run_enabled(void)
+static bool sr_service_enabled(void)
 {
     bool enabled;
 
     sr_lock();
-    enabled = s_sr.run_enabled && s_sr.started && !s_sr.stop_requested;
+    enabled = sr_run_state_is_enabled(s_sr.run_state) && !s_sr.stop_requested;
     sr_unlock();
     return enabled;
 }
@@ -198,7 +172,7 @@ static bool sr_service_run_enabled(void)
 static bool sr_wait_until_enabled(void)
 {
     while (!s_sr.stop_requested) {
-        if (sr_service_run_enabled()) {
+        if (sr_service_enabled()) {
             return true;
         }
         (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -243,7 +217,7 @@ static void sr_feed_task(void *arg)
         if ((size_t)read_ret != s_sr.feed_bytes) {
             continue;
         }
-        if (!sr_service_run_enabled()) {
+        if (!sr_service_enabled()) {
             continue;
         }
 
@@ -265,11 +239,11 @@ static bool sr_process_afe_result_locked(const afe_fetch_result_t *res)
     bool has_output_pcm = res->data != NULL && res->data_size > 0;
 
     if (s_sr.config.enable_wake_word && res->wakeup_state == WAKENET_DETECTED) {
-        (void)sr_wakeup_open_locked(sr_now_ms(), &wake_emitted);
+        wake_emitted = sr_enter_streaming_locked(sr_now_ms());
     }
     if (has_output_pcm) {
         update_levels_locked(res->data, (size_t)res->data_size);
-        if (s_sr.stream_enabled) {
+        if (sr_run_state_is_streaming(s_sr.run_state)) {
             sr_stream_write_locked(res->data, (size_t)res->data_size);
         }
     }
@@ -293,7 +267,7 @@ static void sr_detect_task(void *arg)
         bool wake_emitted;
         bool has_output_pcm;
 
-        if (!sr_service_run_enabled()) {
+        if (!sr_service_enabled()) {
             continue;
         }
         if (res == NULL) {
@@ -443,32 +417,31 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     }
 
     sr_lock();
-    if (s_sr.started) {
+    if (sr_run_state_is_started(s_sr.run_state)) {
         s_sr.event_cb = cb;
         s_sr.event_ctx = cb_ctx;
         sr_unlock();
         return ESP_OK;
     }
 
-    memset(&s_sr.snapshot, 0, sizeof(s_sr.snapshot));
     s_sr.config = resolved;
     s_sr.event_cb = cb;
     s_sr.event_ctx = cb_ctx;
-    s_sr.run_enabled = resolved.start_active;
-    s_sr.snapshot.state = SR_SERVICE_STATE_INIT;
-    s_sr.snapshot.wake_ready = resolved.enable_wake_word;
-    s_sr.snapshot.active = resolved.start_active;
-    s_sr.snapshot.last_error = ESP_OK;
+    s_sr.last_error = ESP_OK;
+    s_sr.last_wake_ms = 0;
+    s_sr.rms = 0;
+    s_sr.peak = 0;
+    s_sr.run_state = resolved.start_active ? SR_RUN_LISTENING : SR_RUN_PAUSED;
     ret = alloc_buffers_locked();
     if (ret != ESP_OK) {
-        set_error_locked(ret);
+        sr_enter_error_locked(ret);
         sr_unlock();
         emit_event(SR_SERVICE_EVENT_ERROR);
         return ret;
     }
     ret = start_audio_input_if_needed_locked();
     if (ret != ESP_OK) {
-        set_error_locked(ret);
+        sr_enter_error_locked(ret);
         free_buffers();
         sr_unlock();
         emit_event(SR_SERVICE_EVENT_ERROR);
@@ -476,7 +449,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     }
     ret = sr_backend_init_locked();
     if (ret != ESP_OK) {
-        set_error_locked(ret);
+        sr_enter_error_locked(ret);
         sr_backend_deinit_locked();
         stop_audio_input_if_needed();
         free_buffers();
@@ -486,7 +459,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     }
     ret = sr_backend_start_tasks_locked();
     if (ret != ESP_OK) {
-        set_error_locked(ret);
+        sr_enter_error_locked(ret);
         sr_backend_request_stop_locked();
         sr_unlock();
         sr_backend_wait_stopped();
@@ -499,10 +472,8 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
         return ret;
     }
 
-    s_sr.started = true;
-    update_state_locked(s_sr.run_enabled ? SR_SERVICE_STATE_LISTENING : SR_SERVICE_STATE_PAUSED);
 #ifdef SR_SERVICE_ESP_SR_ENABLED
-    if (s_sr.run_enabled) {
+    if (sr_run_state_is_enabled(s_sr.run_state)) {
         sr_notify_tasks();
     }
 #endif
@@ -518,7 +489,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
 esp_err_t sr_service_stop(void)
 {
     sr_lock();
-    if (!s_sr.started) {
+    if (!sr_run_state_is_started(s_sr.run_state)) {
         sr_unlock();
         return ESP_OK;
     }
@@ -531,39 +502,30 @@ esp_err_t sr_service_stop(void)
     sr_backend_deinit_locked();
     stop_audio_input_if_needed();
     free_buffers();
-    memset(&s_sr.snapshot, 0, sizeof(s_sr.snapshot));
-    s_sr.snapshot.state = SR_SERVICE_STATE_DISABLED;
-    s_sr.snapshot.last_error = ESP_OK;
-    s_sr.started = false;
+    s_sr.last_error = ESP_OK;
+    s_sr.last_wake_ms = 0;
+    s_sr.rms = 0;
+    s_sr.peak = 0;
+    s_sr.run_state = SR_RUN_STOPPED;
     sr_unlock();
 
     ESP_LOGI(TAG, "SR service stopped");
     return ESP_OK;
 }
 
-static void sr_set_run_enabled_locked(bool enabled)
-{
-    s_sr.run_enabled = enabled;
-    s_sr.snapshot.active = enabled;
-    if (enabled) {
-        s_sr.reset_afe_on_resume = true;
-        update_state_locked(SR_SERVICE_STATE_LISTENING);
-        return;
-    }
-
-    clear_runtime_state_locked();
-    update_state_locked(SR_SERVICE_STATE_PAUSED);
-}
-
 esp_err_t sr_service_set_active(bool active)
 {
     sr_lock();
-    if (!s_sr.started) {
+    if (!sr_run_state_is_started(s_sr.run_state)) {
         sr_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
-    sr_set_run_enabled_locked(active);
+    if (active) {
+        sr_enter_listening_locked();
+    } else {
+        sr_enter_paused_locked();
+    }
     sr_unlock();
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
@@ -577,7 +539,7 @@ sr_service_snapshot_t sr_service_get_snapshot(void)
     sr_service_snapshot_t snap;
 
     sr_lock();
-    snap = s_sr.snapshot;
+    snap = sr_snapshot_build_locked();
     sr_unlock();
     return snap;
 }
@@ -596,10 +558,11 @@ esp_err_t sr_service_test_feed_wake(void)
     esp_err_t ret;
 
     sr_lock();
-    ret = sr_wakeup_open_locked(sr_now_ms(), &wake_emitted);
+    wake_emitted = sr_enter_streaming_locked(sr_now_ms());
+    ret = ESP_OK;
     sr_unlock();
 
-    if (ret == ESP_OK && wake_emitted) {
+    if (wake_emitted) {
         emit_event(SR_SERVICE_EVENT_WAKE_WORD);
     }
     return ret;

@@ -84,6 +84,21 @@ void app_main(void)
     return;
 #endif
 
+#if TEST_TTS_PLAYER_T01_ENABLED
+    test_run_tts_player_t01();
+    return;
+#endif
+
+#if TEST_TTS_PLAYER_T02_ENABLED
+    test_run_tts_player_t02();
+    return;
+#endif
+
+#if TEST_PROTOCOL_ENABLED
+    test_run_protocol();
+    return;
+#endif
+
 #if TEST_SR_SERVICE_SMOKE_ENABLED
     test_run_sr_service_smoke();
     return;

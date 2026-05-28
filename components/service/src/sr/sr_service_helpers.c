@@ -158,20 +158,86 @@ void log_afe_trace_if_needed(const void *pcm, size_t bytes)
              (unsigned)bytes);
 }
 
-void update_state_locked(sr_service_state_t state)
+bool sr_run_state_is_started(sr_run_state_t state)
 {
-    s_sr.snapshot.state = state;
+    return state != SR_RUN_STOPPED;
 }
 
-void sr_wakeup_close_locked(void)
+bool sr_run_state_is_enabled(sr_run_state_t state)
 {
-    s_sr.stream_enabled = false;
+    return state == SR_RUN_LISTENING || state == SR_RUN_STREAMING;
+}
+
+bool sr_run_state_is_streaming(sr_run_state_t state)
+{
+    return state == SR_RUN_STREAMING;
+}
+
+static sr_service_state_t sr_snapshot_state_from_run_state(sr_run_state_t state)
+{
+    switch (state) {
+    case SR_RUN_STOPPED:
+        return SR_SERVICE_STATE_DISABLED;
+    case SR_RUN_PAUSED:
+        return SR_SERVICE_STATE_PAUSED;
+    case SR_RUN_LISTENING:
+        return SR_SERVICE_STATE_LISTENING;
+    case SR_RUN_STREAMING:
+        return SR_SERVICE_STATE_WAKE_DETECTED;
+    case SR_RUN_ERROR:
+        return SR_SERVICE_STATE_ERROR;
+    default:
+        return SR_SERVICE_STATE_ERROR;
+    }
+}
+
+void sr_enter_paused_locked(void)
+{
+    s_sr.run_state = SR_RUN_PAUSED;
     sr_stream_reset_locked();
 }
 
-void clear_runtime_state_locked(void)
+void sr_enter_listening_locked(void)
 {
-    sr_wakeup_close_locked();
+    s_sr.run_state = SR_RUN_LISTENING;
+    s_sr.reset_afe_on_resume = true;
+    sr_stream_reset_locked();
+}
+
+bool sr_enter_streaming_locked(int64_t now_ms)
+{
+    if (s_sr.run_state != SR_RUN_LISTENING || !s_sr.config.enable_wake_word) {
+        return false;
+    }
+    if (s_sr.last_wake_ms > 0 &&
+        (now_ms - s_sr.last_wake_ms) * 1000 < SR_SERVICE_WAKE_DEDUP_US) {
+        return false;
+    }
+
+    s_sr.last_wake_ms = now_ms;
+    s_sr.last_error = ESP_OK;
+    s_sr.run_state = SR_RUN_STREAMING;
+    sr_stream_reset_locked();
+    return true;
+}
+
+void sr_enter_error_locked(esp_err_t error)
+{
+    s_sr.last_error = error == ESP_OK ? ESP_FAIL : error;
+    s_sr.run_state = SR_RUN_ERROR;
+}
+
+sr_service_snapshot_t sr_snapshot_build_locked(void)
+{
+    return (sr_service_snapshot_t){
+        .state = sr_snapshot_state_from_run_state(s_sr.run_state),
+        .wake_ready = s_sr.config.enable_wake_word && sr_run_state_is_started(s_sr.run_state),
+        .active = sr_run_state_is_enabled(s_sr.run_state),
+        .last_error = s_sr.last_error,
+        .last_wake_ms = s_sr.last_wake_ms,
+        .rms = s_sr.rms,
+        .peak = s_sr.peak,
+    };
 }
 
 void emit_event(sr_service_event_t event)
@@ -184,15 +250,13 @@ void emit_event(sr_service_event_t event)
     }
 }
 
-void set_error_locked(esp_err_t error)
-{
-    s_sr.snapshot.last_error = error == ESP_OK ? ESP_FAIL : error;
-    update_state_locked(SR_SERVICE_STATE_ERROR);
-}
-
 void free_buffers(void)
 {
-    sr_wakeup_close_locked();
+    if (s_sr.run_state == SR_RUN_STREAMING) {
+        sr_enter_paused_locked();
+    } else {
+        sr_stream_reset_locked();
+    }
     s_sr.last_ringbuf_drop_log_ms = 0;
 }
 
@@ -311,8 +375,8 @@ void update_levels_locked(const void *pcm, size_t bytes)
     int32_t peak_abs = 0;
 
     if (pcm == NULL || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
-        s_sr.snapshot.rms = 0;
-        s_sr.snapshot.peak = 0;
+        s_sr.rms = 0;
+        s_sr.peak = 0;
         return;
     }
 
@@ -328,6 +392,6 @@ void update_levels_locked(const void *pcm, size_t bytes)
         sum_squares += (uint64_t)((int64_t)sample * (int64_t)sample);
     }
 
-    s_sr.snapshot.rms = sample_count == 0 ? 0 : isqrt_u64(sum_squares / sample_count);
-    s_sr.snapshot.peak = (int16_t)peak_abs;
+    s_sr.rms = sample_count == 0 ? 0 : isqrt_u64(sum_squares / sample_count);
+    s_sr.peak = (int16_t)peak_abs;
 }

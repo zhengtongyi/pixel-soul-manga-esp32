@@ -175,7 +175,7 @@ AI 状态当前由网络状态推导：
 - WebSocket connect 后发送 JSON text frame。
 - 接收 JSON text frame 并投递 `WEBSOCKET_RX_JSON`。
 - recv timeout 不主动断开连接。
-- audio tx enabled 后从 ringbuf 发送 binary frame。
+- connected 后默认从 ringbuf 尝试读取并发送 binary frame，ringbuf 为空时不发送。
 - 接收 binary frame 后写入 audio rx ringbuf。
 - remote close / local close 后回到 disconnected。
 - oversized text frame 投递 `WEBSOCKET_RX_ERROR` 并断开。
