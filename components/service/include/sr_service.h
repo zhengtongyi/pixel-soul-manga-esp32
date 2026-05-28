@@ -14,7 +14,7 @@ extern "C" {
 #define SR_SERVICE_MODEL_PARTITION_LABEL "model"
 #define SR_SERVICE_WAKENET_MODEL_NAME    "wn9s_nihaoxiaozhi"
 #define SR_SERVICE_SAMPLE_RATE_HZ        16000U
-/* AFE fetch 输出给云端的是单通道；实测 ES7210 TDM slot 为 M/R/M/N。 */
+/* AFE fetch 输出给后续消费者的是单通道；实测 ES7210 TDM slot 为 M/R/M/N。 */
 #define SR_SERVICE_CHANNEL_COUNT         1U
 #define SR_SERVICE_INPUT_CHANNEL_COUNT   4U
 #define SR_SERVICE_AFE_INPUT_FORMAT      "MRMN"

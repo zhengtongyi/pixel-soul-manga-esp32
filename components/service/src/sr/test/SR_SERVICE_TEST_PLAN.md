@@ -49,6 +49,7 @@ components/service/src/sr/sr_service_helpers.c
 ```text
 components/service/src/sr/test/
   SR_SERVICE_TEST_PLAN.md
+  test_sr_service.c
   test_01_start_listening.py
   test_02_wake_writes_shared_ringbuf.py
 ```

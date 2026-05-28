@@ -252,7 +252,7 @@ void sr_stream_write_locked(const void *pcm, size_t bytes)
         return;
     }
 
-    /* 保持 PCM frame 原子性：空间不足时整帧丢弃，避免 WebSocket 读到半帧。 */
+    /* 保持 PCM frame 原子性：空间不足时整帧丢弃，避免上层消费者读到半帧。 */
     if (rb_bytes_available(s_sr.config.audio_tx_ringbuf) < (int)bytes) {
         s_sr.ringbuf_dropped_bytes += bytes;
         log_ringbuf_drop_locked();
