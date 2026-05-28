@@ -2,7 +2,6 @@
 
 #include "app_page_manager.h"
 #include "app_ui.h"
-#include "ai_service.h"
 #include "audio_service.h"
 #include "network_service.h"
 #include "sd_service.h"
@@ -43,28 +42,6 @@ static const char *info_ai_status_from_network(const network_snapshot_t *net)
     return "Offline";
 }
 
-static const char *info_ai_state_text(const ai_service_snapshot_t *ai,
-                                      const network_snapshot_t *net)
-{
-    if (ai == NULL) {
-        return info_ai_status_from_network(net);
-    }
-
-    switch (ai->state) {
-    case AI_SERVICE_STATE_IDLE:
-        return ai->session_open ? "Ready" : info_ai_status_from_network(net);
-    case AI_SERVICE_STATE_LISTENING:
-        return "Listening";
-    case AI_SERVICE_STATE_THINKING:
-        return "Thinking";
-    case AI_SERVICE_STATE_SPEAKING:
-        return "Speaking";
-    case AI_SERVICE_STATE_ERROR:
-        return "Error";
-    default:
-        return "Unknown";
-    }
-}
 
 static const char *info_time_text(const time_snapshot_t *time)
 {
@@ -172,13 +149,12 @@ static void build_home_model(const time_snapshot_t *time,
 static void build_info_model(const network_snapshot_t *net,
                              const sd_service_snapshot_t *sd,
                              const time_snapshot_t *time,
-                             const ai_service_snapshot_t *ai,
                              const audio_snapshot_t *audio,
                              app_info_model_t *out)
 {
     copy_text(out->wifi_text, sizeof(out->wifi_text), NULL, "Disconnected");
     copy_text(out->ip_text, sizeof(out->ip_text), NULL, "--.--.--.--");
-    copy_text(out->ai_text, sizeof(out->ai_text), info_ai_state_text(ai, net), "Offline");
+    copy_text(out->ai_text, sizeof(out->ai_text), info_ai_status_from_network(net), "Offline");
     copy_text(out->time_text, sizeof(out->time_text), info_time_text(time), "N/A");
     copy_text(out->sd_text,
               sizeof(out->sd_text),
@@ -217,13 +193,11 @@ static void project_service_snapshots(void)
 {
     sensor_snapshot_t sensor;
     time_snapshot_t time;
-    ai_service_snapshot_t ai;
     audio_snapshot_t audio;
     sd_service_snapshot_t sd;
 
     sensor_service_get_snapshot(&sensor);
     time_service_get_snapshot(&time);
-    ai_service_get_snapshot(&ai);
     audio_service_get_snapshot(&audio);
     sd_service_get_snapshot(&sd);
     const network_snapshot_t *network = network_service_get_snapshot();
@@ -234,7 +208,7 @@ static void project_service_snapshots(void)
 
     build_status_model(&time, network, &status_model);
     build_home_model(&time, &sensor, &home_model);
-    build_info_model(network, &sd, &time, &ai, &audio, &info_model);
+    build_info_model(network, &sd, &time, &audio, &info_model);
 
     app_ui_set_status_model(&status_model);
     app_ui_set_home_model(&home_model);

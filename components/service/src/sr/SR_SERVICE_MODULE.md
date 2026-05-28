@@ -2,7 +2,7 @@
 
 ## 1. 一句话定位
 
-`SRService` 是设备侧 WakeNet + AFE mono PCM stream source。它负责打开麦克风输入、驱动 ESP-SR AFE、检测唤醒词，并把 AFE 后的单通道 PCM 放入 stream ringbuf，供 `AIService` 在 input audio gate 打开后上传到 cloud。
+`SRService` 是设备侧 WakeNet + AFE mono PCM stream source。它负责打开麦克风输入、驱动 ESP-SR AFE、检测唤醒词，并把 AFE 后的单通道 PCM 放入 stream ringbuf，供后续会话/网络链路读取。
 
 当前主链路：
 
@@ -12,7 +12,7 @@ AudioService input
   -> ESP-SR AFE
   -> sr_detect_task
   -> WakeNet event + AFE mono PCM stream ringbuf
-  -> AIService sr_service_stream_read()
+  -> sr_service_stream_read()
 ```
 
 SRService 不负责：
@@ -40,7 +40,7 @@ components/service/src/sr/sr_service_internal.h
 | `sr_service_helpers.c` | 私有辅助：锁、时间、buffer/ringbuf、音量统计、AudioService input 封装 |
 | `sr_service_internal.h` | `src/sr` 内部共享结构和 helper 原型，不属于 public API |
 
-公共边界只有 `components/service/include/sr_service.h`。App 不应包含或消费 SRService；SR 事件由 AIService 统一消费。
+公共边界只有 `components/service/include/sr_service.h`。App 不应包含或消费 SRService。
 
 ## 3. Public API
 
@@ -68,7 +68,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
 esp_err_t sr_service_set_active(bool active);
 ```
 
-唯一运行门控。产品主链路里，BOOT 长按进入/退出 AI 模式最终只切这个 active 状态，不反复 start/stop SR。
+唯一运行门控。后续会话链路应只切这个 active 状态，不反复 start/stop SR。
 
 ```text
 active=false:
@@ -103,7 +103,7 @@ ringbuf 没有数据时返回 `ESP_OK` 且 `out_size=0`。ringbuf 满时丢旧�
 esp_err_t sr_service_stream_reset(void);
 ```
 
-清空 stream ringbuf。AIService 在 `wake_start` 成功、打开 input audio gate 前调用它，避免 WakeNet 前后的旧 PCM 混入新上行窗口。
+清空 stream ringbuf。会话链路在打开 input audio gate 前调用它，避免 WakeNet 前后的旧 PCM 混入新上行窗口。
 
 ### `sr_service_get_snapshot()`
 
@@ -117,10 +117,10 @@ sr_service_snapshot_t sr_service_get_snapshot(void);
 
 | 事件 | 当前含义 |
 | --- | --- |
-| `SR_SERVICE_EVENT_WAKE_WORD` | WakeNet 检测到唤醒词。AIService 可据此发送 `wake_start` 并打开音频 gate。 |
+| `SR_SERVICE_EVENT_WAKE_WORD` | WakeNet 检测到唤醒词。 |
 | `SR_SERVICE_EVENT_ERROR` | 启动、AudioService input read、buffer 或内部状态出现 fatal 错误。 |
 
-SRService 不再产生 `SPEECH_START / SPEECH_END / TIMEOUT / INTERRUPT`。业务分段、endpointing 和 stop intent 由 cloud 侧处理；设备侧只响应 cloud 下发的 turn/session/control 结果。
+SRService 不再产生 `SPEECH_START / SPEECH_END / TIMEOUT / INTERRUPT`。业务分段、endpointing 和 stop intent 由更上层链路处理；设备侧只提供 WakeNet 和 AFE mono PCM stream。
 
 ## 5. 核心任务逻辑
 
@@ -155,9 +155,9 @@ wait active
 关键规则：
 
 - `res->wakeup_state == WAKENET_DETECTED` 时进入 wake 去重判断。
-- `res->data` 是 AFE 后输出，写入 stream ringbuf 给 AIService TX worker。
+- `res->data` 是 AFE 后输出，写入 stream ringbuf 给后续会话/网络链路读取。
 - `RMS/peak` 只用于 Info 页 Mic 诊断，不参与本地 VAD 判定。
-- detect task 不做 cloud 协议、不创建 turn、不决定何时结束用户说话。
+- detect task 不做协议、不创建 turn、不决定何时结束用户说话。
 - `AFE fetch` 返回错误时当前按可恢复问题处理：记录 warning，短暂 delay 后继续。
 
 如果未来要把连续 AFE feed/fetch 失败升级为 fatal，需要先定义明确阈值、状态收口和测试用例；本次不引入该策略。
@@ -167,42 +167,36 @@ wait active
 WakeNet：
 
 - 只在 `active=true` 时生效。
-- 200ms 内重复 wake 会被丢弃，避免重复触发 `wake_start`。
-- 命中后状态变为 `SR_SERVICE_STATE_WAKE_DETECTED`，事件交给 AIService 消费。
+- 200ms 内重复 wake 会被丢弃，避免重复触发 wake 事件。
+- 命中后状态变为 `SR_SERVICE_STATE_WAKE_DETECTED`，事件通过回调交给调用方。
 
 Stream ring：
 
 - 容量为 `SR_SERVICE_STREAM_RING_BYTES`。
 - 只保存 AFE 后 mono PCM，不保存 ES7210 raw TDM。
-- 写入端是 `sr_detect_task`，读取端是 `AIService` TX worker。
-- 满时丢旧帧并限频打印日志，避免把延迟无限堆到 cloud。
-- `wake_start` 成功后由 AIService 调用 `sr_service_stream_reset()`，再打开 input audio gate。
+- 写入端是 `sr_detect_task`，读取端是调用方。
+- 满时丢旧帧并限频打印日志，避免把延迟无限堆到后续链路。
 
-## 7. 与 AIService 的边界
+## 7. 与上层链路的边界
 
 ```text
 SRService
   -> emits WAKE_WORD
   -> provides AFE mono PCM stream
 
-AIService
-  -> owns AI Session
+Upper session/network flow
   -> consumes WAKE_WORD
-  -> sends wake_start
-  -> opens input audio gate
-  -> sr_service_stream_read()
-  -> ws_client_send_binary_stream_chunk()
-  -> handles turn_new / output_text / binary PCM / turn_done / session_close / error
+  -> decides when to reset/read stream
+  -> owns session, turn, WebSocket, TTS and Footer policy
 ```
 
-AIService 是会话 owner。SRService 不知道 session、turn、WebSocket、TTS 或 Footer。
+SRService 不知道 session、turn、WebSocket、TTS 或 Footer。
 
-播放中说“停下 / 别说了”等 stop intent 时，当前主路径依赖 cloud 流式 ASR 判断；协议层通过新的 `turn_new` 边界替代旧显式取消事件，SRService 不用本地 VAD 触发取消。
+播放中说“停下 / 别说了”等 stop intent 时，当前主路径依赖云端流式 ASR 判断；SRService 不用本地 VAD 触发取消。
 
 ## 8. 验证点
 
-- BOOT 长按后 SR active=true，同时 AIService 建立 session；未唤醒时 input gate 仍关闭。
-- WakeNet 能产生 `SR_SERVICE_EVENT_WAKE_WORD`。
+- active=true 后 WakeNet 能产生 `SR_SERVICE_EVENT_WAKE_WORD`。
 - WakeNet 后 `sr_service_stream_read()` 能持续读出 AFE 后 mono PCM。
 - ringbuf 满时只丢旧帧并记录日志，不阻塞 feed/detect task。
 - active=false 后 stream ring 被清空，后续重新 active 会 reset AFE buffer。
@@ -210,6 +204,6 @@ AIService 是会话 owner。SRService 不知道 session、turn、WebSocket、TTS
 
 ## 9. 维护注意事项
 
-- 不要把 VAD、turn capture、pre-roll 或 barge-in 逻辑零散加回 SRService；这些会显著扩大 SR public interface 和 AIService 状态机复杂度。
-- 如果后续产品重新要求本地 VAD / barge-in，应作为新功能重新设计 SRService interface、AIService cancel 策略和端云协议协作，并补齐对应 L0/L1/L3 测试。
+- 不要把 VAD、turn capture、pre-roll 或 barge-in 逻辑零散加回 SRService；这些会显著扩大 SR public interface 和上层状态机复杂度。
+- 如果后续产品重新要求本地 VAD / barge-in，应作为新功能重新设计 SRService interface、cancel 策略和端云协议协作，并补齐对应 L0/L1/L3 测试。
 - SRService 的模块深度来自“隐藏 AudioService input + ESP-SR task + stream ring 细节”，对外只暴露 wake event 和 PCM stream。

@@ -8,6 +8,7 @@
 #include "esp_timer.h"
 
 static const char *TAG = "sr_service";
+static float s_sr_mic_gain_db = SR_SERVICE_MIC_GAIN_DB;
 
 int64_t sr_now_ms(void)
 {
@@ -213,11 +214,19 @@ esp_err_t start_audio_input_if_needed_locked(void)
         .bits_per_sample = SR_SERVICE_BITS_PER_SAMPLE,
         .frame_samples = SR_SERVICE_FRAME_SAMPLES,
         .mic_select = AUDIO_SERVICE_SR_AEC_MIC_SELECT,
-        .mic_gain_db = SR_SERVICE_MIC_GAIN_DB,
+        .mic_gain_db = s_sr_mic_gain_db,
     };
 
+    ESP_LOGI(TAG, "SR audio input mic_gain=%d dB", (int)s_sr_mic_gain_db);
     return audio_service_start_input(&input, &s_sr.input_token);
 }
+
+#ifdef TEST_SR_WAKE_SMOKE_ENABLED
+void sr_service_test_set_mic_gain_db(float gain_db)
+{
+    s_sr_mic_gain_db = gain_db;
+}
+#endif
 
 void stop_audio_input_if_needed(void)
 {

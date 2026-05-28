@@ -1,18 +1,17 @@
 # Pixel Soul Manga ESP32
 
-Pixel Soul Manga 是一个基于 ESP32-S3 的 400x300 横屏 1bit 黑白反射屏桌面 AI 宠物终端。设备侧负责 UI、按键、传感器、音频采集/播放、唤醒词、AFE 音频流、WebSocket 协议和 AI Footer 交互；云端 AI 服务已拆分到独立仓库。
+Pixel Soul Manga 是一个基于 ESP32-S3 的 400x300 横屏 1bit 黑白反射屏桌面宠物终端。设备侧负责 UI、按键、传感器、音频采集/播放、唤醒词、AFE 音频流和 WebSocket IO；云端 AI 服务已拆分到独立仓库。
 
 云端仓库：<https://gitee.com/zhengtongyi/pixel-soul-cloud-new>
 
 ## 当前状态
 
 - 三主页面：`Home / Game / Info`，通过 `PageManager` 切换。
-- 全局 AI Footer：支持 `LISTENING / THINKING / SPEAKING / ERROR` 等短状态展示。
-- 输入：`BOOT_KEY` 单击翻页、双击回 Home、长按进入或退出 AI；`KEY` 在 Game 页计分。
-- 设备基础服务：Button、Network、Sensor、Time、Audio、SR、AI、Cloud protocol。
-- AI 语音闭环：唤醒词进入会话，设备持续上传 AFE 后单通道 PCM，云端完成 endpointing 并返回文本和 PCM，设备播放 TTS。
-- 关键交互：多轮对话、等待/播放期间打断、主动退出、超时降级、`AI BUSY` 可恢复提示。
-- 显示稳定性：RLCD 1bit 发送缓冲改为内部 DMA 内存，避免 AI/SR/Wi-Fi 并发时刷屏 no-mem panic。
+- 输入：`BOOT_KEY` 单击翻页、双击回 Home、长按当前忽略；`KEY` 在 Game 页计分，Info 页超长按进入配网。
+- 设备基础服务：Button、Network、Sensor、Time、Audio、SR、WebSocketTask。
+- SR 链路：WakeNet 命中后输出 wake event，并提供 AFE 后 16kHz mono PCM stream。
+- WebSocketTask：负责 WebSocket text/binary frame 的收发、close/error 事件和 audio ringbuf 搬运，不承载业务协议。
+- 显示稳定性：RLCD 1bit 发送缓冲改为内部 DMA 内存，避免音频/SR/Wi-Fi 并发时刷屏 no-mem panic。
 
 ## 仓库边界
 
@@ -41,20 +40,16 @@ idf.py -p COMx flash monitor
 
 `COMx` 替换为实际串口，例如 `COM6`。monitor 中使用 `Ctrl + ]` 退出。
 
-默认 AI 云端地址是本地联调示例，正式运行可在构建时覆盖：
-
-```powershell
-idf.py -DAI_SERVICE_CLOUD_URI="ws://<cloud-host>:8765" build
-```
+默认固件构建不需要指定云端地址。WebSocketTask 设备侧 smoke 测试使用源码内测试宏配置测试项和 URI。
 
 ## 目录结构
 
 ```text
 main/                  ESP-IDF app_main 入口
 components/
-  app_application/     页面流程、App 事件和 AI Footer 业务编排
+  app_application/     页面流程、App 事件和页面数据投影
   display/             RLCD / LVGL 显示适配
-  service/             Button、Network、Audio、SR、AI、Cloud 等基础服务
+  service/             Button、Network、Audio、SR、WebSocketTask 等基础服务
   test/                设备侧 smoke / component 测试入口
 docs/                  产品、架构、验收和展示文档
 ```
@@ -73,8 +68,8 @@ docs/                  产品、架构、验收和展示文档
 
 ## 面试可讲重点
 
-- 在资源受限 ESP32-S3 上把 UI、音频、WakeNet/AFE 流、Wi-Fi 和 WebSocket AI 链路做成可运行闭环。
+- 在资源受限 ESP32-S3 上把 UI、音频、WakeNet/AFE 流、Wi-Fi 和 WebSocket IO 拆成可运行的设备侧基础链路。
 - 用 `AudioService` token 模型统一管理录音和播放，避免多模块抢占 I2S/codec。
-- 用 `AIService` 统一处理 session、turn、打断、迟到结果丢弃、busy 恢复和 UI 状态投影。
+- 用 `WebSocketTask` 收口 WebSocket text/binary frame 收发、close/error 事件和 audio ringbuf 搬运。
 - 用 `SRService` 承接 ESP-SR 唤醒词和 AFE mono PCM stream，不让页面或按键层直接抢麦克风。
 - 端云拆仓后，设备侧仍保留窄协议边界，第三方 API key 和 `agent_session_key` 不落端。

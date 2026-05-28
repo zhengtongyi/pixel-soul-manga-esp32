@@ -77,6 +77,10 @@ void sr_service_test_reset(void);
 esp_err_t sr_service_test_feed_wake(void);
 #endif
 
+#ifdef TEST_SR_WAKE_SMOKE_ENABLED
+void sr_service_test_set_mic_gain_db(float gain_db);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

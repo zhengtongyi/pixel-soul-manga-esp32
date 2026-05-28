@@ -82,25 +82,6 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "APP_EVENT_NAV_NEXT_PAGE";
     case APP_EVENT_NAV_HOME:
         return "APP_EVENT_NAV_HOME";
-    case APP_EVENT_AI_ACTIVATE:
-        return "APP_EVENT_AI_ACTIVATE";
-
-    case APP_EVENT_AI_IDLE:
-        return "APP_EVENT_AI_IDLE";
-    case APP_EVENT_AI_LISTENING:
-        return "APP_EVENT_AI_LISTENING";
-    case APP_EVENT_AI_THINKING:
-        return "APP_EVENT_AI_THINKING";
-    case APP_EVENT_AI_SPEAKING:
-        return "APP_EVENT_AI_SPEAKING";
-    case APP_EVENT_AI_REPLY_TEXT:
-        return "APP_EVENT_AI_REPLY_TEXT";
-    case APP_EVENT_AI_DONE:
-        return "APP_EVENT_AI_DONE";
-    case APP_EVENT_AI_ERROR:
-        return "APP_EVENT_AI_ERROR";
-    case APP_EVENT_AI_INTERRUPT:
-        return "APP_EVENT_AI_INTERRUPT";
 
     case APP_EVENT_SENSOR_UPDATED:
         return "APP_EVENT_SENSOR_UPDATED";

@@ -19,6 +19,12 @@ sr_service_ctx_t s_sr;
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
 #define SR_SERVICE_TDM_TRACE_INTERVAL_MS 250
+#define SR_SERVICE_AFE_TRACE_INTERVAL_MS 250
+#define SR_SERVICE_AEC_MODE AEC_MODE_FD_HIGH_PERF
+#define SR_SERVICE_AEC_MODE_NAME "FD_HIGH_PERF"
+#define SR_SERVICE_AEC_FILTER_LENGTH 4
+#define SR_SERVICE_AEC_NLP_LEVEL AEC_NLP_LEVEL_VERYAGGR
+#define SR_SERVICE_AEC_NLP_LEVEL_NAME "VERYAGGR"
 
 typedef struct {
     uint64_t sums[SR_SERVICE_INPUT_CHANNEL_COUNT];
@@ -106,6 +112,45 @@ static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
              (unsigned long)metrics.peaks[2],
              (unsigned long)metrics.peaks[3]);
 }
+
+static void log_afe_trace_if_needed(const void *pcm, size_t bytes)
+{
+    bool output_active = audio_service_is_output_active();
+    int64_t now_ms;
+    uint64_t sum_squares = 0;
+    uint32_t peak = 0;
+
+    if (!output_active || pcm == NULL || bytes == 0 ||
+        (bytes % sizeof(int16_t)) != 0) {
+        return;
+    }
+
+    now_ms = sr_now_ms();
+    if (now_ms - s_sr.last_afe_log_ms < SR_SERVICE_AFE_TRACE_INTERVAL_MS) {
+        return;
+    }
+    s_sr.last_afe_log_ms = now_ms;
+
+    const int16_t *samples = (const int16_t *)pcm;
+    size_t sample_count = bytes / sizeof(int16_t);
+    for (size_t i = 0; i < sample_count; ++i) {
+        int32_t sample = samples[i];
+        int32_t sample_abs = sample < 0 ? -sample : sample;
+        if (sample_abs > INT16_MAX) {
+            sample_abs = INT16_MAX;
+        }
+        if ((uint32_t)sample_abs > peak) {
+            peak = (uint32_t)sample_abs;
+        }
+        sum_squares += (uint64_t)((int64_t)sample * (int64_t)sample);
+    }
+
+    ESP_LOGI(TAG,
+             "afe trace output=1 rms=%lu peak=%lu bytes=%u",
+             (unsigned long)(sample_count == 0 ? 0 : sr_isqrt_u64(sum_squares / sample_count)),
+             (unsigned long)peak,
+             (unsigned)bytes);
+}
 #endif
 
 static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
@@ -179,9 +224,9 @@ static esp_err_t sr_backend_init_locked(void)
     }
 
     afe_cfg->aec_init = true;
-    afe_cfg->aec_mode = AEC_MODE_FD_LOW_COST;
-    afe_cfg->aec_filter_length = 4;
-    afe_cfg->aec_nlp_level = AEC_NLP_LEVEL_AGGR;
+    afe_cfg->aec_mode = SR_SERVICE_AEC_MODE;
+    afe_cfg->aec_filter_length = SR_SERVICE_AEC_FILTER_LENGTH;
+    afe_cfg->aec_nlp_level = SR_SERVICE_AEC_NLP_LEVEL;
     afe_cfg->se_init = true;
     afe_cfg->ns_init = true;
     afe_cfg->wakenet_init = s_sr.config.enable_wake_word;
@@ -236,8 +281,11 @@ static esp_err_t sr_backend_init_locked(void)
     }
 
     ESP_LOGI(TAG,
-             "ESP-SR AFE input=%s type=FD aec=FD_LOW_COST chunk=%d channels=%d bytes=%u",
+             "ESP-SR AFE input=%s type=FD aec=%s filter=%d nlp=%s chunk=%d channels=%d bytes=%u",
              SR_SERVICE_AFE_INPUT_FORMAT,
+             SR_SERVICE_AEC_MODE_NAME,
+             SR_SERVICE_AEC_FILTER_LENGTH,
+             SR_SERVICE_AEC_NLP_LEVEL_NAME,
              feed_chunksize,
              feed_channels,
              (unsigned)s_sr.feed_bytes);
@@ -366,15 +414,21 @@ static void sr_detect_task(void *arg)
             continue;
         }
 
+        bool has_output_pcm = res->data != NULL && res->data_size > 0;
+
         sr_lock();
         if (s_sr.config.enable_wake_word && res->wakeup_state == WAKENET_DETECTED) {
             (void)handle_wake_locked(sr_now_ms(), &wake_detected);
         }
-        if (res->data != NULL && res->data_size > 0) {
+        if (has_output_pcm) {
             update_levels_locked(res->data, (size_t)res->data_size);
             stream_ring_write_locked(res->data, (size_t)res->data_size);
         }
         sr_unlock();
+
+        if (has_output_pcm) {
+            log_afe_trace_if_needed(res->data, (size_t)res->data_size);
+        }
 
         if (sr_service_run_enabled() && wake_detected) {
             emit_event(SR_SERVICE_EVENT_WAKE_WORD);

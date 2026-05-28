@@ -15,8 +15,8 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 - 屏幕：400×300 横屏，1bit 黑白反射屏。
 - 输入：`KEY` + `BOOT_KEY`。
 - UI：LVGL，1bit 原生设计，不依赖灰阶、渐变、阴影、半透明。
-- AI：自研 Pixel Soul Cloud，云端唯一实现为 `cloud_new`，固件端后续通过 `AIService` / `WsClient` 对接。
-- MVP：`Home / Game / Info` 三主页面 + 全局 `AI Footer / ChatOverlay`。
+- WebSocket：当前固件端保留 `WebSocketTask` 作为 text/binary IO pump；后续云端会话业务应在独立业务模块中组合 SR、Audio 和 WebSocketTask。
+- MVP：`Home / Game / Info` 三主页面。
 
 ## 固件交互基线
 
@@ -24,12 +24,12 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 
 - 单击：下一页。页面循环：`Home -> Game -> Info -> Home`。
 - 双击：返回 Home。
-- 长按：打开 AI Footer，进入 `LISTENING...`，开始 AI 会话。
+- 长按：当前忽略，仅记录日志。
 
 ### 唤醒词
 
 - 默认唤醒词："你好，小智"。
-- 检测到唤醒词后，行为等同于 `BOOT` 长按。
+- 当前 `SRService` 只输出 wake event 和 AFE mono PCM stream，不直接启动云端会话。
 - 后续可配置为"你好，像素魂"。
 
 ### KEY
@@ -37,22 +37,20 @@ Pixel Soul Manga 是一个 ESP32-S3 桌面 AI 宠物终端：
 - Home：暂无操作。
 - Game：单击得分，长按连击/连续得分。
 - Info：暂无操作。
-- AI Footer：暂无操作，后续可扩展为打断/清空。
 
 ## 强制架构约束
 
 1. 页面只允许通过 `PageManager` 切换。
-2. AI 会话只允许通过 `ChatOverlayController` / `AIService` 启动。
-3. 按键底层必须使用 `espressif/button` 组件，项目层封装为 `ButtonService`。
-4. Button 回调中禁止直接操作 LVGL、页面对象、音频、网络。
-5. Button 回调只允许投递 AppEvent。
-6. LVGL API 只允许在 LVGL/UI Task 中调用。
-7. AI 后端必须通过 `AIService` 统一管理，固件 mock 阶段可使用本地 mock，云端联调阶段通过 `WsClient` 对接 `cloud_new`。
-8. 音频播放、录音、TTS、提示音必须通过 `AudioService` 统一管理。
-9. 唤醒词和 AFE mono PCM stream 必须通过 `sr` 模块统一管理，不得绕过 AudioService 直接抢占麦克风；当前主链路不在设备侧重新引入本地 VAD 分段或 stop intent 判断。
-10. 页面不得直接访问底层驱动。
-11. 不得使用整屏复杂 bitmap 作为 UI 主体。
-12. Footer 长文本滚动不强制实现，允许先截断或分段轮播。
+2. 按键底层必须使用 `espressif/button` 组件，项目层封装为 `ButtonService`。
+3. Button 回调中禁止直接操作 LVGL、页面对象、音频、网络。
+4. Button 回调只允许投递 AppEvent。
+5. LVGL API 只允许在 LVGL/UI Task 中调用。
+6. 后续云端会话业务必须通过独立业务模块组合 `SRService`、`AudioService` 和 `WebSocketTask`，不得把协议逻辑塞入页面、按键、SR 或 WebSocketTask。
+7. 音频播放、录音、TTS、提示音必须通过 `AudioService` 统一管理。
+8. 唤醒词和 AFE mono PCM stream 必须通过 `sr` 模块统一管理，不得绕过 AudioService 直接抢占麦克风；当前主链路不在设备侧重新引入本地 VAD 分段或 stop intent 判断。
+9. 页面不得直接访问底层驱动。
+10. 不得使用整屏复杂 bitmap 作为 UI 主体。
+11. Footer 长文本滚动不强制实现，允许先截断或分段轮播。
 
 ## 代码开发风格
 

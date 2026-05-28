@@ -26,7 +26,8 @@
 ## 模块说明
 
 - [AppApplication 模块说明](../components/app_application/APP_APPLICATION_MODULE.md)
-- [AIService 模块说明](../components/service/src/ai/AI_SERVICE_MODULE.md)
+- [SRService 模块说明](../components/service/src/sr/SR_SERVICE_MODULE.md)
+- [WebSocketTask 模块说明](../components/service/src/websocket/WEBSOCKET_TASK_MODULE.md)
 - [Display 模块说明](../components/display/DISPLAY_MODULE.md)
 
 ## 归档资料

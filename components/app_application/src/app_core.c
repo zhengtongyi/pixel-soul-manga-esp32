@@ -2,15 +2,12 @@
 
 #include "app_application.h"
 #include "app_event_bus.h"
-#include "app_ai_flow.h"
 #include "app_data_flow.h"
 #include "app_game_flow.h"
 #include "app_input_policy.h"
 #include "app_page_manager.h"
-#include "app_test_boot_injector.h"
 #include "app_ui.h"
 #include "display_service.h"
-#include "ai_service.h"
 #include "audio_service.h"
 #include "button_service.h"
 #include "esp_check.h"
@@ -74,12 +71,6 @@ static void on_network_updated(void *ctx)
     post_app_event(APP_EVENT_NETWORK_UPDATED);
 }
 
-static void on_ai_service_event(ai_service_event_t ai_event, void *ctx)
-{
-    (void)ctx;
-    app_ai_flow_on_ai_service_event(ai_event);
-}
-
 esp_err_t app_application_start(void)
 {
     return app_core_start();
@@ -109,13 +100,6 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(app_page_manager_init(), TAG, "page manager init failed");
     ESP_RETURN_ON_ERROR(audio_service_init(), TAG, "audio service init failed");
     ESP_RETURN_ON_ERROR(network_service_init(on_network_updated, NULL), TAG, "network service init failed");
-    {
-        ai_service_config_t ai_config;
-        ai_service_config_init_defaults(&ai_config);
-        ai_config.event_cb = on_ai_service_event;
-        ESP_RETURN_ON_ERROR(ai_service_init(&ai_config), TAG, "AI service init failed");
-        ESP_RETURN_ON_ERROR(ai_service_start(), TAG, "AI service start failed");
-    }
     ESP_RETURN_ON_ERROR(button_service_init(on_button_event, NULL), TAG, "button service init failed");
 
     app_data_flow_load_initial_snapshots();
@@ -136,21 +120,15 @@ esp_err_t app_core_start(void)
         ESP_LOGW(TAG, "network async start failed: %s", esp_err_to_name(net_err));
     }
 
-    esp_err_t inject_err = app_test_boot_injector_start();
-    if (inject_err != ESP_OK) {
-        ESP_LOGW(TAG, "auto test BOOT injector start failed: %s", esp_err_to_name(inject_err));
-    }
 
     while (true) {
         app_event_t event;
 
         if (!app_event_bus_receive(&event, 1000)) {
-            app_ai_flow_poll();
             continue;
         }
 
         dispatch_event(&event);
-        app_ai_flow_poll();
     }
 
     return ESP_OK;
@@ -175,18 +153,6 @@ static void dispatch_event(const app_event_t *event)
 
     case APP_EVENT_NAV_HOME:
         app_page_manager_go_home();
-        break;
-
-    case APP_EVENT_AI_ACTIVATE:
-    case APP_EVENT_AI_IDLE:
-    case APP_EVENT_AI_LISTENING:
-    case APP_EVENT_AI_THINKING:
-    case APP_EVENT_AI_SPEAKING:
-    case APP_EVENT_AI_REPLY_TEXT:
-    case APP_EVENT_AI_DONE:
-    case APP_EVENT_AI_ERROR:
-    case APP_EVENT_AI_INTERRUPT:
-        app_ai_flow_handle_event(event->type);
         break;
 
     case APP_EVENT_SENSOR_UPDATED:

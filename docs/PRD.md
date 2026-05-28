@@ -1,22 +1,22 @@
-# Pixel Soul Manga MVP PRD v0.6-showcase
+# Pixel Soul Manga MVP PRD v0.7-device-baseline
 
 ## 1. 文档信息
 
 | 项目 | 内容 |
 |---|---|
 | 产品名称 | Pixel Soul Manga |
-| 文档版本 | v0.6-showcase |
+| 文档版本 | v0.7-device-baseline |
 | 硬件平台 | ESP32-S3-RLCD-4.2 |
 | 屏幕规格 | 400×300 横屏，1bit 黑白显示 |
-| 输入方式 | KEY + BOOT_KEY + 唤醒词 |
-| AI 方案 | 自研 Pixel Soul Cloud |
-| 状态 | Showcase Baseline |
+| 输入方式 | KEY + BOOT_KEY + 唤醒词基础链路 |
+| AI 方案 | 云端 AI 服务独立仓库，设备侧默认固件不内置会话业务 |
+| 状态 | Device Baseline |
 
 ## 2. 产品定位
 
-Pixel Soul Manga 是一款基于 ESP32-S3 的 1bit 黑白漫画风桌面 AI 宠物终端。它通过像素角色、底部 AI Footer、环境信息、小游戏和自研云端 AI，提供一个适合桌面常驻的轻量陪伴型交互设备。
+Pixel Soul Manga 是一款基于 ESP32-S3 的 1bit 黑白漫画风桌面 AI 宠物终端。当前设备侧版本聚焦页面、按键、环境信息、小游戏、音频、唤醒词、AFE 音频流和 WebSocket IO 基础链路。
 
-本版本将 AI 对话从独立 Chat 页面调整为全局底部 ChatOverlay，使用户在 Home、Game、Info 任意页面都可以通过 BOOT 长按或唤醒词进入 AI 会话。
+云端 AI 服务已拆分到独立仓库。当前默认固件不内置云端会话业务；后续会话业务模块应独立组合 `SRService`、`AudioService` 和 `WebSocketTask`。
 
 ## 3. MVP 页面结构
 
@@ -26,20 +26,20 @@ MVP 页面结构为：
 Home
 Game
 Info
-+ 全局 AI Footer / ChatOverlay
++ FooterBar
 ```
 
-不再将 Chat 作为独立页面。
+不再将 Chat 作为独立页面。当前 FooterBar 只承担页面操作提示和短状态展示。
 
 ## 4. 核心交互
 
 ### 4.1 BOOT_KEY
 
-| 操作 | 默认状态行为 | AI Footer 激活时行为 |
-|---|---|---|
-| 单击 | 下一页 | 下一页，保留 AI Footer |
-| 双击 | 返回 Home | 返回 Home，保留 AI Footer |
-| 长按 | 打开 AI Footer，进入 AI 会话 | 退出 AI，会话收口并回默认 Footer |
+| 操作 | 当前行为 |
+|---|---|
+| 单击 | 下一页 |
+| 双击 | 返回 Home |
+| 长按 | 当前忽略，仅记录日志 |
 
 默认页面循环：
 
@@ -55,79 +55,29 @@ Home -> Game -> Info -> Home
 你好，小智
 ```
 
-AI 未激活时，唤醒词触发后行为等同于 BOOT 长按激活：
-
-```text
-Wake Word Detected -> AI Footer Open -> LISTENING...
-```
+当前 `SRService` 只输出 WakeNet 事件和 AFE 后 16kHz mono PCM stream，不直接启动云端会话。
 
 后续版本可将唤醒词配置为“你好，像素魂”。
 
 ### 4.3 KEY
 
-| 页面/状态 | KEY 单击 | KEY 长按 |
+| 页面 | KEY 单击 | KEY 长按 |
 |---|---|---|
 | Home | P0 暂无 | P0 暂无 |
 | Game | 得分 +1 | 连击 / 连续得分 |
 | Info | P0 暂无 | 长按 3 秒重置 Wi-Fi 并进入配网 |
-| AI Footer | P0 暂无 | P0 暂无 |
 
-## 5. AI Footer 需求
+## 5. FooterBar 需求
 
-AI Footer 是底部交互栏的特殊模式。正常情况下 Footer 显示操作提示；进入 AI 会话后 Footer 切换为 AI 状态展示区域。
+FooterBar 是全局固定底栏，不归单个页面直接管理。当前默认固件中 FooterBar 显示页面操作提示。
 
-### 5.1 AI Footer 状态
-
-| 状态 | 显示内容 |
+| 页面 | 默认 Footer |
 |---|---|
-| Idle | 非 active 时显示默认 Footer；active 初始态显示 AI 对话框 |
-| Listening | `LISTENING...` |
-| Thinking | `THINKING...` |
-| Speaking | AI 回复文本 |
-| Error | `AI ERROR` / `NET ERROR` |
+| Home | `BOOT 下一页` / `BOOT双击 HOME` |
+| Game | `KEY 得分` / `KEY长按 连击` |
+| Info | `KEY 长按3秒配网` |
 
-AI 生命周期状态只保留 `IDLE / LISTENING / THINKING / SPEAKING`。音频上传和等待云端处理统一归入 `THINKING`，不单独显示 `UPLOADING...`。
-
-### 5.2 AI 会话流程
-
-```text
-BOOT 长按 / 唤醒词
-  -> AI Footer 显示 LISTENING...
-  -> 设备持续感知用户语音输入
-  -> 用户开始说话后采集本轮语音
-  -> 用户说完后结束本轮采集
-  -> 上传语音到 Pixel Soul Cloud
-  -> Footer 显示 THINKING...
-  -> 云端返回 text + audio
-  -> Footer 显示 AI 回复文本
-  -> AudioService 播放 TTS
-  -> 用户可继续说话、打断、取消或等待自动收起
-```
-
-### 5.3 长文本显示策略
-
-Footer 宽度有限，AI 回复必须使用短文本优先策略。
-
-| 阶段 | 策略 |
-|---|---|
-| P0 | 超长文本截断 |
-| P1 | 分段轮播 |
-| P2 | 水平滚动 |
-| P3 | 根据性能保留滚动或轮播 |
-
-云端返回单一文本字段：
-
-```json
-{
-  "text": "适合底部显示和语音播报的回复文本"
-}
-```
-
-推荐限制：
-
-- `text`：不超过 100 个中文字符。
-
-设备侧不区分 `display_text / speak_text`，Footer 直接显示云端返回的 `text`。
+Footer 长文本滚动不作为当前 P0 强制项；需要时允许先截断或分段轮播。
 
 ## 6. 页面需求
 
@@ -140,7 +90,6 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - 当前时间
 - 日期
 - Wi-Fi 图标
-- 电池图标
 - 角色
 - 角色气泡
 - 温度
@@ -151,8 +100,7 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 
 - BOOT 单击：进入 Game。
 - BOOT 双击：返回 / 保持 Home。
-- BOOT 长按：打开 AI Footer。
-- 唤醒词：打开 AI Footer。
+- BOOT 长按：当前忽略。
 - KEY：P0 暂无。
 
 ### 6.2 Game
@@ -165,7 +113,7 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - 角色庆祝状态
 - 当前得分
 - 连击数
-- Footer 操作提示或 AI Footer
+- Footer 操作提示
 
 交互：
 
@@ -173,8 +121,7 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - KEY 长按：连击 / 连续得分。
 - BOOT 单击：进入 Info。
 - BOOT 双击：返回 Home。
-- BOOT 长按：打开 AI Footer。
-- 唤醒词：打开 AI Footer。
+- BOOT 长按：当前忽略。
 
 ### 6.3 Info
 
@@ -188,43 +135,83 @@ Footer 宽度有限，AI 回复必须使用短文本优先策略。
 - Mic 状态
 - SD Card 状态
 - Time 状态
-- Footer 操作提示或 AI Footer
+- Footer 操作提示
+
+AI 状态当前由网络状态推导：
+
+| 条件 | 显示 |
+|---|---|
+| 网络已连接并有 IP | `Ready` |
+| 正在或需要配网 | `Setup Wi-Fi` |
+| 其他 | `Offline` |
 
 交互：
 
 - BOOT 单击：进入 Home。
 - BOOT 双击：返回 Home。
-- BOOT 长按：打开 AI Footer。
-- 唤醒词：打开 AI Footer。
+- BOOT 长按：当前忽略。
 - KEY 长按 3 秒：重置 Wi-Fi 并进入配网。
 
-## 7. MVP 范围
+## 7. 设备侧基础链路
 
-### 7.1 P0 必须包含
+### 7.1 AudioService
+
+`AudioService` 统一管理音频输入/输出 token，避免录音、播放、测试路径抢占 I2S/codec。
+
+### 7.2 SRService
+
+`SRService` 负责：
+
+- 启动和停止 ESP-SR AFE。
+- 获取 WakeNet 事件。
+- 提供 AFE 后 16kHz mono PCM stream。
+
+`SRService` 不负责创建云端会话、不操作 WebSocket、不判断 stop intent、不更新页面。
+
+### 7.3 WebSocketTask
+
+`WebSocketTask` 负责：
+
+- WebSocket connect 后发送 JSON text frame。
+- 接收 JSON text frame 并投递 `WEBSOCKET_RX_JSON`。
+- recv timeout 不主动断开连接。
+- audio tx enabled 后从 ringbuf 发送 binary frame。
+- 接收 binary frame 后写入 audio rx ringbuf。
+- remote close / local close 后回到 disconnected。
+- oversized text frame 投递 `WEBSOCKET_RX_ERROR` 并断开。
+
+`WebSocketTask` 不解析业务 JSON，不管理 session/turn 生命周期，不做自动重连，不更新 UI。
+
+## 8. MVP 范围
+
+### 8.1 P0 必须包含
 
 - 三主页面：Home、Game、Info。
 - BOOT 单击翻页。
 - BOOT 双击返回 Home。
-- BOOT 长按打开或退出 AI Footer。
-- 唤醒词、AFE 音频流、云端 endpointing、云端会话和 TTS 播放闭环。
-- 多轮对话、播放期打断、主动退出、超时降级和 `AI BUSY` 恢复。
+- BOOT 长按当前忽略且不影响主页面。
 - Game 页 KEY 单击得分。
+- Info 页 KEY 长按 3 秒进入配网维护入口。
+- AudioService 输入/输出 token 链路。
+- SRService WakeNet 事件和 AFE mono PCM stream。
+- WebSocketTask text/binary/close/error 基础 IO pump。
 - 1bit UI 清晰可读。
 
-### 7.2 P0 不包含
+### 8.2 P0 不包含
 
+- 默认固件内置云端 AI 会话业务。
 - Footer 平滑滚动。
 - 完整 Settings。
 - 长聊天记录。
 - 量产级远场唤醒调参。
 - 设备侧多 provider 配置系统。
 
-## 8. 阶段规划
+## 9. 阶段规划
 
 | 阶段 | 目标 |
 |---|---|
-| P0 | 固件产品壳闭环，AI Footer 入口和三主页面 |
+| P0 | 固件产品壳闭环，三主页面和基础服务可运行 |
 | P1 | RTC / SHTC3 / SdService / Info 状态，音频输入输出链路 |
-| P2 | WakeNet / AFE stream / AudioService / AIService 接入 |
-| P3 | 自研云端 AI 16000Hz PCM 多轮对话 |
-| v0.6-showcase | 端云拆仓、关键 AI 场景验收、公开展示文档整理 |
+| P2 | WakeNet / AFE stream / AudioService / WebSocketTask 基础链路 |
+| P3 | 新增独立会话业务模块，组合 SR / Audio / WebSocketTask 对接云端协议 |
+| v0.7-device-baseline | 端云拆仓后设备侧基础链路、文档和测试入口收敛 |

@@ -17,7 +17,7 @@ extern "C" {
 #define AUDIO_SERVICE_DEFAULT_VOLUME              60
 #define AUDIO_SERVICE_DEFAULT_MIC_SELECT          0x01U
 #define AUDIO_SERVICE_SR_AEC_MIC_SELECT           0x07U
-#define AUDIO_SERVICE_DEFAULT_MIC_GAIN_DB         24.0f
+#define AUDIO_SERVICE_DEFAULT_MIC_GAIN_DB         12.0f
 
 typedef enum {
     AUDIO_STATE_IDLE = 0,

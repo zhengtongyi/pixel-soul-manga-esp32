@@ -1,6 +1,5 @@
 #include "app_input_policy.h"
 
-#include "app_ai_flow.h"
 #include "app_game_flow.h"
 #include "app_page_manager.h"
 #include "app_types.h"
@@ -40,7 +39,6 @@ static void handle_key_button(button_action_t action)
 
 static void handle_boot_button(button_action_t action)
 {
-    /* BOOT 只负责页面导航和 AI 会话开关。 */
     switch (action) {
     case BUTTON_ACTION_SINGLE_CLICK:
         app_page_manager_next_page();
@@ -51,14 +49,7 @@ static void handle_boot_button(button_action_t action)
         break;
 
     case BUTTON_ACTION_LONG_PRESS:
-        if (app_ai_flow_is_active()) {
-            ESP_LOGI(TAG, "BOOT long press: deactivate AI");
-            app_ai_flow_deactivate();
-            return;
-        }
-
-        ESP_LOGI(TAG, "BOOT long press: activate AI");
-        app_ai_flow_activate();
+        ESP_LOGI(TAG, "BOOT long press: ignored");
         break;
 
     default:

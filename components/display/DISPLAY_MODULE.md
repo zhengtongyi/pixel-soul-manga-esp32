@@ -48,7 +48,7 @@ heap_caps_malloc(DisplayLen, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)
 
 ### 现象
 
-在 AI 对话场景中，唤醒后说“讲个笑话吧，用5句话”，设备在第二轮语音上传期间崩溃重启。
+在音频流上传场景中，设备在第二轮语音上传期间崩溃重启。
 
 关键日志：
 
@@ -61,11 +61,7 @@ display_lvgl_flush_cb()
 Lvgl_port_task()
 ```
 
-崩溃发生时，AI/SR/Wi-Fi 正在同时工作，日志中可见：
-
-```text
-ai_service_worker: ws send audio start ... bytes=89728
-```
+崩溃发生时，音频上传、SR 和 Wi-Fi 正在同时工作。
 
 ### 根因
 

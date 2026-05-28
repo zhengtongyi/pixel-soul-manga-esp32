@@ -1,31 +1,23 @@
 cmake_minimum_required(VERSION 3.16)
 
-if(TEST_WS_CLIENT_SMOKE_ENABLED)
-    add_compile_definitions(TEST_WS_CLIENT_SMOKE_ENABLED=1)
-endif()
-
-if(TEST_WS_CLIENT_CONTRACT_ENABLED)
-    add_compile_definitions(TEST_WS_CLIENT_CONTRACT_ENABLED=1 WS_CLIENT_TEST_HOOKS=1)
-endif()
-
-if(TEST_AI_SERVICE_SMOKE_ENABLED)
-    add_compile_definitions(TEST_AI_SERVICE_SMOKE_ENABLED=1)
-endif()
-
-if(TEST_AI_SERVICE_PROTOCOL_ENABLED)
-    add_compile_definitions(TEST_AI_SERVICE_PROTOCOL_ENABLED=1 AI_SERVICE_TEST_HOOKS=1)
-endif()
-
-if(TEST_AI_SERVICE_SMOKE_INPUT_MIC)
-    add_compile_definitions(TEST_AI_SERVICE_SMOKE_INPUT_MIC=1)
-endif()
-
 if(TEST_AUDIO_RECORD_SMOKE_ENABLED)
     add_compile_definitions(TEST_AUDIO_RECORD_SMOKE_ENABLED=1)
 endif()
 
 if(TEST_SR_SERVICE_SMOKE_ENABLED)
     add_compile_definitions(TEST_SR_SERVICE_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_SR_AEC_QUALITY_SMOKE_ENABLED)
+    add_compile_definitions(TEST_SR_AEC_QUALITY_SMOKE_ENABLED=1)
+endif()
+
+if(TEST_SR_WAKE_SMOKE_ENABLED)
+    add_compile_definitions(TEST_SR_WAKE_SMOKE_ENABLED=1)
+endif()
+
+if(DEFINED TEST_SR_WAKE_SMOKE_TIMEOUT_MS)
+    add_compile_definitions(TEST_SR_WAKE_SMOKE_TIMEOUT_MS=${TEST_SR_WAKE_SMOKE_TIMEOUT_MS})
 endif()
 
 if(TEST_SENSOR_SERVICE_SMOKE_ENABLED)
@@ -50,38 +42,6 @@ endif()
 
 if(TEST_NETWORK_SERVICE_SMOKE_ENABLED)
     add_compile_definitions(TEST_NETWORK_SERVICE_SMOKE_ENABLED=1)
-endif()
-
-if(TEST_CLOUD_PROTOCOL_ENABLED)
-    add_compile_definitions(TEST_CLOUD_PROTOCOL_ENABLED=1)
-endif()
-
-if(AI_SESSION_AUTO_TEST_ENABLED)
-    add_compile_definitions(AI_SESSION_AUTO_TEST_ENABLED=1)
-endif()
-
-if(DEFINED TEST_WS_CLIENT_SMOKE_URI)
-    add_compile_definitions(TEST_WS_CLIENT_SMOKE_URI="${TEST_WS_CLIENT_SMOKE_URI}")
-endif()
-
-if(DEFINED TEST_WS_CLIENT_SMOKE_DEVICE_ID)
-    add_compile_definitions(TEST_WS_CLIENT_SMOKE_DEVICE_ID="${TEST_WS_CLIENT_SMOKE_DEVICE_ID}")
-endif()
-
-if(DEFINED TEST_AI_SERVICE_SMOKE_URI)
-    add_compile_definitions(TEST_AI_SERVICE_SMOKE_URI="${TEST_AI_SERVICE_SMOKE_URI}")
-endif()
-
-if(DEFINED TEST_AI_SERVICE_SMOKE_DEVICE_ID)
-    add_compile_definitions(TEST_AI_SERVICE_SMOKE_DEVICE_ID="${TEST_AI_SERVICE_SMOKE_DEVICE_ID}")
-endif()
-
-if(DEFINED AI_SERVICE_CLOUD_URI)
-    add_compile_definitions(AI_SERVICE_CLOUD_URI="${AI_SERVICE_CLOUD_URI}")
-endif()
-
-if(DEFINED AI_SERVICE_DEVICE_ID)
-    add_compile_definitions(AI_SERVICE_DEVICE_ID="${AI_SERVICE_DEVICE_ID}")
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)

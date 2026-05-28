@@ -34,22 +34,26 @@ idf_component_register(
         "src/time/pcf85063.c"
         "src/audio/audio_codec.c"
         "src/audio/audio_codec_board.c"
-        "src/ai/ai_service.c"
-        "src/ai/ai_service_worker.c"
         "src/sr/sr_service.c"
         "src/sr/sr_service_helpers.c"
-        "src/cloud/cloud_protocol.c"
-        "src/cloud/cloud_transport.c"
-        "src/cloud/ws_client.c"
+        "src/websocket/websocket_task.c"
+        "src/sr_ringbuf/ringbuf.c"
+        "src/sr_ringbuf/EspAudioAlloc.c"
+        "src/sr_ringbuf/lock.c"
         "src/network/network_storage.c"
         "src/network/network_dns.c"
         "src/network/network_portal.c"
         "src/network/network_portal_page.c"
     INCLUDE_DIRS
         "include"
+        "src/sr_ringbuf"
     REQUIRES
         ${SERVICE_REQUIRES}
 )
 
 # 第二阶段普通固件默认接入 ESP-SR 后端，旧 CMakeCache 不再影响 SR 主链路。
 target_compile_definitions(${COMPONENT_LIB} PRIVATE SR_SERVICE_ESP_SR_ENABLED=1)
+
+if(DEFINED SR_SERVICE_MIC_GAIN_DB)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE SR_SERVICE_MIC_GAIN_DB=${SR_SERVICE_MIC_GAIN_DB})
+endif()

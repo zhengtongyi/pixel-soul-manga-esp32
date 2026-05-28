@@ -95,6 +95,11 @@ esp_err_t bsp_i2s_bus_init(void)
     }
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    /*
+     * Cloud TTS can arrive in short bursts with gaps between chunks. Let TX underrun
+     * emit zeroes instead of stale DMA samples so gaps become silence, not buzz.
+     */
+    chan_cfg.auto_clear = true;
     esp_err_t ret = i2s_new_channel(&chan_cfg, &s_bus.tx_handle, &s_bus.rx_handle);
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "new channel failed: %s", esp_err_to_name(ret));

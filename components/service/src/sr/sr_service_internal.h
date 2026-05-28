@@ -34,7 +34,9 @@
 #define SR_SERVICE_TASK_PRIORITY           5U
 #define SR_SERVICE_READ_TIMEOUT_MS         100U
 #define SR_SERVICE_FETCH_TIMEOUT_MS        2000U
-#define SR_SERVICE_MIC_GAIN_DB             27.0f
+#ifndef SR_SERVICE_MIC_GAIN_DB
+#define SR_SERVICE_MIC_GAIN_DB             12.0f
+#endif
 #define SR_SERVICE_STREAM_DROP_LOG_MS      1000U
 
 typedef struct {
@@ -53,6 +55,7 @@ typedef struct {
     int64_t last_stream_drop_log_ms;
 
     int64_t last_tdm_log_ms;
+    int64_t last_afe_log_ms;
     bool started;
     bool run_enabled;
     bool reset_afe_on_resume;

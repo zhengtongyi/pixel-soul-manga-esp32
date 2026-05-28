@@ -5,48 +5,9 @@
 #include "freertos/task.h"
 #include "test.h"
 
-#define TEST_PROTOCOL_GATES_ENABLED \
-    (TEST_CLOUD_PROTOCOL_ENABLED || TEST_WS_CLIENT_CONTRACT_ENABLED || TEST_AI_SERVICE_PROTOCOL_ENABLED)
-
-#if TEST_PROTOCOL_GATES_ENABLED
-static void run_protocol_gate_tests(void *arg)
-{
-    (void)arg;
-
-    /* 协议门禁允许一次固件串行跑完，避免只执行第一个启用项。 */
-#if TEST_CLOUD_PROTOCOL_ENABLED
-    test_run_cloud_protocol();
-#endif
-
-#if TEST_WS_CLIENT_CONTRACT_ENABLED
-    test_run_ws_client_contract();
-#endif
-
-#if TEST_AI_SERVICE_PROTOCOL_ENABLED
-    test_run_ai_service_protocol();
-#endif
-
-    ESP_LOGW("main", "TEST_PROTOCOL_GATES: DONE");
-    vTaskDelete(NULL);
-}
-#endif
-
 void app_main(void)
 {
     ESP_LOGI("main", "Pixel Soul Manga start");
-
-#if TEST_PROTOCOL_GATES_ENABLED
-    /* 协议测试栈上对象较多，单独给测试任务分配栈，避免 main task 溢出。 */
-    if (xTaskCreate(run_protocol_gate_tests,
-                    "protocol_gates",
-                    8192,
-                    NULL,
-                    tskIDLE_PRIORITY + 1,
-                    NULL) != pdPASS) {
-        ESP_LOGE("main", "TEST_PROTOCOL_GATES: FAIL create_task");
-    }
-    return;
-#endif
 
 #if TEST_SENSOR_SERVICE_SMOKE_ENABLED
     test_run_sensor_service_smoke();
@@ -83,18 +44,58 @@ void app_main(void)
     return;
 #endif
 
-#if TEST_WS_CLIENT_SMOKE_ENABLED
-    test_run_ws_client_smoke();
+#if TEST_WEBSOCKET_TASK_T01_ENABLED
+    test_run_websocket_task_t01();
     return;
 #endif
 
-#if TEST_AI_SERVICE_SMOKE_ENABLED
-    test_run_ai_service_smoke();
+#if TEST_WEBSOCKET_TASK_T02_ENABLED
+    test_run_websocket_task_t02();
+    return;
+#endif
+
+#if TEST_WEBSOCKET_TASK_T03_ENABLED
+    test_run_websocket_task_t03();
+    return;
+#endif
+
+#if TEST_WEBSOCKET_TASK_T04_ENABLED
+    test_run_websocket_task_t04();
+    return;
+#endif
+
+#if TEST_WEBSOCKET_TASK_T05_ENABLED
+    test_run_websocket_task_t05();
+    return;
+#endif
+
+#if TEST_WEBSOCKET_TASK_T06_ENABLED
+    test_run_websocket_task_t06();
+    return;
+#endif
+
+#if TEST_WEBSOCKET_TASK_T07_ENABLED
+    test_run_websocket_task_t07();
+    return;
+#endif
+
+#if TEST_WEBSOCKET_TASK_T08_ENABLED
+    test_run_websocket_task_t08();
     return;
 #endif
 
 #if TEST_SR_SERVICE_SMOKE_ENABLED
     test_run_sr_service_smoke();
+    return;
+#endif
+
+#if TEST_SR_AEC_QUALITY_SMOKE_ENABLED
+    test_run_sr_aec_quality_smoke();
+    return;
+#endif
+
+#if TEST_SR_WAKE_SMOKE_ENABLED
+    test_run_sr_wake_smoke();
     return;
 #endif
 

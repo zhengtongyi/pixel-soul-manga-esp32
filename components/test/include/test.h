@@ -32,24 +32,36 @@
 #define TEST_NETWORK_SERVICE_SMOKE_ENABLED 0
 #endif
 
-#ifndef TEST_CLOUD_PROTOCOL_ENABLED
-#define TEST_CLOUD_PROTOCOL_ENABLED 0
+#ifndef TEST_WEBSOCKET_TASK_T01_ENABLED
+#define TEST_WEBSOCKET_TASK_T01_ENABLED 0
 #endif
 
-#ifndef TEST_WS_CLIENT_SMOKE_ENABLED
-#define TEST_WS_CLIENT_SMOKE_ENABLED 0
+#ifndef TEST_WEBSOCKET_TASK_T02_ENABLED
+#define TEST_WEBSOCKET_TASK_T02_ENABLED 0
 #endif
 
-#ifndef TEST_WS_CLIENT_CONTRACT_ENABLED
-#define TEST_WS_CLIENT_CONTRACT_ENABLED 0
+#ifndef TEST_WEBSOCKET_TASK_T03_ENABLED
+#define TEST_WEBSOCKET_TASK_T03_ENABLED 0
 #endif
 
-#ifndef TEST_AI_SERVICE_SMOKE_ENABLED
-#define TEST_AI_SERVICE_SMOKE_ENABLED 0
+#ifndef TEST_WEBSOCKET_TASK_T04_ENABLED
+#define TEST_WEBSOCKET_TASK_T04_ENABLED 0
 #endif
 
-#ifndef TEST_AI_SERVICE_PROTOCOL_ENABLED
-#define TEST_AI_SERVICE_PROTOCOL_ENABLED 0
+#ifndef TEST_WEBSOCKET_TASK_T05_ENABLED
+#define TEST_WEBSOCKET_TASK_T05_ENABLED 0
+#endif
+
+#ifndef TEST_WEBSOCKET_TASK_T06_ENABLED
+#define TEST_WEBSOCKET_TASK_T06_ENABLED 0
+#endif
+
+#ifndef TEST_WEBSOCKET_TASK_T07_ENABLED
+#define TEST_WEBSOCKET_TASK_T07_ENABLED 0
+#endif
+
+#ifndef TEST_WEBSOCKET_TASK_T08_ENABLED
+#define TEST_WEBSOCKET_TASK_T08_ENABLED 0
 #endif
 
 #ifndef TEST_SR_SERVICE_SMOKE_ENABLED
@@ -92,24 +104,36 @@ void test_run_button_service_smoke(void);
 void test_run_network_service_smoke(void);
 #endif
 
-#if TEST_CLOUD_PROTOCOL_ENABLED
-void test_run_cloud_protocol(void);
+#if TEST_WEBSOCKET_TASK_T01_ENABLED
+void test_run_websocket_task_t01(void);
 #endif
 
-#if TEST_WS_CLIENT_SMOKE_ENABLED
-void test_run_ws_client_smoke(void);
+#if TEST_WEBSOCKET_TASK_T02_ENABLED
+void test_run_websocket_task_t02(void);
 #endif
 
-#if TEST_WS_CLIENT_CONTRACT_ENABLED
-void test_run_ws_client_contract(void);
+#if TEST_WEBSOCKET_TASK_T03_ENABLED
+void test_run_websocket_task_t03(void);
 #endif
 
-#if TEST_AI_SERVICE_SMOKE_ENABLED
-void test_run_ai_service_smoke(void);
+#if TEST_WEBSOCKET_TASK_T04_ENABLED
+void test_run_websocket_task_t04(void);
 #endif
 
-#if TEST_AI_SERVICE_PROTOCOL_ENABLED
-void test_run_ai_service_protocol(void);
+#if TEST_WEBSOCKET_TASK_T05_ENABLED
+void test_run_websocket_task_t05(void);
+#endif
+
+#if TEST_WEBSOCKET_TASK_T06_ENABLED
+void test_run_websocket_task_t06(void);
+#endif
+
+#if TEST_WEBSOCKET_TASK_T07_ENABLED
+void test_run_websocket_task_t07(void);
+#endif
+
+#if TEST_WEBSOCKET_TASK_T08_ENABLED
+void test_run_websocket_task_t08(void);
 #endif
 
 #if TEST_SR_SERVICE_SMOKE_ENABLED
