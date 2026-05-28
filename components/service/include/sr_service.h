@@ -66,6 +66,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
 esp_err_t sr_service_stop(void);
 
 esp_err_t sr_service_set_active(bool active);
+esp_err_t sr_service_set_streaming(bool enabled);
 
 sr_service_snapshot_t sr_service_get_snapshot(void);
 

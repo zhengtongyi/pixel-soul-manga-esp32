@@ -1,21 +1,35 @@
-#include "sr_service_internal.h"
+#include "sr_service.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "audio_service.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
 #include "esp_afe_config.h"
+#include "esp_afe_sr_iface.h"
+#include "esp_afe_sr_models.h"
 #include "esp_wn_iface.h"
 #include "model_path.h"
 #endif
 
-static const char *TAG = "sr_service";
-
-sr_service_ctx_t s_sr;
+#define SR_SERVICE_FEED_TASK_STACK_BYTES   4096U
+#define SR_SERVICE_DETECT_TASK_STACK_BYTES 4096U
+#define SR_SERVICE_TASK_PRIORITY           5U
+#define SR_SERVICE_READ_TIMEOUT_MS         100U
+#define SR_SERVICE_FETCH_TIMEOUT_MS        2000U
+#ifndef SR_SERVICE_MIC_GAIN_DB
+#define SR_SERVICE_MIC_GAIN_DB             12.0f
+#endif
+#define SR_SERVICE_RINGBUF_DROP_LOG_MS     1000U
+#define SR_SERVICE_TDM_TRACE_INTERVAL_MS   250
+#define SR_SERVICE_AFE_TRACE_INTERVAL_MS   250
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
 #define SR_SERVICE_AEC_MODE AEC_MODE_FD_HIGH_PERF
@@ -24,6 +38,452 @@ sr_service_ctx_t s_sr;
 #define SR_SERVICE_AEC_NLP_LEVEL AEC_NLP_LEVEL_VERYAGGR
 #define SR_SERVICE_AEC_NLP_LEVEL_NAME "VERYAGGR"
 #endif
+
+static const char *TAG = "sr_service";
+static float s_sr_mic_gain_db = SR_SERVICE_MIC_GAIN_DB;
+
+typedef enum {
+    SR_RUN_STOPPED = 0,
+    SR_RUN_PAUSED,
+    SR_RUN_LISTENING,
+    SR_RUN_STREAMING,
+    SR_RUN_ERROR,
+} sr_run_state_t;
+
+typedef struct {
+    uint64_t sums[SR_SERVICE_INPUT_CHANNEL_COUNT];
+    uint32_t peaks[SR_SERVICE_INPUT_CHANNEL_COUNT];
+    size_t frames;
+} sr_tdm_metrics_t;
+
+typedef struct {
+    sr_service_config_t config;
+    sr_service_event_cb_t event_cb;
+    void *event_ctx;
+    SemaphoreHandle_t lock;
+
+    esp_err_t last_error;
+    int64_t last_wake_ms;
+    uint32_t rms;
+    int16_t peak;
+
+    int64_t last_ringbuf_drop_log_ms;
+    size_t ringbuf_dropped_bytes;
+
+    int64_t last_tdm_log_ms;
+    int64_t last_afe_log_ms;
+    sr_run_state_t run_state;
+    bool reset_afe_on_next_listen;
+    audio_input_token_t input_token;
+
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+    srmodel_list_t *models;
+    const esp_afe_sr_iface_t *afe_handle;
+    esp_afe_sr_data_t *afe_data;
+    TaskHandle_t feed_task;
+    TaskHandle_t detect_task;
+    int16_t *feed_buf;
+    size_t feed_bytes;
+    volatile bool stop_requested;
+#endif
+} sr_service_ctx_t;
+
+static sr_service_ctx_t s_sr;
+
+static int64_t sr_now_ms(void);
+static void sr_lock(void);
+static void sr_unlock(void);
+static void sr_enter_paused_locked(void);
+static void sr_enter_listening_locked(void);
+static void sr_enter_streaming_locked(void);
+static bool sr_record_wake_locked(int64_t now_ms);
+static void sr_enter_error_locked(esp_err_t error);
+static sr_service_snapshot_t sr_snapshot_build_locked(void);
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+static bool sr_handle_wakeup_locked(const afe_fetch_result_t *res);
+static void sr_handle_streaming_pcm_locked(const afe_fetch_result_t *res);
+#endif
+static void sr_stream_reset_locked(void);
+static void sr_stream_write_locked(const void *pcm, size_t bytes);
+static void emit_event(sr_service_event_t event);
+static void free_buffers(void);
+static void copy_text_config(sr_service_config_t *dst, const sr_service_config_t *src);
+static esp_err_t alloc_buffers_locked(void);
+static esp_err_t start_audio_input_if_needed_locked(void);
+static void stop_audio_input_if_needed(void);
+static void update_levels_locked(const void *pcm, size_t bytes);
+static void log_tdm_trace_if_needed(const void *pcm, size_t bytes);
+static void log_afe_trace_if_needed(const void *pcm, size_t bytes);
+static esp_err_t sr_backend_init_locked(void);
+static void sr_backend_deinit_locked(void);
+static esp_err_t sr_backend_start_tasks_locked(void);
+static void sr_backend_request_stop_locked(void);
+static void sr_backend_wait_stopped(void);
+
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+static void sr_notify_tasks(void);
+#endif
+
+void sr_service_config_init_defaults(sr_service_config_t *config)
+{
+    if (config == NULL) {
+        return;
+    }
+
+    *config = (sr_service_config_t){
+        .enable_wake_word = true,
+        .start_active = true,
+        .model_partition_label = SR_SERVICE_MODEL_PARTITION_LABEL,
+        .wakenet_model_name = SR_SERVICE_WAKENET_MODEL_NAME,
+    };
+}
+
+esp_err_t sr_service_start(const sr_service_config_t *config,
+                           sr_service_event_cb_t cb,
+                           void *cb_ctx)
+{
+    sr_service_config_t defaults;
+    sr_service_config_t resolved;
+    esp_err_t ret;
+
+    if (config == NULL) {
+        sr_service_config_init_defaults(&defaults);
+        config = &defaults;
+    }
+
+    copy_text_config(&resolved, config);
+
+    if (s_sr.lock == NULL) {
+        s_sr.lock = xSemaphoreCreateMutex();
+        if (s_sr.lock == NULL) {
+            return ESP_ERR_NO_MEM;
+        }
+    }
+
+    sr_lock();
+    if (s_sr.run_state != SR_RUN_STOPPED) {
+        s_sr.event_cb = cb;
+        s_sr.event_ctx = cb_ctx;
+        sr_unlock();
+        return ESP_OK;
+    }
+
+    s_sr.config = resolved;
+    s_sr.event_cb = cb;
+    s_sr.event_ctx = cb_ctx;
+    s_sr.last_error = ESP_OK;
+    s_sr.last_wake_ms = 0;
+    s_sr.rms = 0;
+    s_sr.peak = 0;
+    if (resolved.start_active) {
+        sr_enter_listening_locked();
+    } else {
+        sr_enter_paused_locked();
+    }
+    ret = alloc_buffers_locked();
+    if (ret != ESP_OK) {
+        sr_enter_error_locked(ret);
+        sr_unlock();
+        emit_event(SR_SERVICE_EVENT_ERROR);
+        return ret;
+    }
+    ret = start_audio_input_if_needed_locked();
+    if (ret != ESP_OK) {
+        sr_enter_error_locked(ret);
+        free_buffers();
+        sr_unlock();
+        emit_event(SR_SERVICE_EVENT_ERROR);
+        return ret;
+    }
+    ret = sr_backend_init_locked();
+    if (ret != ESP_OK) {
+        sr_enter_error_locked(ret);
+        sr_backend_deinit_locked();
+        stop_audio_input_if_needed();
+        free_buffers();
+        sr_unlock();
+        emit_event(SR_SERVICE_EVENT_ERROR);
+        return ret;
+    }
+    ret = sr_backend_start_tasks_locked();
+    if (ret != ESP_OK) {
+        sr_enter_error_locked(ret);
+        sr_backend_request_stop_locked();
+        sr_unlock();
+        sr_backend_wait_stopped();
+        sr_lock();
+        sr_backend_deinit_locked();
+        stop_audio_input_if_needed();
+        free_buffers();
+        sr_unlock();
+        emit_event(SR_SERVICE_EVENT_ERROR);
+        return ret;
+    }
+
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+    if (s_sr.run_state == SR_RUN_LISTENING || s_sr.run_state == SR_RUN_STREAMING) {
+        sr_notify_tasks();
+    }
+#endif
+    sr_unlock();
+
+    ESP_LOGI(TAG,
+             "SR service started wake=%d enabled=%d",
+             resolved.enable_wake_word ? 1 : 0,
+             resolved.start_active ? 1 : 0);
+    return ESP_OK;
+}
+
+esp_err_t sr_service_stop(void)
+{
+    sr_lock();
+    if (s_sr.run_state == SR_RUN_STOPPED) {
+        sr_unlock();
+        return ESP_OK;
+    }
+    sr_backend_request_stop_locked();
+    sr_unlock();
+
+    sr_backend_wait_stopped();
+
+    sr_lock();
+    sr_backend_deinit_locked();
+    stop_audio_input_if_needed();
+    free_buffers();
+    s_sr.last_error = ESP_OK;
+    s_sr.last_wake_ms = 0;
+    s_sr.rms = 0;
+    s_sr.peak = 0;
+    s_sr.run_state = SR_RUN_STOPPED;
+    sr_unlock();
+
+    ESP_LOGI(TAG, "SR service stopped");
+    return ESP_OK;
+}
+
+esp_err_t sr_service_set_active(bool active)
+{
+    sr_lock();
+    if (s_sr.run_state == SR_RUN_STOPPED) {
+        sr_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (active) {
+        sr_enter_listening_locked();
+    } else {
+        sr_enter_paused_locked();
+    }
+    sr_unlock();
+
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+    sr_notify_tasks();
+#endif
+    return ESP_OK;
+}
+
+esp_err_t sr_service_set_streaming(bool enabled)
+{
+    sr_lock();
+    if (s_sr.run_state == SR_RUN_STOPPED ||
+        s_sr.run_state == SR_RUN_PAUSED ||
+        s_sr.run_state == SR_RUN_ERROR) {
+        sr_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (enabled && s_sr.run_state == SR_RUN_LISTENING) {
+        sr_enter_streaming_locked();
+    } else if (!enabled && s_sr.run_state == SR_RUN_STREAMING) {
+        sr_enter_listening_locked();
+    }
+    sr_unlock();
+
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+    sr_notify_tasks();
+#endif
+    return ESP_OK;
+}
+
+sr_service_snapshot_t sr_service_get_snapshot(void)
+{
+    sr_service_snapshot_t snap;
+
+    sr_lock();
+    snap = sr_snapshot_build_locked();
+    sr_unlock();
+    return snap;
+}
+
+#ifdef SR_SERVICE_HOST_TEST
+void sr_service_test_reset(void)
+{
+    stop_audio_input_if_needed();
+    free_buffers();
+    memset(&s_sr, 0, sizeof(s_sr));
+}
+
+esp_err_t sr_service_test_feed_wake(void)
+{
+    bool wake_emitted = false;
+    esp_err_t ret;
+
+    sr_lock();
+    wake_emitted = sr_record_wake_locked(sr_now_ms());
+    ret = ESP_OK;
+    sr_unlock();
+
+    if (wake_emitted) {
+        emit_event(SR_SERVICE_EVENT_WAKE_WORD);
+    }
+    return ret;
+}
+#endif
+
+#ifdef TEST_SR_WAKE_SMOKE_ENABLED
+void sr_service_test_set_mic_gain_db(float gain_db)
+{
+    s_sr_mic_gain_db = gain_db;
+}
+#endif
+
+static void sr_enter_paused_locked(void)
+{
+    s_sr.run_state = SR_RUN_PAUSED;
+    sr_stream_reset_locked();
+}
+
+static void sr_enter_listening_locked(void)
+{
+    s_sr.run_state = SR_RUN_LISTENING;
+    s_sr.reset_afe_on_next_listen = true;
+    sr_stream_reset_locked();
+}
+
+static void sr_enter_streaming_locked(void)
+{
+    s_sr.run_state = SR_RUN_STREAMING;
+    s_sr.last_error = ESP_OK;
+    sr_stream_reset_locked();
+}
+
+static bool sr_record_wake_locked(int64_t now_ms)
+{
+    if (s_sr.run_state != SR_RUN_LISTENING || !s_sr.config.enable_wake_word) {
+        return false;
+    }
+    if (s_sr.last_wake_ms > 0 &&
+        (now_ms - s_sr.last_wake_ms) * 1000 < SR_SERVICE_WAKE_DEDUP_US) {
+        return false;
+    }
+
+    s_sr.last_wake_ms = now_ms;
+    s_sr.last_error = ESP_OK;
+    return true;
+}
+
+static void sr_enter_error_locked(esp_err_t error)
+{
+    s_sr.last_error = error == ESP_OK ? ESP_FAIL : error;
+    s_sr.run_state = SR_RUN_ERROR;
+}
+
+static sr_service_state_t sr_snapshot_state_from_run_state(sr_run_state_t state)
+{
+    switch (state) {
+    case SR_RUN_STOPPED:
+        return SR_SERVICE_STATE_DISABLED;
+    case SR_RUN_PAUSED:
+        return SR_SERVICE_STATE_PAUSED;
+    case SR_RUN_LISTENING:
+        return SR_SERVICE_STATE_LISTENING;
+    case SR_RUN_STREAMING:
+        return SR_SERVICE_STATE_WAKE_DETECTED;
+    case SR_RUN_ERROR:
+        return SR_SERVICE_STATE_ERROR;
+    default:
+        return SR_SERVICE_STATE_ERROR;
+    }
+}
+
+static sr_service_snapshot_t sr_snapshot_build_locked(void)
+{
+    return (sr_service_snapshot_t){
+        .state = sr_snapshot_state_from_run_state(s_sr.run_state),
+        .wake_ready = s_sr.config.enable_wake_word && s_sr.run_state != SR_RUN_STOPPED,
+        .active = (s_sr.run_state == SR_RUN_LISTENING || s_sr.run_state == SR_RUN_STREAMING),
+        .last_error = s_sr.last_error,
+        .last_wake_ms = s_sr.last_wake_ms,
+        .rms = s_sr.rms,
+        .peak = s_sr.peak,
+    };
+}
+
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+static bool sr_handle_wakeup_locked(const afe_fetch_result_t *res)
+{
+    if (!s_sr.config.enable_wake_word || res->wakeup_state != WAKENET_DETECTED) {
+        return false;
+    }
+    return sr_record_wake_locked(sr_now_ms());
+}
+
+static void sr_handle_streaming_pcm_locked(const afe_fetch_result_t *res)
+{
+    if (res->data == NULL || res->data_size <= 0) {
+        return;
+    }
+
+    update_levels_locked(res->data, (size_t)res->data_size);
+    if (s_sr.run_state == SR_RUN_STREAMING) {
+        sr_stream_write_locked(res->data, (size_t)res->data_size);
+    }
+}
+#endif
+
+static void sr_stream_reset_locked(void)
+{
+    if (s_sr.config.audio_tx_ringbuf != NULL) {
+        (void)rb_reset(s_sr.config.audio_tx_ringbuf);
+    }
+    s_sr.ringbuf_dropped_bytes = 0;
+}
+
+static void log_ringbuf_drop_locked(void)
+{
+    int64_t now_ms = sr_now_ms();
+
+    if (s_sr.ringbuf_dropped_bytes == 0 ||
+        now_ms - s_sr.last_ringbuf_drop_log_ms < SR_SERVICE_RINGBUF_DROP_LOG_MS) {
+        return;
+    }
+
+    ESP_LOGW(TAG,
+             "audio tx ringbuf dropped pcm bytes=%u",
+             (unsigned)s_sr.ringbuf_dropped_bytes);
+    s_sr.ringbuf_dropped_bytes = 0;
+    s_sr.last_ringbuf_drop_log_ms = now_ms;
+}
+
+static void sr_stream_write_locked(const void *pcm, size_t bytes)
+{
+    if (s_sr.config.audio_tx_ringbuf == NULL || pcm == NULL || bytes == 0) {
+        return;
+    }
+
+    /* 保持 PCM frame 原子性：空间不足时整帧丢弃，避免上层消费者读到半帧。 */
+    if (rb_bytes_available(s_sr.config.audio_tx_ringbuf) < (int)bytes) {
+        s_sr.ringbuf_dropped_bytes += bytes;
+        log_ringbuf_drop_locked();
+        return;
+    }
+
+    int written = rb_write(s_sr.config.audio_tx_ringbuf, (char *)pcm, (int)bytes, 0);
+    if (written != (int)bytes) {
+        s_sr.ringbuf_dropped_bytes += bytes;
+        log_ringbuf_drop_locked();
+    }
+}
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
 static void sr_backend_report_error(esp_err_t error)
@@ -164,7 +624,8 @@ static bool sr_service_enabled(void)
     bool enabled;
 
     sr_lock();
-    enabled = sr_run_state_is_enabled(s_sr.run_state) && !s_sr.stop_requested;
+    enabled = (s_sr.run_state == SR_RUN_LISTENING || s_sr.run_state == SR_RUN_STREAMING) &&
+        !s_sr.stop_requested;
     sr_unlock();
     return enabled;
 }
@@ -180,13 +641,13 @@ static bool sr_wait_until_enabled(void)
     return false;
 }
 
-static void sr_reset_afe_on_resume_if_needed(void)
+static void sr_reset_afe_on_next_listen_if_needed(void)
 {
     bool reset;
 
     sr_lock();
-    reset = s_sr.reset_afe_on_resume;
-    s_sr.reset_afe_on_resume = false;
+    reset = s_sr.reset_afe_on_next_listen;
+    s_sr.reset_afe_on_next_listen = false;
     sr_unlock();
 
     if (reset && s_sr.afe_handle != NULL &&
@@ -233,23 +694,6 @@ static void sr_feed_task(void *arg)
     vTaskDelete(NULL);
 }
 
-static bool sr_process_afe_result_locked(const afe_fetch_result_t *res)
-{
-    bool wake_emitted = false;
-    bool has_output_pcm = res->data != NULL && res->data_size > 0;
-
-    if (s_sr.config.enable_wake_word && res->wakeup_state == WAKENET_DETECTED) {
-        wake_emitted = sr_enter_streaming_locked(sr_now_ms());
-    }
-    if (has_output_pcm) {
-        update_levels_locked(res->data, (size_t)res->data_size);
-        if (sr_run_state_is_streaming(s_sr.run_state)) {
-            sr_stream_write_locked(res->data, (size_t)res->data_size);
-        }
-    }
-    return wake_emitted;
-}
-
 static void sr_detect_task(void *arg)
 {
     (void)arg;
@@ -258,7 +702,7 @@ static void sr_detect_task(void *arg)
         if (!sr_wait_until_enabled()) {
             break;
         }
-        sr_reset_afe_on_resume_if_needed();
+        sr_reset_afe_on_next_listen_if_needed();
 
         afe_fetch_result_t *res = s_sr.afe_handle->fetch_with_delay != NULL ?
             s_sr.afe_handle->fetch_with_delay(s_sr.afe_data,
@@ -282,7 +726,8 @@ static void sr_detect_task(void *arg)
         has_output_pcm = res->data != NULL && res->data_size > 0;
 
         sr_lock();
-        wake_emitted = sr_process_afe_result_locked(res);
+        wake_emitted = sr_handle_wakeup_locked(res);
+        sr_handle_streaming_pcm_locked(res);
         sr_unlock();
 
         if (has_output_pcm) {
@@ -380,191 +825,248 @@ static void sr_backend_wait_stopped(void)
 }
 #endif
 
-void sr_service_config_init_defaults(sr_service_config_t *config)
+static int64_t sr_now_ms(void)
 {
-    if (config == NULL) {
+    return esp_timer_get_time() / 1000;
+}
+
+static void sr_lock(void)
+{
+    if (s_sr.lock != NULL) {
+        xSemaphoreTake(s_sr.lock, portMAX_DELAY);
+    }
+}
+
+static void sr_unlock(void)
+{
+    if (s_sr.lock != NULL) {
+        xSemaphoreGive(s_sr.lock);
+    }
+}
+
+static void emit_event(sr_service_event_t event)
+{
+    sr_service_event_cb_t cb = s_sr.event_cb;
+    void *ctx = s_sr.event_ctx;
+
+    if (cb != NULL) {
+        cb(event, ctx);
+    }
+}
+
+static void free_buffers(void)
+{
+    if (s_sr.run_state == SR_RUN_STREAMING) {
+        sr_enter_paused_locked();
+    } else {
+        sr_stream_reset_locked();
+    }
+    s_sr.last_ringbuf_drop_log_ms = 0;
+}
+
+static bool sr_backend_available(void)
+{
+#if defined(SR_SERVICE_ESP_SR_ENABLED) || defined(SR_SERVICE_HOST_TEST)
+    return true;
+#else
+    return false;
+#endif
+}
+
+static void copy_text_config(sr_service_config_t *dst, const sr_service_config_t *src)
+{
+    *dst = *src;
+    if (dst->model_partition_label == NULL) {
+        dst->model_partition_label = SR_SERVICE_MODEL_PARTITION_LABEL;
+    }
+    if (dst->wakenet_model_name == NULL) {
+        dst->wakenet_model_name = SR_SERVICE_WAKENET_MODEL_NAME;
+    }
+}
+
+static esp_err_t alloc_buffers_locked(void)
+{
+    free_buffers();
+    return ESP_OK;
+}
+
+static esp_err_t start_audio_input_if_needed_locked(void)
+{
+    if (!s_sr.config.enable_wake_word) {
+        return ESP_OK;
+    }
+    if (!sr_backend_available()) {
+        ESP_LOGW(TAG, "ESP-SR backend is disabled; skip microphone claim");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    audio_input_config_t input = {
+        .sample_rate_hz = SR_SERVICE_SAMPLE_RATE_HZ,
+        .channel_count = SR_SERVICE_INPUT_CHANNEL_COUNT,
+        .bits_per_sample = SR_SERVICE_BITS_PER_SAMPLE,
+        .frame_samples = SR_SERVICE_FRAME_SAMPLES,
+        .mic_select = AUDIO_SERVICE_SR_AEC_MIC_SELECT,
+        .mic_gain_db = s_sr_mic_gain_db,
+    };
+
+    ESP_LOGI(TAG, "SR audio input mic_gain=%d dB", (int)s_sr_mic_gain_db);
+    return audio_service_start_input(&input, &s_sr.input_token);
+}
+
+static void stop_audio_input_if_needed(void)
+{
+    if (s_sr.config.enable_wake_word && s_sr.input_token != AUDIO_SERVICE_TOKEN_NONE) {
+        (void)audio_service_stop_input(&s_sr.input_token);
+    }
+}
+
+static uint32_t isqrt_u64(uint64_t value)
+{
+    uint64_t result = 0;
+    uint64_t bit = 1ULL << 62;
+
+    while (bit > value) {
+        bit >>= 2;
+    }
+
+    while (bit != 0) {
+        if (value >= result + bit) {
+            value -= result + bit;
+            result = (result >> 1) + bit;
+        } else {
+            result >>= 1;
+        }
+        bit >>= 2;
+    }
+
+    return (uint32_t)result;
+}
+
+static void update_levels_locked(const void *pcm, size_t bytes)
+{
+    const int16_t *samples = (const int16_t *)pcm;
+    size_t sample_count = bytes / sizeof(int16_t);
+    uint64_t sum_squares = 0;
+    int32_t peak_abs = 0;
+
+    if (pcm == NULL || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
+        s_sr.rms = 0;
+        s_sr.peak = 0;
         return;
     }
 
-    *config = (sr_service_config_t){
-        .enable_wake_word = true,
-        .start_active = true,
-        .model_partition_label = SR_SERVICE_MODEL_PARTITION_LABEL,
-        .wakenet_model_name = SR_SERVICE_WAKENET_MODEL_NAME,
-    };
-}
-
-esp_err_t sr_service_start(const sr_service_config_t *config,
-                           sr_service_event_cb_t cb,
-                           void *cb_ctx)
-{
-    sr_service_config_t defaults;
-    sr_service_config_t resolved;
-    esp_err_t ret;
-
-    if (config == NULL) {
-        sr_service_config_init_defaults(&defaults);
-        config = &defaults;
+    for (size_t i = 0; i < sample_count; ++i) {
+        int32_t sample = samples[i];
+        int32_t sample_abs = sample < 0 ? -sample : sample;
+        if (sample_abs > INT16_MAX) {
+            sample_abs = INT16_MAX;
+        }
+        if (sample_abs > peak_abs) {
+            peak_abs = sample_abs;
+        }
+        sum_squares += (uint64_t)((int64_t)sample * (int64_t)sample);
     }
 
-    copy_text_config(&resolved, config);
+    s_sr.rms = sample_count == 0 ? 0 : isqrt_u64(sum_squares / sample_count);
+    s_sr.peak = (int16_t)peak_abs;
+}
 
-    if (s_sr.lock == NULL) {
-        s_sr.lock = xSemaphoreCreateMutex();
-        if (s_sr.lock == NULL) {
-            return ESP_ERR_NO_MEM;
+static void fill_tdm_metrics(sr_tdm_metrics_t *metrics, const int16_t *pcm, size_t samples)
+{
+    if (metrics == NULL || pcm == NULL) {
+        return;
+    }
+
+    size_t frames = samples / SR_SERVICE_INPUT_CHANNEL_COUNT;
+    for (size_t frame = 0; frame < frames; ++frame) {
+        for (size_t slot = 0; slot < SR_SERVICE_INPUT_CHANNEL_COUNT; ++slot) {
+            int32_t sample = pcm[frame * SR_SERVICE_INPUT_CHANNEL_COUNT + slot];
+            int32_t sample_abs = sample < 0 ? -sample : sample;
+
+            if (sample_abs > INT16_MAX) {
+                sample_abs = INT16_MAX;
+            }
+            if ((uint32_t)sample_abs > metrics->peaks[slot]) {
+                metrics->peaks[slot] = (uint32_t)sample_abs;
+            }
+            metrics->sums[slot] += (uint64_t)((int64_t)sample * (int64_t)sample);
         }
     }
+    metrics->frames += frames;
+}
 
-    sr_lock();
-    if (sr_run_state_is_started(s_sr.run_state)) {
-        s_sr.event_cb = cb;
-        s_sr.event_ctx = cb_ctx;
-        sr_unlock();
-        return ESP_OK;
+static uint32_t tdm_rms_at(const sr_tdm_metrics_t *metrics, size_t slot)
+{
+    if (metrics == NULL || metrics->frames == 0 || slot >= SR_SERVICE_INPUT_CHANNEL_COUNT) {
+        return 0;
     }
+    return isqrt_u64(metrics->sums[slot] / metrics->frames);
+}
 
-    s_sr.config = resolved;
-    s_sr.event_cb = cb;
-    s_sr.event_ctx = cb_ctx;
-    s_sr.last_error = ESP_OK;
-    s_sr.last_wake_ms = 0;
-    s_sr.rms = 0;
-    s_sr.peak = 0;
-    s_sr.run_state = resolved.start_active ? SR_RUN_LISTENING : SR_RUN_PAUSED;
-    ret = alloc_buffers_locked();
-    if (ret != ESP_OK) {
-        sr_enter_error_locked(ret);
-        sr_unlock();
-        emit_event(SR_SERVICE_EVENT_ERROR);
-        return ret;
-    }
-    ret = start_audio_input_if_needed_locked();
-    if (ret != ESP_OK) {
-        sr_enter_error_locked(ret);
-        free_buffers();
-        sr_unlock();
-        emit_event(SR_SERVICE_EVENT_ERROR);
-        return ret;
-    }
-    ret = sr_backend_init_locked();
-    if (ret != ESP_OK) {
-        sr_enter_error_locked(ret);
-        sr_backend_deinit_locked();
-        stop_audio_input_if_needed();
-        free_buffers();
-        sr_unlock();
-        emit_event(SR_SERVICE_EVENT_ERROR);
-        return ret;
-    }
-    ret = sr_backend_start_tasks_locked();
-    if (ret != ESP_OK) {
-        sr_enter_error_locked(ret);
-        sr_backend_request_stop_locked();
-        sr_unlock();
-        sr_backend_wait_stopped();
-        sr_lock();
-        sr_backend_deinit_locked();
-        stop_audio_input_if_needed();
-        free_buffers();
-        sr_unlock();
-        emit_event(SR_SERVICE_EVENT_ERROR);
-        return ret;
+static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
+{
+    bool output_active = audio_service_is_output_active();
+    int64_t now_ms;
+    sr_tdm_metrics_t metrics = {0};
+
+    if (!output_active || pcm == NULL || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
+        return;
     }
 
-#ifdef SR_SERVICE_ESP_SR_ENABLED
-    if (sr_run_state_is_enabled(s_sr.run_state)) {
-        sr_notify_tasks();
+    now_ms = sr_now_ms();
+    if (now_ms - s_sr.last_tdm_log_ms < SR_SERVICE_TDM_TRACE_INTERVAL_MS) {
+        return;
     }
-#endif
-    sr_unlock();
+    s_sr.last_tdm_log_ms = now_ms;
+
+    fill_tdm_metrics(&metrics, (const int16_t *)pcm, bytes / sizeof(int16_t));
+    ESP_LOGI(TAG,
+             "tdm trace output=1 rms=[%lu,%lu,%lu,%lu] peak=[%lu,%lu,%lu,%lu]",
+             (unsigned long)tdm_rms_at(&metrics, 0),
+             (unsigned long)tdm_rms_at(&metrics, 1),
+             (unsigned long)tdm_rms_at(&metrics, 2),
+             (unsigned long)tdm_rms_at(&metrics, 3),
+             (unsigned long)metrics.peaks[0],
+             (unsigned long)metrics.peaks[1],
+             (unsigned long)metrics.peaks[2],
+             (unsigned long)metrics.peaks[3]);
+}
+
+static void log_afe_trace_if_needed(const void *pcm, size_t bytes)
+{
+    bool output_active = audio_service_is_output_active();
+    int64_t now_ms;
+    uint64_t sum_squares = 0;
+    uint32_t peak = 0;
+
+    if (!output_active || pcm == NULL || bytes == 0 ||
+        (bytes % sizeof(int16_t)) != 0) {
+        return;
+    }
+
+    now_ms = sr_now_ms();
+    if (now_ms - s_sr.last_afe_log_ms < SR_SERVICE_AFE_TRACE_INTERVAL_MS) {
+        return;
+    }
+    s_sr.last_afe_log_ms = now_ms;
+
+    const int16_t *samples = (const int16_t *)pcm;
+    size_t sample_count = bytes / sizeof(int16_t);
+    for (size_t i = 0; i < sample_count; ++i) {
+        int32_t sample = samples[i];
+        int32_t sample_abs = sample < 0 ? -sample : sample;
+        if (sample_abs > INT16_MAX) {
+            sample_abs = INT16_MAX;
+        }
+        if ((uint32_t)sample_abs > peak) {
+            peak = (uint32_t)sample_abs;
+        }
+        sum_squares += (uint64_t)((int64_t)sample * (int64_t)sample);
+    }
 
     ESP_LOGI(TAG,
-             "SR service started wake=%d enabled=%d",
-             resolved.enable_wake_word ? 1 : 0,
-             resolved.start_active ? 1 : 0);
-    return ESP_OK;
+             "afe trace output=1 rms=%lu peak=%lu bytes=%u",
+             (unsigned long)(sample_count == 0 ? 0 : isqrt_u64(sum_squares / sample_count)),
+             (unsigned long)peak,
+             (unsigned)bytes);
 }
-
-esp_err_t sr_service_stop(void)
-{
-    sr_lock();
-    if (!sr_run_state_is_started(s_sr.run_state)) {
-        sr_unlock();
-        return ESP_OK;
-    }
-    sr_backend_request_stop_locked();
-    sr_unlock();
-
-    sr_backend_wait_stopped();
-
-    sr_lock();
-    sr_backend_deinit_locked();
-    stop_audio_input_if_needed();
-    free_buffers();
-    s_sr.last_error = ESP_OK;
-    s_sr.last_wake_ms = 0;
-    s_sr.rms = 0;
-    s_sr.peak = 0;
-    s_sr.run_state = SR_RUN_STOPPED;
-    sr_unlock();
-
-    ESP_LOGI(TAG, "SR service stopped");
-    return ESP_OK;
-}
-
-esp_err_t sr_service_set_active(bool active)
-{
-    sr_lock();
-    if (!sr_run_state_is_started(s_sr.run_state)) {
-        sr_unlock();
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    if (active) {
-        sr_enter_listening_locked();
-    } else {
-        sr_enter_paused_locked();
-    }
-    sr_unlock();
-
-#ifdef SR_SERVICE_ESP_SR_ENABLED
-    sr_notify_tasks();
-#endif
-    return ESP_OK;
-}
-
-sr_service_snapshot_t sr_service_get_snapshot(void)
-{
-    sr_service_snapshot_t snap;
-
-    sr_lock();
-    snap = sr_snapshot_build_locked();
-    sr_unlock();
-    return snap;
-}
-
-#ifdef SR_SERVICE_HOST_TEST
-void sr_service_test_reset(void)
-{
-    stop_audio_input_if_needed();
-    free_buffers();
-    memset(&s_sr, 0, sizeof(s_sr));
-}
-
-esp_err_t sr_service_test_feed_wake(void)
-{
-    bool wake_emitted = false;
-    esp_err_t ret;
-
-    sr_lock();
-    wake_emitted = sr_enter_streaming_locked(sr_now_ms());
-    ret = ESP_OK;
-    sr_unlock();
-
-    if (wake_emitted) {
-        emit_event(SR_SERVICE_EVENT_WAKE_WORD);
-    }
-    return ret;
-}
-#endif

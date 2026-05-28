@@ -9,7 +9,6 @@
 ```text
 components/service/include/sr_service.h
 components/service/src/sr/sr_service.c
-components/service/src/sr/sr_service_helpers.c
 ```
 
 公开输入：

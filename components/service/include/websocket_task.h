@@ -20,6 +20,7 @@ extern "C" {
 #define WEBSOCKET_TASK_SEND_TIMEOUT_MS           5000U
 #define WEBSOCKET_TASK_RECV_TIMEOUT_MS           20U
 #define WEBSOCKET_TASK_AUDIO_FRAMES_PER_LOOP     4U
+#define WEBSOCKET_TASK_RX_IDLE_TIMEOUT_MS        60000U
 #define WEBSOCKET_TASK_DEFAULT_STACK_SIZE        6144U
 #define WEBSOCKET_TASK_DEFAULT_PRIORITY          5U
 
@@ -45,6 +46,7 @@ typedef enum {
     WEBSOCKET_RX_JSON = 0,
     WEBSOCKET_RX_CLOSED,
     WEBSOCKET_RX_ERROR,
+    WEBSOCKET_RX_IDLE_TIMEOUT,
 } websocket_rx_type_t;
 
 typedef struct {
@@ -63,6 +65,7 @@ typedef struct {
     uint32_t connect_timeout_ms;
     uint32_t send_timeout_ms;
     uint32_t recv_timeout_ms;
+    uint32_t rx_idle_timeout_ms;
     uint32_t audio_frames_per_loop;
     uint32_t task_stack_size;
     UBaseType_t task_priority;
@@ -78,6 +81,7 @@ esp_err_t websocket_task_close(websocket_task_t *task, TickType_t ticks_to_wait)
 
 websocket_state_t websocket_task_get_state(const websocket_task_t *task);
 esp_err_t websocket_task_get_last_error(const websocket_task_t *task);
+int64_t websocket_task_get_last_rx_frame_ms(const websocket_task_t *task);
 
 #ifdef __cplusplus
 }

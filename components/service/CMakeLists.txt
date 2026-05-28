@@ -35,7 +35,6 @@ idf_component_register(
         "src/audio/audio_codec.c"
         "src/audio/audio_codec_board.c"
         "src/sr/sr_service.c"
-        "src/sr/sr_service_helpers.c"
         "src/player/tts_player.c"
         "src/protocol/protocol.c"
         "src/websocket/websocket_task.c"

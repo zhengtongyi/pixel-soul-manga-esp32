@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "esp_timer.h"
 #include "esp_transport.h"
 #include "esp_transport_ssl.h"
 #include "esp_transport_tcp.h"
@@ -45,6 +46,7 @@ struct websocket_task {
     esp_transport_handle_t ws_transport;
     uint8_t recv_buf[WEBSOCKET_TASK_RECV_BUFFER_SIZE];
     uint8_t audio_tx_buf[WEBSOCKET_TASK_AUDIO_BUFFER_SIZE];
+    int64_t last_rx_frame_ms;
 };
 
 static void websocket_task_main(void *arg);
@@ -61,6 +63,10 @@ static esp_err_t websocket_recv_frame(websocket_task_t *task, websocket_frame_t 
 static void websocket_post_rx_json(websocket_task_t *task, const uint8_t *data, size_t len);
 static void websocket_post_closed(websocket_task_t *task);
 static void websocket_post_error(websocket_task_t *task, esp_err_t error);
+static void websocket_post_rx_idle_timeout(websocket_task_t *task);
+static int64_t websocket_now_ms(void);
+static void websocket_note_rx_frame(websocket_task_t *task);
+static void websocket_maybe_post_rx_idle_timeout(websocket_task_t *task);
 static esp_err_t parse_uri(const char *uri, websocket_uri_t *out);
 
 esp_err_t websocket_task_create(websocket_task_t **out_task, const websocket_task_config_t *config)
@@ -79,6 +85,7 @@ esp_err_t websocket_task_create(websocket_task_t **out_task, const websocket_tas
     task->config.connect_timeout_ms = config->connect_timeout_ms ? config->connect_timeout_ms : WEBSOCKET_TASK_CONNECT_TIMEOUT_MS;
     task->config.send_timeout_ms = config->send_timeout_ms ? config->send_timeout_ms : WEBSOCKET_TASK_SEND_TIMEOUT_MS;
     task->config.recv_timeout_ms = config->recv_timeout_ms ? config->recv_timeout_ms : WEBSOCKET_TASK_RECV_TIMEOUT_MS;
+    task->config.rx_idle_timeout_ms = config->rx_idle_timeout_ms ? config->rx_idle_timeout_ms : WEBSOCKET_TASK_RX_IDLE_TIMEOUT_MS;
     task->config.audio_frames_per_loop = config->audio_frames_per_loop ? config->audio_frames_per_loop : WEBSOCKET_TASK_AUDIO_FRAMES_PER_LOOP;
     task->config.task_stack_size = config->task_stack_size ? config->task_stack_size : WEBSOCKET_TASK_DEFAULT_STACK_SIZE;
     task->config.task_priority = config->task_priority ? config->task_priority : WEBSOCKET_TASK_DEFAULT_PRIORITY;
@@ -159,6 +166,11 @@ websocket_state_t websocket_task_get_state(const websocket_task_t *task)
 esp_err_t websocket_task_get_last_error(const websocket_task_t *task)
 {
     return task == NULL ? ESP_ERR_INVALID_ARG : task->last_error;
+}
+
+int64_t websocket_task_get_last_rx_frame_ms(const websocket_task_t *task)
+{
+    return task == NULL ? 0 : task->last_rx_frame_ms;
 }
 
 static void websocket_task_main(void *arg)
@@ -256,16 +268,19 @@ static void websocket_recv_once(websocket_task_t *task)
 
     switch (frame.type) {
     case WEBSOCKET_FRAME_TEXT:
+        websocket_note_rx_frame(task);
         websocket_post_rx_json(task, frame.data, frame.len);
         break;
 
     case WEBSOCKET_FRAME_BINARY:
+        websocket_note_rx_frame(task);
         if (rb_write(task->config.audio_rx_ringbuf, (char *)frame.data, (int)frame.len, 0) != (int)frame.len) {
             websocket_close_and_disconnect(task, ESP_ERR_NO_MEM);
         }
         break;
 
     case WEBSOCKET_FRAME_TIMEOUT:
+        websocket_maybe_post_rx_idle_timeout(task);
         break;
 
     case WEBSOCKET_FRAME_CLOSED:
@@ -310,6 +325,7 @@ static esp_err_t websocket_connect(websocket_task_t *task)
         return ret;
     }
 
+    task->last_rx_frame_ms = websocket_now_ms();
     return ESP_OK;
 }
 
@@ -459,6 +475,38 @@ static void websocket_post_error(websocket_task_t *task, esp_err_t error)
         .error = error,
     };
     (void)xQueueSend(task->config.rx_queue, &item, 0);
+}
+
+static void websocket_post_rx_idle_timeout(websocket_task_t *task)
+{
+    websocket_rx_item_t item = {
+        .type = WEBSOCKET_RX_IDLE_TIMEOUT,
+        .error = ESP_ERR_TIMEOUT,
+    };
+    (void)xQueueSend(task->config.rx_queue, &item, 0);
+}
+
+static int64_t websocket_now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
+
+static void websocket_note_rx_frame(websocket_task_t *task)
+{
+    task->last_rx_frame_ms = websocket_now_ms();
+}
+
+static void websocket_maybe_post_rx_idle_timeout(websocket_task_t *task)
+{
+    if (task->config.rx_idle_timeout_ms == 0 || task->last_rx_frame_ms <= 0) {
+        return;
+    }
+
+    int64_t elapsed_ms = websocket_now_ms() - task->last_rx_frame_ms;
+    if (elapsed_ms >= (int64_t)task->config.rx_idle_timeout_ms) {
+        websocket_post_rx_idle_timeout(task);
+        task->last_rx_frame_ms = websocket_now_ms();
+    }
 }
 
 static esp_err_t parse_uri(const char *uri, websocket_uri_t *out)
