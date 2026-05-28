@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "esp_err.h"
+#include "ringbuf.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,8 +21,6 @@ extern "C" {
 #define SR_SERVICE_BITS_PER_SAMPLE       16U
 #define SR_SERVICE_FRAME_SAMPLES         512U
 #define SR_SERVICE_WAKE_DEDUP_US         200000LL
-#define SR_SERVICE_STREAM_RING_BYTES     (32U * 1024U)
-#define SR_SERVICE_STREAM_READ_BYTES     2048U
 
 typedef enum {
     SR_SERVICE_STATE_DISABLED = 0,
@@ -42,6 +41,7 @@ typedef struct {
     bool start_active;
     const char *model_partition_label;
     const char *wakenet_model_name;
+    ringbuf_handle_t audio_tx_ringbuf;
 } sr_service_config_t;
 
 typedef struct {
@@ -66,9 +66,6 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
 esp_err_t sr_service_stop(void);
 
 esp_err_t sr_service_set_active(bool active);
-
-esp_err_t sr_service_stream_reset(void);
-esp_err_t sr_service_stream_read(void *dst, size_t dst_size, size_t *out_size);
 
 sr_service_snapshot_t sr_service_get_snapshot(void);
 

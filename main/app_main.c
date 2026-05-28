@@ -89,6 +89,11 @@ void app_main(void)
     return;
 #endif
 
+#if TEST_SR_WAKE_RINGBUF_ENABLED
+    test_run_sr_wake_ringbuf();
+    return;
+#endif
+
 #if TEST_SR_AEC_QUALITY_SMOKE_ENABLED
     test_run_sr_aec_quality_smoke();
     return;

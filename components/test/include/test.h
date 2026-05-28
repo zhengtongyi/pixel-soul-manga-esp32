@@ -68,6 +68,18 @@
 #define TEST_SR_SERVICE_SMOKE_ENABLED 0
 #endif
 
+#ifndef TEST_SR_AEC_QUALITY_SMOKE_ENABLED
+#define TEST_SR_AEC_QUALITY_SMOKE_ENABLED 0
+#endif
+
+#ifndef TEST_SR_WAKE_SMOKE_ENABLED
+#define TEST_SR_WAKE_SMOKE_ENABLED 0
+#endif
+
+#ifndef TEST_SR_WAKE_RINGBUF_ENABLED
+#define TEST_SR_WAKE_RINGBUF_ENABLED 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -138,6 +150,18 @@ void test_run_websocket_task_t08(void);
 
 #if TEST_SR_SERVICE_SMOKE_ENABLED
 void test_run_sr_service_smoke(void);
+#endif
+
+#if TEST_SR_AEC_QUALITY_SMOKE_ENABLED
+void test_run_sr_aec_quality_smoke(void);
+#endif
+
+#if TEST_SR_WAKE_SMOKE_ENABLED
+void test_run_sr_wake_smoke(void);
+#endif
+
+#if TEST_SR_WAKE_RINGBUF_ENABLED
+void test_run_sr_wake_ringbuf(void);
 #endif
 
 #ifdef __cplusplus

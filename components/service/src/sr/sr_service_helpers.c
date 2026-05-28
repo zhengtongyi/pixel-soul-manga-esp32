@@ -1,14 +1,21 @@
 #include "sr_service_internal.h"
 
 #include <limits.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "esp_log.h"
 #include "esp_timer.h"
 
 static const char *TAG = "sr_service";
 static float s_sr_mic_gain_db = SR_SERVICE_MIC_GAIN_DB;
+
+#define SR_SERVICE_TDM_TRACE_INTERVAL_MS 250
+#define SR_SERVICE_AFE_TRACE_INTERVAL_MS 250
+
+typedef struct {
+    uint64_t sums[SR_SERVICE_INPUT_CHANNEL_COUNT];
+    uint32_t peaks[SR_SERVICE_INPUT_CHANNEL_COUNT];
+    size_t frames;
+} sr_tdm_metrics_t;
 
 int64_t sr_now_ms(void)
 {
@@ -51,14 +58,120 @@ static uint32_t isqrt_u64(uint64_t value)
     return (uint32_t)result;
 }
 
+static void fill_tdm_metrics(sr_tdm_metrics_t *metrics, const int16_t *pcm, size_t samples)
+{
+    if (metrics == NULL || pcm == NULL) {
+        return;
+    }
+
+    size_t frames = samples / SR_SERVICE_INPUT_CHANNEL_COUNT;
+    for (size_t frame = 0; frame < frames; ++frame) {
+        for (size_t slot = 0; slot < SR_SERVICE_INPUT_CHANNEL_COUNT; ++slot) {
+            int32_t sample = pcm[frame * SR_SERVICE_INPUT_CHANNEL_COUNT + slot];
+            int32_t sample_abs = sample < 0 ? -sample : sample;
+
+            if (sample_abs > INT16_MAX) {
+                sample_abs = INT16_MAX;
+            }
+            if ((uint32_t)sample_abs > metrics->peaks[slot]) {
+                metrics->peaks[slot] = (uint32_t)sample_abs;
+            }
+            metrics->sums[slot] += (uint64_t)((int64_t)sample * (int64_t)sample);
+        }
+    }
+    metrics->frames += frames;
+}
+
+static uint32_t tdm_rms_at(const sr_tdm_metrics_t *metrics, size_t slot)
+{
+    if (metrics == NULL || metrics->frames == 0 || slot >= SR_SERVICE_INPUT_CHANNEL_COUNT) {
+        return 0;
+    }
+    return isqrt_u64(metrics->sums[slot] / metrics->frames);
+}
+
+void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
+{
+    bool output_active = audio_service_is_output_active();
+    int64_t now_ms;
+    sr_tdm_metrics_t metrics = {0};
+
+    if (!output_active || pcm == NULL || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
+        return;
+    }
+
+    now_ms = sr_now_ms();
+    if (now_ms - s_sr.last_tdm_log_ms < SR_SERVICE_TDM_TRACE_INTERVAL_MS) {
+        return;
+    }
+    s_sr.last_tdm_log_ms = now_ms;
+
+    fill_tdm_metrics(&metrics, (const int16_t *)pcm, bytes / sizeof(int16_t));
+    ESP_LOGI(TAG,
+             "tdm trace output=1 rms=[%lu,%lu,%lu,%lu] peak=[%lu,%lu,%lu,%lu]",
+             (unsigned long)tdm_rms_at(&metrics, 0),
+             (unsigned long)tdm_rms_at(&metrics, 1),
+             (unsigned long)tdm_rms_at(&metrics, 2),
+             (unsigned long)tdm_rms_at(&metrics, 3),
+             (unsigned long)metrics.peaks[0],
+             (unsigned long)metrics.peaks[1],
+             (unsigned long)metrics.peaks[2],
+             (unsigned long)metrics.peaks[3]);
+}
+
+void log_afe_trace_if_needed(const void *pcm, size_t bytes)
+{
+    bool output_active = audio_service_is_output_active();
+    int64_t now_ms;
+    uint64_t sum_squares = 0;
+    uint32_t peak = 0;
+
+    if (!output_active || pcm == NULL || bytes == 0 ||
+        (bytes % sizeof(int16_t)) != 0) {
+        return;
+    }
+
+    now_ms = sr_now_ms();
+    if (now_ms - s_sr.last_afe_log_ms < SR_SERVICE_AFE_TRACE_INTERVAL_MS) {
+        return;
+    }
+    s_sr.last_afe_log_ms = now_ms;
+
+    const int16_t *samples = (const int16_t *)pcm;
+    size_t sample_count = bytes / sizeof(int16_t);
+    for (size_t i = 0; i < sample_count; ++i) {
+        int32_t sample = samples[i];
+        int32_t sample_abs = sample < 0 ? -sample : sample;
+        if (sample_abs > INT16_MAX) {
+            sample_abs = INT16_MAX;
+        }
+        if ((uint32_t)sample_abs > peak) {
+            peak = (uint32_t)sample_abs;
+        }
+        sum_squares += (uint64_t)((int64_t)sample * (int64_t)sample);
+    }
+
+    ESP_LOGI(TAG,
+             "afe trace output=1 rms=%lu peak=%lu bytes=%u",
+             (unsigned long)(sample_count == 0 ? 0 : isqrt_u64(sum_squares / sample_count)),
+             (unsigned long)peak,
+             (unsigned)bytes);
+}
+
 void update_state_locked(sr_service_state_t state)
 {
     s_sr.snapshot.state = state;
 }
 
+void sr_wakeup_close_locked(void)
+{
+    s_sr.stream_enabled = false;
+    sr_stream_reset_locked();
+}
+
 void clear_runtime_state_locked(void)
 {
-    stream_ring_reset_locked();
+    sr_wakeup_close_locked();
 }
 
 void emit_event(sr_service_event_t event)
@@ -79,14 +192,8 @@ void set_error_locked(esp_err_t error)
 
 void free_buffers(void)
 {
-    free(s_sr.stream_ring);
-    s_sr.stream_ring = NULL;
-    s_sr.stream_capacity = 0;
-    s_sr.stream_size = 0;
-    s_sr.stream_read = 0;
-    s_sr.stream_write = 0;
-    s_sr.stream_dropped_bytes = 0;
-    s_sr.last_stream_drop_log_ms = 0;
+    sr_wakeup_close_locked();
+    s_sr.last_ringbuf_drop_log_ms = 0;
 }
 
 static bool sr_backend_available(void)
@@ -112,90 +219,51 @@ void copy_text_config(sr_service_config_t *dst, const sr_service_config_t *src)
 esp_err_t alloc_buffers_locked(void)
 {
     free_buffers();
-
-    if (!s_sr.config.enable_wake_word) {
-        return ESP_OK;
-    }
-
-    s_sr.stream_capacity = SR_SERVICE_STREAM_RING_BYTES;
-    s_sr.stream_ring = calloc(1, s_sr.stream_capacity);
-    if (s_sr.stream_ring == NULL) {
-        free_buffers();
-        return ESP_ERR_NO_MEM;
-    }
     return ESP_OK;
 }
 
-void stream_ring_reset_locked(void)
+void sr_stream_reset_locked(void)
 {
-    s_sr.stream_size = 0;
-    s_sr.stream_read = 0;
-    s_sr.stream_write = 0;
-    s_sr.stream_dropped_bytes = 0;
+    if (s_sr.config.audio_tx_ringbuf != NULL) {
+        (void)rb_reset(s_sr.config.audio_tx_ringbuf);
+    }
+    s_sr.ringbuf_dropped_bytes = 0;
 }
 
-static void stream_ring_drop_old_locked(size_t bytes)
-{
-    if (s_sr.stream_capacity == 0 || bytes == 0) {
-        return;
-    }
-
-    if (bytes > s_sr.stream_size) {
-        bytes = s_sr.stream_size;
-    }
-    s_sr.stream_read = (s_sr.stream_read + bytes) % s_sr.stream_capacity;
-    s_sr.stream_size -= bytes;
-    s_sr.stream_dropped_bytes += bytes;
-}
-
-static void log_stream_drop_locked(void)
+static void log_ringbuf_drop_locked(void)
 {
     int64_t now_ms = sr_now_ms();
 
-    if (s_sr.stream_dropped_bytes == 0 ||
-        now_ms - s_sr.last_stream_drop_log_ms < SR_SERVICE_STREAM_DROP_LOG_MS) {
+    if (s_sr.ringbuf_dropped_bytes == 0 ||
+        now_ms - s_sr.last_ringbuf_drop_log_ms < SR_SERVICE_RINGBUF_DROP_LOG_MS) {
         return;
     }
 
     ESP_LOGW(TAG,
-             "stream ring dropped old pcm bytes=%u capacity=%u",
-             (unsigned)s_sr.stream_dropped_bytes,
-             (unsigned)s_sr.stream_capacity);
-    s_sr.stream_dropped_bytes = 0;
-    s_sr.last_stream_drop_log_ms = now_ms;
+             "audio tx ringbuf dropped pcm bytes=%u",
+             (unsigned)s_sr.ringbuf_dropped_bytes);
+    s_sr.ringbuf_dropped_bytes = 0;
+    s_sr.last_ringbuf_drop_log_ms = now_ms;
 }
 
-void stream_ring_write_locked(const void *pcm, size_t bytes)
+void sr_stream_write_locked(const void *pcm, size_t bytes)
 {
-    const uint8_t *src = (const uint8_t *)pcm;
-
-    if (s_sr.stream_ring == NULL || s_sr.stream_capacity == 0 ||
-        pcm == NULL || bytes == 0) {
+    if (s_sr.config.audio_tx_ringbuf == NULL || pcm == NULL || bytes == 0) {
         return;
     }
 
-    if (bytes >= s_sr.stream_capacity) {
-        src += bytes - s_sr.stream_capacity;
-        s_sr.stream_dropped_bytes += s_sr.stream_size + bytes - s_sr.stream_capacity;
-        s_sr.stream_size = 0;
-        s_sr.stream_read = 0;
-        s_sr.stream_write = 0;
-        bytes = s_sr.stream_capacity;
-    } else if (bytes > s_sr.stream_capacity - s_sr.stream_size) {
-        stream_ring_drop_old_locked(bytes - (s_sr.stream_capacity - s_sr.stream_size));
+    /* 保持 PCM frame 原子性：空间不足时整帧丢弃，避免 WebSocket 读到半帧。 */
+    if (rb_bytes_available(s_sr.config.audio_tx_ringbuf) < (int)bytes) {
+        s_sr.ringbuf_dropped_bytes += bytes;
+        log_ringbuf_drop_locked();
+        return;
     }
 
-    size_t first = s_sr.stream_capacity - s_sr.stream_write;
-    if (first > bytes) {
-        first = bytes;
+    int written = rb_write(s_sr.config.audio_tx_ringbuf, (char *)pcm, (int)bytes, 0);
+    if (written != (int)bytes) {
+        s_sr.ringbuf_dropped_bytes += bytes;
+        log_ringbuf_drop_locked();
     }
-    memcpy(s_sr.stream_ring + s_sr.stream_write, src, first);
-    if (bytes > first) {
-        memcpy(s_sr.stream_ring, src + first, bytes - first);
-    }
-    s_sr.stream_write = (s_sr.stream_write + bytes) % s_sr.stream_capacity;
-    s_sr.stream_size += bytes;
-    log_stream_drop_locked();
 }
 
 esp_err_t start_audio_input_if_needed_locked(void)

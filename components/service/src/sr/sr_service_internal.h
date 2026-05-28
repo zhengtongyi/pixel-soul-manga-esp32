@@ -37,7 +37,7 @@
 #ifndef SR_SERVICE_MIC_GAIN_DB
 #define SR_SERVICE_MIC_GAIN_DB             12.0f
 #endif
-#define SR_SERVICE_STREAM_DROP_LOG_MS      1000U
+#define SR_SERVICE_RINGBUF_DROP_LOG_MS     1000U
 
 typedef struct {
     sr_service_config_t config;
@@ -46,13 +46,9 @@ typedef struct {
     void *event_ctx;
     SemaphoreHandle_t lock;
 
-    uint8_t *stream_ring;
-    size_t stream_capacity;
-    size_t stream_size;
-    size_t stream_read;
-    size_t stream_write;
-    size_t stream_dropped_bytes;
-    int64_t last_stream_drop_log_ms;
+    int64_t last_ringbuf_drop_log_ms;
+    size_t ringbuf_dropped_bytes;
+    bool stream_enabled;
 
     int64_t last_tdm_log_ms;
     int64_t last_afe_log_ms;
@@ -92,5 +88,8 @@ esp_err_t start_audio_input_if_needed_locked(void);
 void stop_audio_input_if_needed(void);
 
 void update_levels_locked(const void *pcm, size_t bytes);
-void stream_ring_reset_locked(void);
-void stream_ring_write_locked(const void *pcm, size_t bytes);
+void log_tdm_trace_if_needed(const void *pcm, size_t bytes);
+void log_afe_trace_if_needed(const void *pcm, size_t bytes);
+void sr_wakeup_close_locked(void);
+void sr_stream_reset_locked(void);
+void sr_stream_write_locked(const void *pcm, size_t bytes);

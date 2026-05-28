@@ -18,146 +18,18 @@ static const char *TAG = "sr_service";
 sr_service_ctx_t s_sr;
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
-#define SR_SERVICE_TDM_TRACE_INTERVAL_MS 250
-#define SR_SERVICE_AFE_TRACE_INTERVAL_MS 250
 #define SR_SERVICE_AEC_MODE AEC_MODE_FD_HIGH_PERF
 #define SR_SERVICE_AEC_MODE_NAME "FD_HIGH_PERF"
 #define SR_SERVICE_AEC_FILTER_LENGTH 4
 #define SR_SERVICE_AEC_NLP_LEVEL AEC_NLP_LEVEL_VERYAGGR
 #define SR_SERVICE_AEC_NLP_LEVEL_NAME "VERYAGGR"
-
-typedef struct {
-    uint64_t sums[SR_SERVICE_INPUT_CHANNEL_COUNT];
-    uint32_t peaks[SR_SERVICE_INPUT_CHANNEL_COUNT];
-    size_t frames;
-} sr_tdm_metrics_t;
-
-static uint32_t sr_isqrt_u64(uint64_t value)
-{
-    uint64_t result = 0;
-    uint64_t bit = 1ULL << 62;
-
-    while (bit > value) {
-        bit >>= 2;
-    }
-    while (bit != 0) {
-        if (value >= result + bit) {
-            value -= result + bit;
-            result = (result >> 1) + bit;
-        } else {
-            result >>= 1;
-        }
-        bit >>= 2;
-    }
-    return (uint32_t)result;
-}
-
-static void fill_tdm_metrics(sr_tdm_metrics_t *metrics, const int16_t *pcm, size_t samples)
-{
-    if (metrics == NULL || pcm == NULL) {
-        return;
-    }
-
-    size_t frames = samples / SR_SERVICE_INPUT_CHANNEL_COUNT;
-    for (size_t frame = 0; frame < frames; ++frame) {
-        for (size_t slot = 0; slot < SR_SERVICE_INPUT_CHANNEL_COUNT; ++slot) {
-            int32_t sample = pcm[frame * SR_SERVICE_INPUT_CHANNEL_COUNT + slot];
-            int32_t sample_abs = sample < 0 ? -sample : sample;
-
-            if (sample_abs > INT16_MAX) {
-                sample_abs = INT16_MAX;
-            }
-            if ((uint32_t)sample_abs > metrics->peaks[slot]) {
-                metrics->peaks[slot] = (uint32_t)sample_abs;
-            }
-            metrics->sums[slot] += (uint64_t)((int64_t)sample * (int64_t)sample);
-        }
-    }
-    metrics->frames += frames;
-}
-
-static uint32_t tdm_rms_at(const sr_tdm_metrics_t *metrics, size_t slot)
-{
-    if (metrics == NULL || metrics->frames == 0 || slot >= SR_SERVICE_INPUT_CHANNEL_COUNT) {
-        return 0;
-    }
-    return sr_isqrt_u64(metrics->sums[slot] / metrics->frames);
-}
-
-static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
-{
-    bool output_active = audio_service_is_output_active();
-    int64_t now_ms;
-    sr_tdm_metrics_t metrics = {0};
-
-    if (!output_active || pcm == NULL || bytes == 0 || (bytes % sizeof(int16_t)) != 0) {
-        return;
-    }
-
-    now_ms = sr_now_ms();
-    if (now_ms - s_sr.last_tdm_log_ms < SR_SERVICE_TDM_TRACE_INTERVAL_MS) {
-        return;
-    }
-    s_sr.last_tdm_log_ms = now_ms;
-
-    fill_tdm_metrics(&metrics, (const int16_t *)pcm, bytes / sizeof(int16_t));
-    ESP_LOGI(TAG,
-             "tdm trace output=1 rms=[%lu,%lu,%lu,%lu] peak=[%lu,%lu,%lu,%lu]",
-             (unsigned long)tdm_rms_at(&metrics, 0),
-             (unsigned long)tdm_rms_at(&metrics, 1),
-             (unsigned long)tdm_rms_at(&metrics, 2),
-             (unsigned long)tdm_rms_at(&metrics, 3),
-             (unsigned long)metrics.peaks[0],
-             (unsigned long)metrics.peaks[1],
-             (unsigned long)metrics.peaks[2],
-             (unsigned long)metrics.peaks[3]);
-}
-
-static void log_afe_trace_if_needed(const void *pcm, size_t bytes)
-{
-    bool output_active = audio_service_is_output_active();
-    int64_t now_ms;
-    uint64_t sum_squares = 0;
-    uint32_t peak = 0;
-
-    if (!output_active || pcm == NULL || bytes == 0 ||
-        (bytes % sizeof(int16_t)) != 0) {
-        return;
-    }
-
-    now_ms = sr_now_ms();
-    if (now_ms - s_sr.last_afe_log_ms < SR_SERVICE_AFE_TRACE_INTERVAL_MS) {
-        return;
-    }
-    s_sr.last_afe_log_ms = now_ms;
-
-    const int16_t *samples = (const int16_t *)pcm;
-    size_t sample_count = bytes / sizeof(int16_t);
-    for (size_t i = 0; i < sample_count; ++i) {
-        int32_t sample = samples[i];
-        int32_t sample_abs = sample < 0 ? -sample : sample;
-        if (sample_abs > INT16_MAX) {
-            sample_abs = INT16_MAX;
-        }
-        if ((uint32_t)sample_abs > peak) {
-            peak = (uint32_t)sample_abs;
-        }
-        sum_squares += (uint64_t)((int64_t)sample * (int64_t)sample);
-    }
-
-    ESP_LOGI(TAG,
-             "afe trace output=1 rms=%lu peak=%lu bytes=%u",
-             (unsigned long)(sample_count == 0 ? 0 : sr_isqrt_u64(sum_squares / sample_count)),
-             (unsigned long)peak,
-             (unsigned)bytes);
-}
 #endif
 
-static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
-                                                              bool *wake_detected)
+static esp_err_t SR_SERVICE_HOST_TEST_ONLY sr_wakeup_open_locked(int64_t now_ms,
+                                                                  bool *wake_emitted)
 {
-    if (wake_detected != NULL) {
-        *wake_detected = false;
+    if (wake_emitted != NULL) {
+        *wake_emitted = false;
     }
 
     if (!s_sr.started || !s_sr.config.enable_wake_word || !s_sr.snapshot.active) {
@@ -170,9 +42,11 @@ static esp_err_t SR_SERVICE_HOST_TEST_ONLY handle_wake_locked(int64_t now_ms,
 
     s_sr.snapshot.last_wake_ms = now_ms;
     s_sr.snapshot.last_error = ESP_OK;
+    s_sr.stream_enabled = true;
+    sr_stream_reset_locked();
     update_state_locked(SR_SERVICE_STATE_WAKE_DETECTED);
-    if (wake_detected != NULL) {
-        *wake_detected = true;
+    if (wake_emitted != NULL) {
+        *wake_emitted = true;
     }
     return ESP_OK;
 }
@@ -385,6 +259,23 @@ static void sr_feed_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static bool sr_process_afe_result_locked(const afe_fetch_result_t *res)
+{
+    bool wake_emitted = false;
+    bool has_output_pcm = res->data != NULL && res->data_size > 0;
+
+    if (s_sr.config.enable_wake_word && res->wakeup_state == WAKENET_DETECTED) {
+        (void)sr_wakeup_open_locked(sr_now_ms(), &wake_emitted);
+    }
+    if (has_output_pcm) {
+        update_levels_locked(res->data, (size_t)res->data_size);
+        if (s_sr.stream_enabled) {
+            sr_stream_write_locked(res->data, (size_t)res->data_size);
+        }
+    }
+    return wake_emitted;
+}
+
 static void sr_detect_task(void *arg)
 {
     (void)arg;
@@ -399,7 +290,8 @@ static void sr_detect_task(void *arg)
             s_sr.afe_handle->fetch_with_delay(s_sr.afe_data,
                                               pdMS_TO_TICKS(SR_SERVICE_FETCH_TIMEOUT_MS)) :
             s_sr.afe_handle->fetch(s_sr.afe_data);
-        bool wake_detected = false;
+        bool wake_emitted;
+        bool has_output_pcm;
 
         if (!sr_service_run_enabled()) {
             continue;
@@ -413,24 +305,17 @@ static void sr_detect_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-
-        bool has_output_pcm = res->data != NULL && res->data_size > 0;
+        has_output_pcm = res->data != NULL && res->data_size > 0;
 
         sr_lock();
-        if (s_sr.config.enable_wake_word && res->wakeup_state == WAKENET_DETECTED) {
-            (void)handle_wake_locked(sr_now_ms(), &wake_detected);
-        }
-        if (has_output_pcm) {
-            update_levels_locked(res->data, (size_t)res->data_size);
-            stream_ring_write_locked(res->data, (size_t)res->data_size);
-        }
+        wake_emitted = sr_process_afe_result_locked(res);
         sr_unlock();
 
         if (has_output_pcm) {
             log_afe_trace_if_needed(res->data, (size_t)res->data_size);
         }
 
-        if (sr_service_run_enabled() && wake_detected) {
+        if (wake_emitted) {
             emit_event(SR_SERVICE_EVENT_WAKE_WORD);
         }
     }
@@ -656,6 +541,20 @@ esp_err_t sr_service_stop(void)
     return ESP_OK;
 }
 
+static void sr_set_run_enabled_locked(bool enabled)
+{
+    s_sr.run_enabled = enabled;
+    s_sr.snapshot.active = enabled;
+    if (enabled) {
+        s_sr.reset_afe_on_resume = true;
+        update_state_locked(SR_SERVICE_STATE_LISTENING);
+        return;
+    }
+
+    clear_runtime_state_locked();
+    update_state_locked(SR_SERVICE_STATE_PAUSED);
+}
+
 esp_err_t sr_service_set_active(bool active)
 {
     sr_lock();
@@ -664,61 +563,12 @@ esp_err_t sr_service_set_active(bool active)
         return ESP_ERR_INVALID_STATE;
     }
 
-    s_sr.run_enabled = active;
-    s_sr.snapshot.active = active;
-    if (active) {
-        s_sr.reset_afe_on_resume = true;
-        update_state_locked(SR_SERVICE_STATE_LISTENING);
-    } else {
-        clear_runtime_state_locked();
-        update_state_locked(SR_SERVICE_STATE_PAUSED);
-    }
+    sr_set_run_enabled_locked(active);
     sr_unlock();
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
     sr_notify_tasks();
 #endif
-    return ESP_OK;
-}
-
-esp_err_t sr_service_stream_reset(void)
-{
-    sr_lock();
-    stream_ring_reset_locked();
-    sr_unlock();
-    return ESP_OK;
-}
-
-esp_err_t sr_service_stream_read(void *dst, size_t dst_size, size_t *out_size)
-{
-    uint8_t *target = (uint8_t *)dst;
-    size_t copied;
-    size_t first;
-
-    if (dst == NULL || dst_size == 0 || out_size == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    *out_size = 0;
-    sr_lock();
-    if (s_sr.stream_ring == NULL || s_sr.stream_capacity == 0 || s_sr.stream_size == 0) {
-        sr_unlock();
-        return ESP_OK;
-    }
-
-    copied = s_sr.stream_size < dst_size ? s_sr.stream_size : dst_size;
-    first = s_sr.stream_capacity - s_sr.stream_read;
-    if (first > copied) {
-        first = copied;
-    }
-    memcpy(target, s_sr.stream_ring + s_sr.stream_read, first);
-    if (copied > first) {
-        memcpy(target + first, s_sr.stream_ring, copied - first);
-    }
-    s_sr.stream_read = (s_sr.stream_read + copied) % s_sr.stream_capacity;
-    s_sr.stream_size -= copied;
-    *out_size = copied;
-    sr_unlock();
     return ESP_OK;
 }
 
@@ -742,14 +592,14 @@ void sr_service_test_reset(void)
 
 esp_err_t sr_service_test_feed_wake(void)
 {
-    bool wake_detected = false;
+    bool wake_emitted = false;
     esp_err_t ret;
 
     sr_lock();
-    ret = handle_wake_locked(sr_now_ms(), &wake_detected);
+    ret = sr_wakeup_open_locked(sr_now_ms(), &wake_emitted);
     sr_unlock();
 
-    if (ret == ESP_OK && wake_detected) {
+    if (ret == ESP_OK && wake_emitted) {
         emit_event(SR_SERVICE_EVENT_WAKE_WORD);
     }
     return ret;
