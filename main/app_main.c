@@ -119,6 +119,26 @@ void app_main(void)
     return;
 #endif
 
+#if TEST_SESSION_SMOKE_ENABLED
+    test_run_session_smoke();
+    return;
+#endif
+
+#if TEST_SESSION_SCENARIO_ENABLED
+    test_run_session_scenario();
+    return;
+#endif
+
+#if TEST_SESSION_CLOUD_SMOKE_ENABLED
+    test_run_session_cloud_smoke();
+    return;
+#endif
+
+#if TEST_WS1_SMOKE_ENABLED
+    test_run_ws1_smoke();
+    return;
+#endif
+
     ESP_ERROR_CHECK(bsp_board_init(NULL));
 
 #if TEST_AUDIO_DAY8_ENABLED

@@ -141,7 +141,7 @@ void test_run_sr_wake_ringbuf(void)
         return;
     }
     ESP_LOGW(TAG, "TEST_SR_WAKE_RINGBUF_BEFORE_WAKE_EMPTY: PASS");
-    ESP_LOGW(TAG, "TEST_SR_WAKE_RINGBUF_PROMPT: say wake word now");
+    ESP_LOGW(TAG, "TEST_SR_WAKE_RINGBUF_PROMPT: say wake word, then keep speaking test speech");
 
     const int loops = TEST_SR_WAKE_RINGBUF_TIMEOUT_MS / TEST_SR_SERVICE_POLL_MS;
     for (int i = 0; i < loops; ++i) {
@@ -149,7 +149,7 @@ void test_run_sr_wake_ringbuf(void)
         sr_service_snapshot_t snapshot = sr_service_get_snapshot();
         if (s_sr_events > 0 && filled > 0) {
             ESP_LOGW(TAG,
-                     "TEST_SR_WAKE_RINGBUF: PASS events=%d filled=%d state=%d rms=%lu peak=%d",
+                     "TEST_SR_WAKE_RINGBUF: PASS events=%d filled=%d state=%d rms=%lu peak=%d vad_gate=speech",
                      (int)s_sr_events,
                      filled,
                      snapshot.state,

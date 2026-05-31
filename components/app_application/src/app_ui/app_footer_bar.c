@@ -1,6 +1,7 @@
 #include "app_footer_bar.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "display_config.h"
 #include "display_service.h"
@@ -40,7 +41,9 @@ typedef struct {
     lv_obj_t *root;
     footer_mode_t mode;
     app_page_t current_page;
+    app_page_t rendered_default_page;
     char text_buf[FOOTER_TEXT_MAX_BYTES];
+    bool default_rendered;
     bool ready;
 } footer_bar_t;
 
@@ -180,15 +183,21 @@ static void footer_render_default_unlocked(void)
 
     if (s_footer.current_page == APP_PAGE_GAME) {
         footer_render_actions_unlocked(game_actions, sizeof(game_actions) / sizeof(game_actions[0]));
+        s_footer.rendered_default_page = s_footer.current_page;
+        s_footer.default_rendered = true;
         return;
     }
 
     if (s_footer.current_page == APP_PAGE_INFO) {
         footer_render_actions_unlocked(info_actions, sizeof(info_actions) / sizeof(info_actions[0]));
+        s_footer.rendered_default_page = s_footer.current_page;
+        s_footer.default_rendered = true;
         return;
     }
 
     footer_render_actions_unlocked(default_actions, sizeof(default_actions) / sizeof(default_actions[0]));
+    s_footer.rendered_default_page = s_footer.current_page;
+    s_footer.default_rendered = true;
 }
 
 static void footer_render_ai_text_unlocked(const char *text)
@@ -263,21 +272,55 @@ void app_footer_bar_set_page(app_page_t page)
     footer_with_lock(footer_render_default_locked);
 }
 
-static void footer_set_ai_status(footer_mode_t mode, const char *text)
+static void footer_set_ai_status_unlocked(footer_mode_t mode, const char *text)
 {
     if (!s_footer.ready || mode == FOOTER_MODE_DEFAULT) {
         return;
     }
 
+    text = text != NULL ? text : "";
+    if (s_footer.mode == mode && strcmp(s_footer.text_buf, text) == 0) {
+        return;
+    }
+
     s_footer.mode = mode;
-    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", text != NULL ? text : "");
+    s_footer.default_rendered = false;
+    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", text);
+
+    footer_render_ai_text_unlocked(s_footer.text_buf);
+}
+
+static void footer_set_ai_status(footer_mode_t mode, const char *text)
+{
+    if (!s_footer.ready) {
+        return;
+    }
 
     if (!display_lock(DISPLAY_LOCK_TIMEOUT_MS)) {
         ESP_LOGE(TAG, "AI footer skipped: LVGL lock timeout");
         return;
     }
-    footer_render_ai_text_unlocked(s_footer.text_buf);
+    footer_set_ai_status_unlocked(mode, text);
     display_unlock();
+}
+
+static void footer_set_ai_reply_unlocked(const char *display_text)
+{
+    if (!s_footer.ready) {
+        return;
+    }
+
+    const char *text = display_text != NULL ? display_text : "";
+
+    if (s_footer.mode == FOOTER_MODE_AI_TEXT_SCROLL && strcmp(s_footer.text_buf, text) == 0) {
+        return;
+    }
+
+    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", text);
+    s_footer.mode = FOOTER_MODE_AI_TEXT_SCROLL;
+    s_footer.default_rendered = false;
+
+    footer_render_ai_text_unlocked(s_footer.text_buf);
 }
 
 static void footer_set_ai_reply(const char *display_text)
@@ -286,17 +329,30 @@ static void footer_set_ai_reply(const char *display_text)
         return;
     }
 
-    const char *text = display_text != NULL ? display_text : "";
-
-    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", text);
-    s_footer.mode = FOOTER_MODE_AI_TEXT_SCROLL;
-
     if (!display_lock(DISPLAY_LOCK_TIMEOUT_MS)) {
         ESP_LOGE(TAG, "AI text footer skipped: LVGL lock timeout");
         return;
     }
-    footer_render_ai_text_unlocked(s_footer.text_buf);
+    footer_set_ai_reply_unlocked(display_text);
     display_unlock();
+}
+
+static void footer_set_error_unlocked(const char *error_text)
+{
+    if (!s_footer.ready) {
+        return;
+    }
+
+    error_text = error_text != NULL ? error_text : "AI ERROR";
+    if (s_footer.mode == FOOTER_MODE_AI_ERROR && strcmp(s_footer.text_buf, error_text) == 0) {
+        return;
+    }
+
+    s_footer.mode = FOOTER_MODE_AI_ERROR;
+    s_footer.default_rendered = false;
+    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", error_text);
+
+    footer_render_ai_text_unlocked(s_footer.text_buf);
 }
 
 static void footer_set_error(const char *error_text)
@@ -305,15 +361,45 @@ static void footer_set_error(const char *error_text)
         return;
     }
 
-    s_footer.mode = FOOTER_MODE_AI_ERROR;
-    snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", error_text != NULL ? error_text : "AI ERROR");
-
     if (!display_lock(DISPLAY_LOCK_TIMEOUT_MS)) {
         ESP_LOGE(TAG, "error footer skipped: LVGL lock timeout");
         return;
     }
-    footer_render_ai_text_unlocked(s_footer.text_buf);
+    footer_set_error_unlocked(error_text);
     display_unlock();
+}
+
+void app_footer_bar_render_model_unlocked(app_page_t page, const app_footer_model_t *model)
+{
+    if (model == NULL || !s_footer.ready) {
+        return;
+    }
+
+    s_footer.current_page = page;
+
+    switch (model->mode) {
+    case APP_FOOTER_MODE_PAGE_HINTS:
+        if (s_footer.mode == FOOTER_MODE_DEFAULT &&
+            s_footer.default_rendered &&
+            s_footer.rendered_default_page == s_footer.current_page) {
+            return;
+        }
+        s_footer.mode = FOOTER_MODE_DEFAULT;
+        footer_render_default_unlocked();
+        break;
+    case APP_FOOTER_MODE_AI_STATUS:
+        footer_set_ai_status_unlocked(FOOTER_MODE_AI_THINKING,
+                                      model->text[0] != '\0' ? model->text : "AI");
+        break;
+    case APP_FOOTER_MODE_AI_REPLY:
+        footer_set_ai_reply_unlocked(model->text);
+        break;
+    case APP_FOOTER_MODE_AI_ERROR:
+        footer_set_error_unlocked(model->text[0] != '\0' ? model->text : "AI ERROR");
+        break;
+    default:
+        break;
+    }
 }
 
 void app_footer_bar_set_model(const app_footer_model_t *model)
@@ -324,6 +410,11 @@ void app_footer_bar_set_model(const app_footer_model_t *model)
 
     switch (model->mode) {
     case APP_FOOTER_MODE_PAGE_HINTS:
+        if (s_footer.mode == FOOTER_MODE_DEFAULT &&
+            s_footer.default_rendered &&
+            s_footer.rendered_default_page == s_footer.current_page) {
+            return;
+        }
         s_footer.mode = FOOTER_MODE_DEFAULT;
         footer_with_lock(footer_render_default_locked);
         break;

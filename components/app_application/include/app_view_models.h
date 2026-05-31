@@ -46,6 +46,23 @@ typedef struct {
 } app_game_model_t;
 
 typedef enum {
+    APP_AI_STATE_IDLE = 0,
+    APP_AI_STATE_WAKE_PROMPT,
+    APP_AI_STATE_LISTENING,
+    APP_AI_STATE_THINKING,
+    APP_AI_STATE_SPEAKING,
+    APP_AI_STATE_ERROR,
+} app_ai_state_t;
+
+#define APP_AI_TEXT_MAX_LEN 256
+
+typedef struct {
+    app_ai_state_t state;
+    bool active;
+    char text[APP_AI_TEXT_MAX_LEN];
+} app_ai_model_t;
+
+typedef enum {
     APP_FOOTER_MODE_PAGE_HINTS = 0,
     APP_FOOTER_MODE_AI_STATUS,
     APP_FOOTER_MODE_AI_REPLY,

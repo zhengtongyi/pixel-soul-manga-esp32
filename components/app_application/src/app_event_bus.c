@@ -78,17 +78,18 @@ const char *app_event_type_to_str(app_event_type_t type)
     case APP_EVENT_BUTTON:
         return "APP_EVENT_BUTTON";
 
-    case APP_EVENT_NAV_NEXT_PAGE:
-        return "APP_EVENT_NAV_NEXT_PAGE";
-    case APP_EVENT_NAV_HOME:
-        return "APP_EVENT_NAV_HOME";
-
     case APP_EVENT_SENSOR_UPDATED:
         return "APP_EVENT_SENSOR_UPDATED";
     case APP_EVENT_TIME_UPDATED:
         return "APP_EVENT_TIME_UPDATED";
     case APP_EVENT_NETWORK_UPDATED:
         return "APP_EVENT_NETWORK_UPDATED";
+    case APP_EVENT_SR_WAKE_WORD:
+        return "APP_EVENT_SR_WAKE_WORD";
+    case APP_EVENT_SESSION_UPDATED:
+        return "APP_EVENT_SESSION_UPDATED";
+    case APP_EVENT_SESSION_ERROR:
+        return "APP_EVENT_SESSION_ERROR";
 
     default:
         return "APP_EVENT_UNKNOWN";

@@ -38,6 +38,8 @@ idf_component_register(
         "src/player/tts_player.c"
         "src/protocol/protocol.c"
         "src/websocket/websocket_task.c"
+        "src/session/session.c"
+        "src/session/session_adapters.c"
         "src/sr_ringbuf/ringbuf.c"
         "src/sr_ringbuf/EspAudioAlloc.c"
         "src/sr_ringbuf/lock.c"
@@ -57,4 +59,16 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE SR_SERVICE_ESP_SR_ENABLED=1)
 
 if(DEFINED SR_SERVICE_MIC_GAIN_DB)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE SR_SERVICE_MIC_GAIN_DB=${SR_SERVICE_MIC_GAIN_DB})
+endif()
+
+if(DEFINED TEST_SESSION_SCENARIO_ENABLED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST_SESSION_SCENARIO_ENABLED=${TEST_SESSION_SCENARIO_ENABLED})
+endif()
+
+if(DEFINED TEST_SESSION_CLOUD_SMOKE_ENABLED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST_SESSION_CLOUD_SMOKE_ENABLED=${TEST_SESSION_CLOUD_SMOKE_ENABLED})
+endif()
+
+if(DEFINED TEST_SR_VAD_MODE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST_SR_VAD_MODE=${TEST_SR_VAD_MODE})
 endif()

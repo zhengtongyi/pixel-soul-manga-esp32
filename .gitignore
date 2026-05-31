@@ -82,6 +82,7 @@ tools/*
 !tools/host_tests/
 !tools/host_tests/**
 !tools/ai_session_mock_server.py
+!tools/session_scenario_mock_server.py
 tools/**/__pycache__/
 tools/**/*.pyc
 assets/

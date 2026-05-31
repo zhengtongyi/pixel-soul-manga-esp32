@@ -72,7 +72,7 @@ void Lvgl_PortInit(int width, int height, DispFlushCb flush_cb)
 
     lvgl_display = lv_display_create(width, height);
     assert(lvgl_display);
-    lv_display_set_buffers(lvgl_display, buffer_1, buffer_2, buffer_size, LV_DISPLAY_RENDER_MODE_FULL);
+    lv_display_set_buffers(lvgl_display, buffer_1, buffer_2, buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(lvgl_display, flush_cb);
 
     ESP_LOGI(TAG, "Install LVGL tick timer");

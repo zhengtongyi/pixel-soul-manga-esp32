@@ -1,9 +1,6 @@
-#include "app_data_flow.h"
+#include "app_model.h"
 
-#include "app_page_manager.h"
-#include "app_ui.h"
 #include "audio_service.h"
-#include "network_service.h"
 #include "sd_service.h"
 #include "sensor_service.h"
 #include "time_service.h"
@@ -19,29 +16,45 @@ static void copy_text(char *out, size_t out_size, const char *text, const char *
     snprintf(out, out_size, "%s", (text != NULL && text[0] != '\0') ? text : fallback);
 }
 
-static bool network_ready(const network_snapshot_t *net)
+bool app_model_network_ready(const network_snapshot_t *net)
 {
     return net != NULL &&
            (net->status == NETWORK_STATUS_CONNECTED || (net->wifi_connected && net->has_ip)) &&
            net->has_ip;
 }
 
-static const char *info_ai_status_from_network(const network_snapshot_t *net)
+static const char *info_ai_status_from_app_ai(const network_snapshot_t *net, const app_ai_model_t *ai)
 {
-    if (network_ready(net)) {
+    if (!app_model_network_ready(net)) {
+        if (net != NULL &&
+            (net->status == NETWORK_STATUS_PROVISIONING ||
+             net->status == NETWORK_STATUS_CONFIG_REQUIRED ||
+             net->provisioning_active)) {
+            return "Setup Wi-Fi";
+        }
+        return "Offline";
+    }
+
+    if (ai == NULL) {
         return "Ready";
     }
 
-    if (net != NULL &&
-        (net->status == NETWORK_STATUS_PROVISIONING ||
-         net->status == NETWORK_STATUS_CONFIG_REQUIRED ||
-         net->provisioning_active)) {
-        return "Setup Wi-Fi";
+    switch (ai->state) {
+    case APP_AI_STATE_WAKE_PROMPT:
+        return "Wake Prompt";
+    case APP_AI_STATE_LISTENING:
+        return "Listening";
+    case APP_AI_STATE_THINKING:
+        return "Thinking";
+    case APP_AI_STATE_SPEAKING:
+        return "Speaking";
+    case APP_AI_STATE_ERROR:
+        return "Error";
+    case APP_AI_STATE_IDLE:
+    default:
+        return "Ready";
     }
-
-    return "Offline";
 }
-
 
 static const char *info_time_text(const time_snapshot_t *time)
 {
@@ -116,7 +129,7 @@ static void build_status_model(const time_snapshot_t *time,
               sizeof(out->time_text),
               (time != NULL && time->valid) ? time->time_text : NULL,
               "--:--");
-    out->wifi_connected = network_ready(net);
+    out->wifi_connected = app_model_network_ready(net);
 }
 
 static void build_home_model(const time_snapshot_t *time,
@@ -150,11 +163,12 @@ static void build_info_model(const network_snapshot_t *net,
                              const sd_service_snapshot_t *sd,
                              const time_snapshot_t *time,
                              const audio_snapshot_t *audio,
+                             const app_ai_model_t *ai,
                              app_info_model_t *out)
 {
     copy_text(out->wifi_text, sizeof(out->wifi_text), NULL, "Disconnected");
     copy_text(out->ip_text, sizeof(out->ip_text), NULL, "--.--.--.--");
-    copy_text(out->ai_text, sizeof(out->ai_text), info_ai_status_from_network(net), "Offline");
+    copy_text(out->ai_text, sizeof(out->ai_text), info_ai_status_from_app_ai(net, ai), "Offline");
     copy_text(out->time_text, sizeof(out->time_text), info_time_text(time), "N/A");
     copy_text(out->sd_text,
               sizeof(out->sd_text),
@@ -166,7 +180,7 @@ static void build_info_model(const network_snapshot_t *net,
         return;
     }
 
-    if (network_ready(net)) {
+    if (app_model_network_ready(net)) {
         copy_text(out->wifi_text,
                   sizeof(out->wifi_text),
                   net->sta_ssid[0] ? net->sta_ssid : NULL,
@@ -189,8 +203,12 @@ static void build_info_model(const network_snapshot_t *net,
     }
 }
 
-static void project_service_snapshots(void)
+void app_model_build_from_services_with_ai(const app_ai_model_t *ai, app_model_snapshot_t *out)
 {
+    if (out == NULL) {
+        return;
+    }
+
     sensor_snapshot_t sensor;
     time_snapshot_t time;
     audio_snapshot_t audio;
@@ -202,65 +220,12 @@ static void project_service_snapshots(void)
     sd_service_get_snapshot(&sd);
     const network_snapshot_t *network = network_service_get_snapshot();
 
-    app_status_model_t status_model;
-    app_home_model_t home_model;
-    app_info_model_t info_model;
-
-    build_status_model(&time, network, &status_model);
-    build_home_model(&time, &sensor, &home_model);
-    build_info_model(network, &sd, &time, &audio, &info_model);
-
-    app_ui_set_status_model(&status_model);
-    app_ui_set_home_model(&home_model);
-    app_ui_set_info_model(&info_model);
+    build_status_model(&time, network, &out->status);
+    build_home_model(&time, &sensor, &out->home);
+    build_info_model(network, &sd, &time, &audio, ai, &out->info);
 }
 
-void app_data_flow_refresh_runtime_status(void)
+void app_model_build_from_services(app_model_snapshot_t *out)
 {
-    project_service_snapshots();
-    if (app_page_manager_get_current_page() == APP_PAGE_INFO) {
-        app_page_manager_refresh_data_bound_page();
-    }
-}
-
-void app_data_flow_load_initial_snapshots(void)
-{
-    /* AppCore flow 负责把 Service snapshot 投影为 UI model，UI 不直接依赖 Service 类型。 */
-    project_service_snapshots();
-}
-
-void app_data_flow_handle_event(app_event_type_t type)
-{
-    switch (type) {
-    case APP_EVENT_SENSOR_UPDATED:
-        project_service_snapshots();
-        app_page_manager_refresh_data_bound_page();
-        break;
-
-    case APP_EVENT_TIME_UPDATED:
-        project_service_snapshots();
-        app_ui_refresh_status_bar(app_page_manager_get_current_page());
-        app_page_manager_refresh_data_bound_page();
-        break;
-
-    case APP_EVENT_NETWORK_UPDATED: {
-        const network_snapshot_t *snap = network_service_get_snapshot();
-        if (snap != NULL) {
-            if (network_ready(snap)) {
-                time_service_on_network_connected();
-                time_service_refresh_snapshot();
-            } else if (!snap->wifi_connected || !snap->has_ip) {
-                time_service_on_network_disconnected();
-            }
-        }
-
-        project_service_snapshots();
-        app_ui_refresh_status_bar(app_page_manager_get_current_page());
-        app_page_manager_refresh_data_bound_page();
-        break;
-    }
-
-    default:
-        break;
-    }
+    app_model_build_from_services_with_ai(NULL, out);
 }

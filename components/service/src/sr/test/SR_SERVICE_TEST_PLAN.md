@@ -96,7 +96,7 @@ test_01_start_listening.py
 - audio_service_is_input_active() == true。
 ```
 
-### T02 wake writes shared ringbuf
+### T02 wake + VAD speech writes shared ringbuf
 
 脚本：
 
@@ -109,7 +109,7 @@ test_02_wake_writes_shared_ringbuf.py
 ```text
 给定 SRService 配置了 shared audio_tx_ringbuf，
 当 WakeNet 检测到唤醒词，
-则 SRService 触发 WAKE_WORD，并在唤醒后向 shared audio_tx_ringbuf 写入 AFE mono PCM。
+则 SRService 触发 WAKE_WORD，并在唤醒后仅把 VAD_SPEECH 的 AFE mono PCM 写入 shared audio_tx_ringbuf。
 ```
 
 预期结果：
@@ -117,16 +117,65 @@ test_02_wake_writes_shared_ringbuf.py
 ```text
 - 串口出现 SR wake event。
 - 唤醒前 ringbuf 不写 PCM。
-- 唤醒后 ringbuf filled bytes > 0。
+- 唤醒后继续说测试语音，VAD_SPEECH 时 ringbuf filled bytes > 0。
 - PCM 写入点来自 sr_detect_task 的 AFE fetch result，不来自 sr_feed_task 的 raw TDM input。
+```
+
+### T03 VAD upload gate static
+
+脚本：
+
+```text
+test_03_vad_upload_gate_static.py
+```
+
+行为描述：
+
+```text
+给定 SRService 使用 ESP-SR AFE，
+则 AFE VAD 必须启用 VAD_MODE_0，speech 最小 100ms，silence/noise 最小 800ms；
+写 shared audio_tx_ringbuf 前必须满足 SR_RUN_STREAMING，并由 VAD/RMS gate 决定是否上传。
+```
+
+预期结果：
+
+```text
+- 源码中不存在 afe_cfg->vad_init = false。
+- VAD 配置为 VAD_MODE_0 / 100ms / 800ms。
+- VAD_SPEECH 是上传起点；VAD_SILENCE 只能由 RMS EMA 桥接策略短暂放行。
+```
+
+### T05 VAD RMS EMA bridge static
+
+脚本：
+
+```text
+test_05_vad_upload_hangover_static.py
+```
+
+行为描述：
+
+```text
+给定 SRService 已进入 STREAMING，
+当 ESP-SR VAD 从 VAD_SPEECH 切到 VAD_SILENCE，
+则 SRService 应至少桥接 200ms；
+如果 RMS EMA 仍高于阈值，则最多桥接到 800ms；
+低于阈值或超过 800ms 后停止写 shared audio_tx_ringbuf。
+```
+
+预期结果：
+
+```text
+- 不再使用固定 400ms hangover。
+- VAD_SPEECH 一定上传并刷新 last_vad_speech_ms。
+- VAD_SILENCE 只在 upload_active、RMS EMA 和最大桥接时间同时满足时上传。
 ```
 
 ## 5. 后续可选测试
 
 ```text
-T03 active pause clears ringbuf
-T04 ringbuf full drops frame without blocking detect task
-T05 WebSocketTask enabled 后能从同一个 audio_tx_ringbuf 发出 binary frame
+T04 active pause clears ringbuf
+T06 WebSocketTask enabled 后能从同一个 audio_tx_ringbuf 发出 binary frame
 ```
 
-T05 属于 SR + WebSocketTask 组合 smoke，不放进 SRService 单模块默认测试。后续如果新增独立会话业务模块，应迁移到 session 模块测试计划。
+T06 属于 SR + WebSocketTask 组合 smoke，不放进 SRService 单模块默认测试。后续如果新增独立会话业务模块，应迁移到 session 模块测试计划。

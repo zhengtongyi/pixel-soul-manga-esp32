@@ -92,6 +92,22 @@
 #define TEST_SR_WAKE_RINGBUF_ENABLED 0
 #endif
 
+#ifndef TEST_SESSION_SMOKE_ENABLED
+#define TEST_SESSION_SMOKE_ENABLED 0
+#endif
+
+#ifndef TEST_SESSION_SCENARIO_ENABLED
+#define TEST_SESSION_SCENARIO_ENABLED 0
+#endif
+
+#ifndef TEST_SESSION_CLOUD_SMOKE_ENABLED
+#define TEST_SESSION_CLOUD_SMOKE_ENABLED 0
+#endif
+
+#ifndef TEST_WS1_SMOKE_ENABLED
+#define TEST_WS1_SMOKE_ENABLED 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -186,6 +202,22 @@ void test_run_sr_wake_smoke(void);
 
 #if TEST_SR_WAKE_RINGBUF_ENABLED
 void test_run_sr_wake_ringbuf(void);
+#endif
+
+#if TEST_SESSION_SMOKE_ENABLED
+void test_run_session_smoke(void);
+#endif
+
+#if TEST_SESSION_SCENARIO_ENABLED
+void test_run_session_scenario(void);
+#endif
+
+#if TEST_SESSION_CLOUD_SMOKE_ENABLED
+void test_run_session_cloud_smoke(void);
+#endif
+
+#if TEST_WS1_SMOKE_ENABLED
+void test_run_ws1_smoke(void);
 #endif
 
 #ifdef __cplusplus

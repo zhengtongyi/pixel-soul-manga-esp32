@@ -2,7 +2,9 @@
 
 ## 1. 一句话定位
 
-`SRService` 是设备侧 WakeNet + AFE mono PCM source。它负责打开麦克风输入、驱动 ESP-SR AFE、检测唤醒词，并在唤醒后把 AFE 后的单通道 PCM 写入调用方提供的 `sr_ringbuf`。
+`SRService` 是设备侧 WakeNet + AFE VAD-gated PCM source。它负责打开麦克风输入、驱动 ESP-SR AFE、检测唤醒词，并在唤醒后只把 VAD 判定为 speech 的 AFE 单通道 PCM 写入调用方提供的 `sr_ringbuf`。
+
+当前 VAD 上传门控使用 ESP-SR VAD：`VAD_MODE_0`，speech 最小 `100ms`，silence/noise 最小 `800ms`；`VAD_SPEECH` 直接上传，`VAD_SILENCE` 只在上传已开始且 RMS EMA 仍高时桥接短暂停顿，桥接区间为 `200ms-800ms`。
 
 当前主链路：
 
@@ -12,14 +14,14 @@ AudioService input
   -> ESP-SR AFE
   -> sr_detect_task
   -> WakeNet event
-  -> after wake: shared audio_tx_ringbuf
+  -> after wake + VAD/RMS gated upload: shared audio_tx_ringbuf
   -> upper session/network consumer
 ```
 
 SRService 不负责：
 
 - 不创建 AI Session，不生成 `session_id / turn_id / trace_id`。
-- 不做本地 VAD turn capture，不产生 speech start/end/timeout 分段事件。
+- 不做本地 VAD turn capture，不产生 speech start/end/timeout 分段事件；VAD 只作为上传门控。
 - 不发送 `wake_start`，不操作 WebSocket。
 - 不判断 stop intent，不做播放打断。
 - 不操作 UI，不理解 BOOT/KEY 产品语义。
@@ -98,7 +100,7 @@ sr_service_snapshot_t sr_service_get_snapshot(void);
 | `SR_SERVICE_EVENT_WAKE_WORD` | WakeNet 检测到唤醒词。 |
 | `SR_SERVICE_EVENT_ERROR` | 启动、AudioService input read、buffer 或内部状态出现 fatal 错误。 |
 
-SRService 不再产生 `SPEECH_START / SPEECH_END / TIMEOUT / INTERRUPT`。业务分段、endpointing 和 stop intent 由更上层链路处理；设备侧只提供 WakeNet 和 AFE mono PCM source。
+SRService 不再产生 `SPEECH_START / SPEECH_END / TIMEOUT / INTERRUPT`。业务分段、endpointing、`asr_finish` 和 stop intent 由更上层链路处理；设备侧只提供 WakeNet 和 VAD-gated AFE mono PCM source。
 
 ## 5. 以 `sr_feed_task` / `sr_detect_task` 为主线的业务逻辑
 
@@ -113,7 +115,7 @@ sr_feed_task
 sr_detect_task
   - 上游：ESP-SR AFE fetch result
   - 下游：WakeNet event + shared audio_tx_ringbuf
-  - 职责：从 AFE 拉取 mono PCM，检测 WakeNet，唤醒后写上行 PCM
+  - 职责：从 AFE 拉取 mono PCM，检测 WakeNet，唤醒后按 VAD_SPEECH 和 RMS EMA 桥接策略写上行 PCM
 ```
 
 两条 task 共享同一个运行门控：
@@ -229,14 +231,14 @@ while !stop_requested:
 | 方法 | 作用 | 行为要点 |
 | --- | --- | --- |
 | `sr_reset_afe_on_next_listen_if_needed()` | 恢复监听时清 AFE buffer | 由 `sr_enter_listening_locked()` 设置 flag；在 detect task 中锁外调用 AFE reset。 |
-| `sr_process_afe_result_locked()` | 处理 AFE fetch result | 在同一锁内完成 WakeNet 状态迁移、RMS/peak 更新和 streaming PCM 写入。 |
+| `sr_process_afe_result_locked()` | 处理 AFE fetch result | 在同一锁内完成 WakeNet 状态迁移、RMS/peak 更新和 VAD-gated streaming PCM 写入。 |
 | `sr_enter_streaming_locked()` | WakeNet 命中收口 | 只允许从 `SR_RUN_LISTENING` 进入 `SR_RUN_STREAMING`；做 200ms wake 去重；reset shared ringbuf。 |
 | `update_levels_locked()` | 更新诊断音量 | 基于 AFE mono PCM 计算 RMS/peak，供 Info 页 Mic 诊断。 |
-| `sr_stream_write_locked()` | 写 shared `audio_tx_ringbuf` | 只在 `SR_RUN_STREAMING` 写；空间不足时整帧丢弃，不阻塞 detect task。 |
+| `sr_stream_write_locked()` | 写 shared `audio_tx_ringbuf` | 只在 `SR_RUN_STREAMING` 且 VAD/RMS gate 允许时写；空间不足时整帧丢弃，不阻塞 detect task。 |
 | `log_afe_trace_if_needed()` | AFE mono PCM 诊断 | 限频打印 RMS/peak/bytes，用于观察 AFE 后输出。 |
 | `emit_event()` | 事件输出 | 在锁外调用 callback，避免 callback 反向调用 SRService 导致锁问题。 |
 
-### 5.3 `sr_process_afe_result_locked()`：WakeNet 与 PCM 写入的核心分叉
+### 5.3 `sr_process_afe_result_locked()`：WakeNet 与 VAD-gated PCM 写入的核心分叉
 
 `sr_process_afe_result_locked()` 是 detect 主线里最重要的业务分叉点：
 
@@ -249,7 +251,7 @@ if enable_wake_word && res->wakeup_state == WAKENET_DETECTED:
 if res->data 有 AFE mono PCM:
   update_levels_locked(res->data, res->data_size)
 
-  if run_state == SR_RUN_STREAMING:
+  if run_state == SR_RUN_STREAMING and vad_rms_gate_allows_upload:
     sr_stream_write_locked(res->data, res->data_size)
 
 return wake_emitted
@@ -265,17 +267,18 @@ SR_RUN_LISTENING
   -> 不写 audio_tx_ringbuf
 ```
 
-2. **唤醒后输出 AFE 后 mono PCM**
+2. **唤醒后只输出 VAD/RMS gate 允许的 AFE 后 mono PCM**
 
 ```text
 WAKENET_DETECTED
   -> sr_enter_streaming_locked()
   -> run_state = SR_RUN_STREAMING
   -> reset shared audio_tx_ringbuf
-  -> 后续有 res->data 时写入 audio_tx_ringbuf
+  -> 后续 VAD_SPEECH 直接写入 audio_tx_ringbuf
+  -> VAD_SILENCE 仅在上传已开始、RMS EMA 未衰减到阈值且未超过 800ms 时继续桥接
 ```
 
-注意：如果 WakeNet 命中和 AFE PCM 出现在同一个 fetch result 中，当前处理顺序会先进入 `SR_RUN_STREAMING`，再写该 result 的 AFE mono PCM。这样上层拿到的是 WakeNet 后的 AFE 输出窗口，而不是 raw TDM。
+注意：如果 WakeNet 命中和 AFE PCM 出现在同一个 fetch result 中，当前处理顺序会先进入 `SR_RUN_STREAMING`，但仍只有该 result 被 VAD/RMS gate 允许时才写入。这样上层拿到的是 WakeNet 后、设备本地上传门控后的 AFE 输出，而不是 raw TDM。
 
 ### 5.4 shared `audio_tx_ringbuf` 写入策略
 
@@ -299,6 +302,7 @@ if written != frame_bytes:
 关键规则：
 
 - 写入内容是 AFE 后输出：`pcm_s16le / 16000Hz / mono / 16-bit`。
+- `VAD_SPEECH` 一定写入；`VAD_SILENCE` 只用于桥接句中短暂停顿，RMS EMA 低于阈值或超过 800ms 后不写入、不上传、不发送显式 audio end/commit。
 - 不写 ES7210 raw TDM input。
 - 保持 PCM frame 原子性：空间不足时整帧丢弃，避免上层读到半帧。
 - `rb_write(..., timeout=0)`，detect task 不因上层消费者背压而阻塞。
@@ -382,7 +386,7 @@ Shared ringbuf：
 ```text
 SRService
   -> emits WAKE_WORD
-  -> writes AFE mono PCM into shared audio_tx_ringbuf after wake
+  -> writes VAD/RMS gated AFE mono PCM into shared audio_tx_ringbuf after wake
 
 Upper session/network flow
   -> consumes WAKE_WORD
@@ -398,13 +402,13 @@ SRService 不知道 session、turn、WebSocket、TTS 或 Footer。
 
 - active=true 后 WakeNet 能产生 `SR_SERVICE_EVENT_WAKE_WORD`。
 - WakeNet 前 shared `audio_tx_ringbuf` 不应写入 AFE PCM。
-- WakeNet 后 shared `audio_tx_ringbuf` 能持续读出 AFE 后 mono PCM。
+- WakeNet 后只有 VAD/RMS gate 允许的 PCM 会写入 shared `audio_tx_ringbuf`。
 - ringbuf 满时只丢当前帧并记录日志，不阻塞 feed/detect task。
 - active=false 后 stream gate 关闭，shared ringbuf 被清空，后续重新 active 会 reset AFE buffer。
 - Info 页 Mic RMS/peak 能反映输入变化。
 
 ## 9. 维护注意事项
 
-- 不要把 VAD、turn capture、pre-roll 或 barge-in 逻辑零散加回 SRService；这些会显著扩大 SR public interface 和上层状态机复杂度。
-- 如果后续产品重新要求本地 VAD / barge-in，应作为新功能重新设计 SRService interface、cancel 策略和端云协议协作，并补齐对应 L0/L1/L3 测试。
+- 不要把 turn capture、pre-roll、barge-in 或显式 commit 逻辑零散加回 SRService；这些会显著扩大 SR public interface 和上层状态机复杂度。
+- 如果后续 ASR 频繁缺字，可以在 `VAD_SPEECH` 状态切换时评估补发 `vad_cache`，并补齐对应 L0/L1/L3 测试。
 - SRService 的模块深度来自“隐藏 AudioService input + ESP-SR task 细节”，对外只暴露 wake event、运行门控和 shared ringbuf 写入能力。

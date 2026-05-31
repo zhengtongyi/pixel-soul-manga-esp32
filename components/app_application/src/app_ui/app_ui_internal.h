@@ -60,14 +60,6 @@ lv_obj_t *app_ui_create_label_box_with_font(lv_obj_t *parent,
 lv_obj_t *app_ui_create_center_label_with_font(lv_obj_t *parent, const char *text, const lv_font_t *font);
 lv_obj_t *app_ui_create_center_label(lv_obj_t *parent, const char *text);
 
-void app_ui_page_home_render(lv_obj_t *parent, const app_home_model_t *model);
-void app_ui_page_home_reset_refs(void);
-void app_ui_page_game_render(lv_obj_t *parent, const app_game_model_t *model);
-void app_ui_page_info_render(lv_obj_t *parent, const app_info_model_t *model);
-void app_ui_page_game_update_model(const app_game_model_t *model);
-void app_ui_page_game_show_hit_feedback(void);
-void app_ui_page_game_reset_refs(void);
-
 #ifdef __cplusplus
 }
 #endif

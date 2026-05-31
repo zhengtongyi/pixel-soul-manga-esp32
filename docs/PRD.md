@@ -9,14 +9,14 @@
 | 硬件平台 | ESP32-S3-RLCD-4.2 |
 | 屏幕规格 | 400×300 横屏，1bit 黑白显示 |
 | 输入方式 | KEY + BOOT_KEY + 唤醒词基础链路 |
-| AI 方案 | 云端 AI 服务独立仓库，设备侧默认固件不内置会话业务 |
+| AI 方案 | 云端 AI 服务独立仓库，设备侧默认固件接入 AI Session 编排 |
 | 状态 | Device Baseline |
 
 ## 2. 产品定位
 
 Pixel Soul Manga 是一款基于 ESP32-S3 的 1bit 黑白漫画风桌面 AI 宠物终端。当前设备侧版本聚焦页面、按键、环境信息、小游戏、音频、唤醒词、AFE 音频流和 WebSocket IO 基础链路。
 
-云端 AI 服务已拆分到独立仓库。当前默认固件不内置云端会话业务；后续会话业务模块应独立组合 `SRService`、`AudioService` 和 `WebSocketTask`。
+云端 AI 服务已拆分到独立仓库。当前默认固件通过 AppSessionController 组合 `SRService`、`AudioService`、`WebSocketTask` 和 `Session`，设备侧仍不内置云端 Agent/ASR/TTS 实现。
 
 ## 3. MVP 页面结构
 
@@ -39,7 +39,7 @@ Info
 |---|---|
 | 单击 | 下一页 |
 | 双击 | 返回 Home |
-| 长按 | 当前忽略，仅记录日志 |
+| 长按 | AI inactive 时启动 Session；AI active 时停止 Session |
 
 默认页面循环：
 
@@ -100,7 +100,7 @@ Footer 长文本滚动不作为当前 P0 强制项；需要时允许先截断或
 
 - BOOT 单击：进入 Game。
 - BOOT 双击：返回 / 保持 Home。
-- BOOT 长按：当前忽略。
+- BOOT 长按：AI inactive 时启动 Session；AI active 时停止 Session。
 - KEY：P0 暂无。
 
 ### 6.2 Game
@@ -121,7 +121,7 @@ Footer 长文本滚动不作为当前 P0 强制项；需要时允许先截断或
 - KEY 长按：连击 / 连续得分。
 - BOOT 单击：进入 Info。
 - BOOT 双击：返回 Home。
-- BOOT 长按：当前忽略。
+- BOOT 长按：AI inactive 时启动 Session；AI active 时停止 Session。
 
 ### 6.3 Info
 
@@ -149,7 +149,7 @@ AI 状态当前由网络状态推导：
 
 - BOOT 单击：进入 Home。
 - BOOT 双击：返回 Home。
-- BOOT 长按：当前忽略。
+- BOOT 长按：AI inactive 时启动 Session；AI active 时停止 Session。
 - KEY 长按 3 秒：重置 Wi-Fi 并进入配网。
 
 ## 7. 设备侧基础链路
@@ -189,7 +189,7 @@ AI 状态当前由网络状态推导：
 - 三主页面：Home、Game、Info。
 - BOOT 单击翻页。
 - BOOT 双击返回 Home。
-- BOOT 长按当前忽略且不影响主页面。
+- BOOT 长按可启停 AI Session，且不改变当前主页面。
 - Game 页 KEY 单击得分。
 - Info 页 KEY 长按 3 秒进入配网维护入口。
 - AudioService 输入/输出 token 链路。
@@ -199,7 +199,7 @@ AI 状态当前由网络状态推导：
 
 ### 8.2 P0 不包含
 
-- 默认固件内置云端 AI 会话业务。
+- 云端 Agent/ASR/TTS 实现在设备仓库内置。
 - Footer 平滑滚动。
 - 完整 Settings。
 - 长聊天记录。

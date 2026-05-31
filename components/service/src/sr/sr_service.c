@@ -22,12 +22,15 @@
 #define SR_SERVICE_FEED_TASK_STACK_BYTES   4096U
 #define SR_SERVICE_DETECT_TASK_STACK_BYTES 4096U
 #define SR_SERVICE_TASK_PRIORITY           5U
+#define SR_SERVICE_TASK_YIELD_MS           5U
 #define SR_SERVICE_READ_TIMEOUT_MS         100U
 #define SR_SERVICE_FETCH_TIMEOUT_MS        2000U
 #ifndef SR_SERVICE_MIC_GAIN_DB
 #define SR_SERVICE_MIC_GAIN_DB             12.0f
 #endif
 #define SR_SERVICE_RINGBUF_DROP_LOG_MS     1000U
+#define SR_SERVICE_TX_AUDIO_LOG_MS         500
+#define SR_SERVICE_TX_AUDIO_LOG_BYTES      16000U
 #define SR_SERVICE_TDM_TRACE_INTERVAL_MS   250
 #define SR_SERVICE_AFE_TRACE_INTERVAL_MS   250
 
@@ -37,6 +40,27 @@
 #define SR_SERVICE_AEC_FILTER_LENGTH 4
 #define SR_SERVICE_AEC_NLP_LEVEL AEC_NLP_LEVEL_VERYAGGR
 #define SR_SERVICE_AEC_NLP_LEVEL_NAME "VERYAGGR"
+#define SR_SERVICE_STRINGIFY_VALUE(x) #x
+#define SR_SERVICE_STRINGIFY(x) SR_SERVICE_STRINGIFY_VALUE(x)
+#ifndef TEST_SR_VAD_MODE
+#define TEST_SR_VAD_MODE VAD_MODE_0
+#endif
+#define SR_SERVICE_VAD_MODE TEST_SR_VAD_MODE
+#define SR_SERVICE_VAD_MODE_NAME SR_SERVICE_STRINGIFY(SR_SERVICE_VAD_MODE)
+#define SR_SERVICE_VAD_MIN_SPEECH_MS 100
+#define SR_SERVICE_VAD_MIN_NOISE_MS 800
+#define SR_SERVICE_VAD_MIN_BRIDGE_MS 200U
+#define SR_SERVICE_VAD_MAX_BRIDGE_MS 800U
+#define SR_SERVICE_VAD_RMS_STOP_THRESHOLD 4U
+#define SR_SERVICE_VAD_RMS_ATTACK_NUM 35U
+#define SR_SERVICE_VAD_RMS_RELEASE_NUM 8U
+#define SR_SERVICE_VAD_RMS_ALPHA_DEN 100U
+#define SR_SERVICE_VAD_GATE_LOG_MS 500
+#if CONFIG_SR_VADN_VADNET1_MEDIUM
+#define SR_SERVICE_VAD_BACKEND_NAME "VADNET1_MEDIUM"
+#else
+#define SR_SERVICE_VAD_BACKEND_NAME "WEBRTC"
+#endif
 #endif
 
 static const char *TAG = "sr_service";
@@ -69,9 +93,17 @@ typedef struct {
 
     int64_t last_ringbuf_drop_log_ms;
     size_t ringbuf_dropped_bytes;
+    int64_t last_tx_audio_log_ms;
+    size_t tx_audio_bytes;
+    size_t tx_audio_last_log_bytes;
+    uint32_t tx_audio_frames;
 
     int64_t last_tdm_log_ms;
     int64_t last_afe_log_ms;
+    int64_t last_vad_speech_ms;
+    int64_t last_vad_gate_log_ms;
+    uint32_t vad_rms_ema;
+    bool vad_upload_active;
     sr_run_state_t run_state;
     bool reset_afe_on_next_listen;
     audio_input_token_t input_token;
@@ -102,9 +134,12 @@ static sr_service_snapshot_t sr_snapshot_build_locked(void);
 #ifdef SR_SERVICE_ESP_SR_ENABLED
 static bool sr_handle_wakeup_locked(const afe_fetch_result_t *res);
 static void sr_handle_streaming_pcm_locked(const afe_fetch_result_t *res);
+static void sr_update_vad_rms_ema_locked(bool vad_speech);
+static void sr_log_vad_gate_locked(bool vad_speech, bool upload, int64_t bridge_ms);
 #endif
 static void sr_stream_reset_locked(void);
 static void sr_stream_write_locked(const void *pcm, size_t bytes);
+static void sr_note_tx_audio_locked(size_t bytes);
 static void emit_event(sr_service_event_t event);
 static void free_buffers(void);
 static void copy_text_config(sr_service_config_t *dst, const sr_service_config_t *src);
@@ -430,14 +465,52 @@ static bool sr_handle_wakeup_locked(const afe_fetch_result_t *res)
 
 static void sr_handle_streaming_pcm_locked(const afe_fetch_result_t *res)
 {
+    bool streaming;
+    int64_t now_ms;
+    int64_t vad_silence_ms = 0;
+
     if (res->data == NULL || res->data_size <= 0) {
         return;
     }
 
     update_levels_locked(res->data, (size_t)res->data_size);
-    if (s_sr.run_state == SR_RUN_STREAMING) {
+
+    streaming = s_sr.run_state == SR_RUN_STREAMING;
+    if (!streaming) {
+        return;
+    }
+
+    now_ms = sr_now_ms();
+    bool vad_speech = res->vad_state == VAD_SPEECH;
+    sr_update_vad_rms_ema_locked(vad_speech);
+    if (vad_speech) {
+        s_sr.last_vad_speech_ms = now_ms;
+    } else if (s_sr.last_vad_speech_ms > 0 && now_ms >= s_sr.last_vad_speech_ms) {
+        vad_silence_ms = now_ms - s_sr.last_vad_speech_ms;
+    }
+
+    bool vad_min_bridge = !vad_speech &&
+        s_sr.vad_upload_active &&
+        s_sr.last_vad_speech_ms > 0 &&
+        vad_silence_ms <= SR_SERVICE_VAD_MIN_BRIDGE_MS;
+    bool vad_energy_bridge = !vad_speech &&
+        s_sr.vad_upload_active &&
+        s_sr.last_vad_speech_ms > 0 &&
+        s_sr.vad_rms_ema >= SR_SERVICE_VAD_RMS_STOP_THRESHOLD &&
+        vad_silence_ms <= SR_SERVICE_VAD_MAX_BRIDGE_MS;
+
+    bool vad_should_upload = vad_speech || vad_min_bridge || vad_energy_bridge;
+    bool vad_start = vad_speech && !s_sr.vad_upload_active;
+    if (vad_start && res->vad_cache != NULL && res->vad_cache_size > 0) {
+        ESP_LOGI(TAG, "SR_VAD_CACHE bytes=%u", (unsigned)res->vad_cache_size);
+        sr_stream_write_locked(res->vad_cache, (size_t)res->vad_cache_size);
+    }
+
+    if (vad_should_upload) {
         sr_stream_write_locked(res->data, (size_t)res->data_size);
     }
+    sr_log_vad_gate_locked(vad_speech, vad_should_upload, vad_silence_ms);
+    s_sr.vad_upload_active = vad_should_upload;
 }
 #endif
 
@@ -447,6 +520,14 @@ static void sr_stream_reset_locked(void)
         (void)rb_reset(s_sr.config.audio_tx_ringbuf);
     }
     s_sr.ringbuf_dropped_bytes = 0;
+    s_sr.last_tx_audio_log_ms = 0;
+    s_sr.tx_audio_bytes = 0;
+    s_sr.tx_audio_last_log_bytes = 0;
+    s_sr.tx_audio_frames = 0;
+    s_sr.last_vad_speech_ms = 0;
+    s_sr.last_vad_gate_log_ms = 0;
+    s_sr.vad_rms_ema = 0;
+    s_sr.vad_upload_active = false;
 }
 
 static void log_ringbuf_drop_locked(void)
@@ -482,10 +563,72 @@ static void sr_stream_write_locked(const void *pcm, size_t bytes)
     if (written != (int)bytes) {
         s_sr.ringbuf_dropped_bytes += bytes;
         log_ringbuf_drop_locked();
+        return;
+    }
+    sr_note_tx_audio_locked(bytes);
+}
+
+static void sr_note_tx_audio_locked(size_t bytes)
+{
+    int64_t now_ms = sr_now_ms();
+    s_sr.tx_audio_bytes += bytes;
+    s_sr.tx_audio_frames++;
+
+    size_t delta_bytes = s_sr.tx_audio_bytes - s_sr.tx_audio_last_log_bytes;
+    if (s_sr.last_tx_audio_log_ms == 0 ||
+        now_ms - s_sr.last_tx_audio_log_ms >= SR_SERVICE_TX_AUDIO_LOG_MS ||
+        delta_bytes >= SR_SERVICE_TX_AUDIO_LOG_BYTES) {
+        ESP_LOGI(TAG,
+                 "SR_TX_AUDIO total_bytes=%u delta_bytes=%u frames=%u rms=%u peak=%d",
+                 (unsigned)s_sr.tx_audio_bytes,
+                 (unsigned)delta_bytes,
+                 (unsigned)s_sr.tx_audio_frames,
+                 (unsigned)s_sr.rms,
+                 (int)s_sr.peak);
+        s_sr.last_tx_audio_log_ms = now_ms;
+        s_sr.tx_audio_last_log_bytes = s_sr.tx_audio_bytes;
     }
 }
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
+static void sr_update_vad_rms_ema_locked(bool vad_speech)
+{
+    uint32_t alpha = vad_speech ? SR_SERVICE_VAD_RMS_ATTACK_NUM : SR_SERVICE_VAD_RMS_RELEASE_NUM;
+    uint32_t rms = s_sr.rms;
+
+    if (s_sr.vad_rms_ema == 0) {
+        s_sr.vad_rms_ema = rms;
+        return;
+    }
+
+    s_sr.vad_rms_ema = (uint32_t)(((uint64_t)s_sr.vad_rms_ema *
+                                       (SR_SERVICE_VAD_RMS_ALPHA_DEN - alpha) +
+                                   (uint64_t)rms * alpha +
+                                   (SR_SERVICE_VAD_RMS_ALPHA_DEN / 2U)) /
+                                  SR_SERVICE_VAD_RMS_ALPHA_DEN);
+}
+
+static void sr_log_vad_gate_locked(bool vad_speech, bool upload, int64_t bridge_ms)
+{
+    int64_t now_ms = sr_now_ms();
+
+    if (s_sr.last_vad_gate_log_ms != 0 &&
+        now_ms - s_sr.last_vad_gate_log_ms < SR_SERVICE_VAD_GATE_LOG_MS &&
+        upload == s_sr.vad_upload_active) {
+        return;
+    }
+
+    ESP_LOGI(TAG,
+             "SR_VAD_GATE vad=%d upload=%d bridge_ms=%d rms=%u rms_ema=%u threshold=%u",
+             vad_speech ? 1 : 0,
+             upload ? 1 : 0,
+             (int)bridge_ms,
+             (unsigned)s_sr.rms,
+             (unsigned)s_sr.vad_rms_ema,
+             (unsigned)SR_SERVICE_VAD_RMS_STOP_THRESHOLD);
+    s_sr.last_vad_gate_log_ms = now_ms;
+}
+
 static void sr_backend_report_error(esp_err_t error)
 {
     sr_lock();
@@ -498,6 +641,7 @@ static void sr_backend_report_error(esp_err_t error)
 static esp_err_t sr_backend_init_locked(void)
 {
     afe_config_t *afe_cfg;
+    char *vad_model_name = NULL;
     int feed_chunksize;
     int feed_channels;
 
@@ -522,6 +666,14 @@ static esp_err_t sr_backend_init_locked(void)
         return ESP_ERR_NOT_FOUND;
     }
 
+#if CONFIG_SR_VADN_VADNET1_MEDIUM
+    vad_model_name = esp_srmodel_filter(s_sr.models, ESP_VADN_PREFIX, NULL);
+    if (vad_model_name == NULL) {
+        ESP_LOGE(TAG, "vadnet model not found");
+        return ESP_ERR_NOT_FOUND;
+    }
+#endif
+
     afe_cfg = afe_config_init(SR_SERVICE_AFE_INPUT_FORMAT,
                               s_sr.models,
                               AFE_TYPE_FD,
@@ -541,7 +693,11 @@ static esp_err_t sr_backend_init_locked(void)
     afe_cfg->wakenet_model_name = s_sr.config.enable_wake_word ?
         (char *)s_sr.config.wakenet_model_name : NULL;
     afe_cfg->wakenet_mode = DET_MODE_2CH_90;
-    afe_cfg->vad_init = false;
+    afe_cfg->vad_init = true;
+    afe_cfg->vad_mode = SR_SERVICE_VAD_MODE;
+    afe_cfg->vad_model_name = vad_model_name;
+    afe_cfg->vad_min_speech_ms = SR_SERVICE_VAD_MIN_SPEECH_MS;
+    afe_cfg->vad_min_noise_ms = SR_SERVICE_VAD_MIN_NOISE_MS;
     afe_cfg->agc_init = false;
     afe_cfg->memory_alloc_mode = AFE_MEMORY_ALLOC_MORE_PSRAM;
     afe_cfg->fixed_output_channel = false;
@@ -589,11 +745,14 @@ static esp_err_t sr_backend_init_locked(void)
     }
 
     ESP_LOGI(TAG,
-             "ESP-SR AFE input=%s type=FD aec=%s filter=%d nlp=%s chunk=%d channels=%d bytes=%u",
+             "ESP-SR AFE input=%s type=FD aec=%s filter=%d nlp=%s vad=%s speech_ms=%d noise_ms=%d chunk=%d channels=%d bytes=%u",
              SR_SERVICE_AFE_INPUT_FORMAT,
              SR_SERVICE_AEC_MODE_NAME,
              SR_SERVICE_AEC_FILTER_LENGTH,
              SR_SERVICE_AEC_NLP_LEVEL_NAME,
+             SR_SERVICE_VAD_BACKEND_NAME "/" SR_SERVICE_VAD_MODE_NAME,
+             SR_SERVICE_VAD_MIN_SPEECH_MS,
+             SR_SERVICE_VAD_MIN_NOISE_MS,
              feed_chunksize,
              feed_channels,
              (unsigned)s_sr.feed_bytes);
@@ -688,6 +847,7 @@ static void sr_feed_task(void *arg)
         if (feed_ret <= 0) {
             ESP_LOGW(TAG, "AFE feed failed ret=%d", feed_ret);
         }
+        vTaskDelay(pdMS_TO_TICKS(SR_SERVICE_TASK_YIELD_MS));
     }
 
     s_sr.feed_task = NULL;
@@ -737,6 +897,7 @@ static void sr_detect_task(void *arg)
         if (wake_emitted) {
             emit_event(SR_SERVICE_EVENT_WAKE_WORD);
         }
+        vTaskDelay(pdMS_TO_TICKS(SR_SERVICE_TASK_YIELD_MS));
     }
 
     s_sr.detect_task = NULL;

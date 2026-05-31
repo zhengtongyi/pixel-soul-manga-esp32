@@ -2,7 +2,14 @@
 
 #include "display_config.h"
 
+#include <string.h>
+
 static lv_obj_t *s_home_pet_img;
+static lv_obj_t *s_home_date_label;
+static lv_obj_t *s_home_hour_label;
+static lv_obj_t *s_home_minute_label;
+static lv_obj_t *s_home_temp_label;
+static lv_obj_t *s_home_humidity_label;
 static app_home_pet_slot_t s_home_pet_slot = APP_HOME_PET_SLOT_UNKNOWN;
 
 static const void *home_pet_get_img_src(app_home_pet_slot_t slot)
@@ -30,7 +37,26 @@ static const void *home_pet_get_img_src(app_home_pet_slot_t slot)
 void app_home_page_reset_refs(void)
 {
     s_home_pet_img = NULL;
+    s_home_date_label = NULL;
+    s_home_hour_label = NULL;
+    s_home_minute_label = NULL;
+    s_home_temp_label = NULL;
+    s_home_humidity_label = NULL;
     s_home_pet_slot = APP_HOME_PET_SLOT_UNKNOWN;
+}
+
+static void home_label_set_text_if_changed(lv_obj_t *label, const char *text)
+{
+    if (label == NULL || text == NULL) {
+        return;
+    }
+
+    const char *current = lv_label_get_text(label);
+    if (current != NULL && strcmp(current, text) == 0) {
+        return;
+    }
+
+    lv_label_set_text(label, text);
 }
 
 void app_home_page_update_pet(app_home_pet_slot_t slot)
@@ -41,6 +67,23 @@ void app_home_page_update_pet(app_home_pet_slot_t slot)
 
     s_home_pet_slot = slot;
     lv_image_set_src(s_home_pet_img, home_pet_get_img_src(slot));
+}
+
+void app_home_page_update(const app_home_model_t *view_model)
+{
+    const char *date_text = view_model != NULL ? view_model->date_text : "DATE N/A";
+    const char *hour_text = view_model != NULL ? view_model->hour_text : "--";
+    const char *minute_text = view_model != NULL ? view_model->minute_text : "--";
+    const char *temp_text = view_model != NULL ? view_model->temp_text : "--.-C";
+    const char *humidity_text = view_model != NULL ? view_model->humidity_text : "--%";
+    app_home_pet_slot_t pet_slot = view_model != NULL ? view_model->pet_slot : APP_HOME_PET_SLOT_STUDY_AM;
+
+    app_home_page_update_pet(pet_slot);
+    home_label_set_text_if_changed(s_home_date_label, date_text);
+    home_label_set_text_if_changed(s_home_hour_label, hour_text);
+    home_label_set_text_if_changed(s_home_minute_label, minute_text);
+    home_label_set_text_if_changed(s_home_temp_label, temp_text);
+    home_label_set_text_if_changed(s_home_humidity_label, humidity_text);
 }
 
 void app_home_page_render(lv_obj_t *parent, const app_home_model_t *view_model)
@@ -81,7 +124,14 @@ void app_home_page_render(lv_obj_t *parent, const app_home_model_t *view_model)
     app_ui_create_label_with_font(star_row, HOME_SYMBOL_STAR, 66, 0, &pixel_soul_home_icons_16);
     app_ui_create_hline(star_row, 96, 8, 42);
 
-    app_ui_create_label_box_with_font(time_stack, date_text, 0, 0, 147, 22, &pixel_soul_cn_20, LV_TEXT_ALIGN_CENTER);
+    s_home_date_label = app_ui_create_label_box_with_font(time_stack,
+                                                          date_text,
+                                                          0,
+                                                          0,
+                                                          147,
+                                                          22,
+                                                          &pixel_soul_cn_20,
+                                                          LV_TEXT_ALIGN_CENTER);
 
     lv_obj_t *dash_row = app_ui_create_plain_obj(time_stack);
     lv_obj_set_size(dash_row, 147, 8);
@@ -99,16 +149,16 @@ void app_home_page_render(lv_obj_t *parent, const app_home_model_t *view_model)
                           LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
 
-    app_ui_create_center_label_with_font(time_row, hour_text, &pixel_soul_num_50);
+    s_home_hour_label = app_ui_create_center_label_with_font(time_row, hour_text, &pixel_soul_num_50);
     app_ui_create_center_label_with_font(time_row, ":", &pixel_soul_cn_24);
-    app_ui_create_center_label_with_font(time_row, minute_text, &pixel_soul_num_50);
+    s_home_minute_label = app_ui_create_center_label_with_font(time_row, minute_text, &pixel_soul_num_50);
 
     lv_obj_t *env_card = app_ui_create_frame(parent, 214, 119, 171, 90);
     app_ui_create_label_with_font(env_card, HOME_SYMBOL_TEMP, 16, 9, &pixel_soul_home_icons_26);
     app_ui_create_label_with_font(env_card, "温度", 48, 13, &pixel_soul_cn_20);
-    app_ui_create_label_with_font(env_card, temp_text, 98, 13, &pixel_soul_cn_20);
+    s_home_temp_label = app_ui_create_label_with_font(env_card, temp_text, 98, 13, &pixel_soul_cn_20);
     app_ui_create_dash_hline(env_card, 22, 42, 128, 7, 8);
     app_ui_create_label_with_font(env_card, HOME_SYMBOL_WATER, 16, 51, &pixel_soul_home_icons_26);
     app_ui_create_label_with_font(env_card, "湿度", 48, 55, &pixel_soul_cn_20);
-    app_ui_create_label_with_font(env_card, humidity_text, 108, 55, &pixel_soul_cn_20);
+    s_home_humidity_label = app_ui_create_label_with_font(env_card, humidity_text, 108, 55, &pixel_soul_cn_20);
 }

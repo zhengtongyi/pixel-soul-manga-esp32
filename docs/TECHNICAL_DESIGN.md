@@ -208,7 +208,7 @@ websocket_task → app_info_page
 flowchart TD
     START["app_main()"] --> BSP["BSP 初始化"]
     BSP --> DISPLAY["DisplayService / LVGL 初始化"]
-    DISPLAY --> PAGE["PageManager 初始化"]
+    DISPLAY --> PAGE["AppCore 页面状态初始化"]
     PAGE --> AUDIO["AudioService 初始化"]
     AUDIO --> NETWORK["NetworkService 初始化"]
     NETWORK --> BUTTON["ButtonService 初始化"]
@@ -228,7 +228,7 @@ flowchart TD
 | --- | --- |
 | 单击 | 切到下一页 |
 | 双击 | 回到 Home |
-| 长按 | 当前忽略并记录日志 |
+| 长按 | AI inactive 时启动 Session；AI active 时停止 Session |
 
 ### 7.2 KEY
 

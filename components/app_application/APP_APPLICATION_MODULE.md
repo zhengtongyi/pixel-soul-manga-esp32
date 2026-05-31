@@ -1,84 +1,49 @@
 # AppApplication 模块说明
 
+## AI Session 退出与预连接口径补充
+
+- BOOT 长按在没有 Session 时只显示 `请说：你好，小智`，不创建 Session，App AI state 保持 `IDLE`。
+- SR wake 命中后到 Session 状态更新前，Footer 可显示 `WAIT CONNECTING`，但 App AI state 仍保持 `IDLE`。
+- 收到 Session 更新后，才由 `session_snapshot_t` 投影为 `LISTENING / THINKING / SPEAKING / ERROR`。
+- BOOT 长按在 Session active 或正在连接时必须停止当前 Session 任务。
+- App 层主动退出使用 `session_stop_with_reason("user_exit")`，协议帧为 `session_close(reason="user_exit")`。
+
 ## 1. 模块定位
 
-`AppApplication` 是设备侧产品编排层。它不直接驱动硬件，也不实现 Audio、SR、WebSocket 或协议细节，而是把按键、页面、Footer 和 Service snapshot 组织成用户可感知的产品行为。
+`AppApplication` 是设备侧产品编排层。它把按键、页面、Footer、Session 和各 Service snapshot 组织成用户可见行为，但不实现底层协议解析或 WebSocket 收发细节。
 
-当前主链路：
+当前边界：
 
-```text
-Button / Service callback
-  -> AppEventBus
-  -> AppCore dispatch
-  -> app_*_flow
-  -> PageManager / UI model / Service narrow API
-  -> Home / Game / Info / Footer
-```
+- `app_core`：唯一业务编排中心，持有当前页面、Game 分数、AI model、Footer model 和 service 投影快照。
+- `app_session_controller`：App 层 AI Session 适配器，集中管理 SR wake、session ringbuf、`session_start/session_stop` 和 `session_snapshot_t -> app_ai_model_t`。
+- `app_model`：只做 Service snapshot + App AI model 到 ViewModel 的纯投影。
+- `app_ui`：只做 LVGL 渲染，不直接读取 Service，不决定业务状态。
+- `session service`：只负责 AI Session 协议状态机和 transport/downlink adapter，不直接更新 UI。
 
-AppApplication 负责：
-
-- 启动 Display、Audio、Network、Sensor、Time、SD、Button 等服务。
-- 把 ButtonService / SensorService / TimeService / NetworkService 回调转换为 `AppEvent`。
-- 通过 `PageManager` 统一管理 `Home / Game / Info` 页面切换。
-- 把 Service snapshot 投影成 `app_*_model_t`，再交给 UI 渲染。
-- 承接少量页面业务，例如 Game 计分、Info 页隐藏配网入口。
-
-AppApplication 不负责：
-
-- 不直接操作底层驱动。
-- 不实现 AudioService 输入/输出 token、SR AFE/VAD、WebSocket 收发或协议细节。
-- 不让页面绕过 `PageManager` 切换。
-- 不让 UI 直接读取 Service snapshot。
-- 不直接消费 `SR_SERVICE_EVENT_*`。
+当前默认固件口径：BOOT 长按只激活 Footer 待唤醒提示；SR wake 才正式启动 AI Session；云端服务仍在独立仓库。
 
 ## 2. 文件边界
 
 ```text
 components/app_application/include/
 components/app_application/src/app_core.c
-components/app_application/src/app_event_bus.c
-components/app_application/src/app_flow/
+components/app_application/src/app_session_controller.c
+components/app_application/src/app_model.c
 components/app_application/src/app_ui/
 ```
 
 | 文件 | 职责 |
 | --- | --- |
 | `include/app_application.h` | App 对外启动入口。 |
-| `include/app_core.h` / `src/app_core.c` | 初始化服务、注册回调、运行 App 主事件循环。 |
+| `include/app_core.h` / `src/app_core.c` | 初始化服务、注册回调、消费 AppEvent、执行页面/按键/AI Footer 决策。 |
 | `include/app_events.h` | AppEvent 类型定义。 |
-| `include/app_event_bus.h` / `src/app_event_bus.c` | App 层事件队列，统一串行化回调输入。 |
-| `src/app_flow/app_input_policy.c` | BOOT / KEY 的产品语义分发。 |
-| `src/app_page_manager.c` | 当前页面状态和页面切换。 |
-| `src/app_flow/app_data_flow.c` | Service snapshot 到 UI ViewModel 的投影。 |
-| `src/app_flow/app_game_flow.c` | Game 页计分业务。 |
-| `include/app_view_models.h` | Home / Game / Info / Footer 的 UI model。 |
-| `src/app_ui/` | 页面、Footer、字体和图片渲染。 |
-
-建议源码阅读顺序：
-
-```text
-1. app_core.c
-   -> 看初始化顺序和主循环。
-
-2. app_events.h / app_event_bus.c
-   -> 看 App 层有哪些事件，以及事件如何排队。
-
-3. app_input_policy.c
-   -> 看 BOOT / KEY 如何映射成产品行为。
-
-4. app_page_manager.c
-   -> 看页面如何切换。
-
-5. app_data_flow.c / app_view_models.h
-   -> 看 Service snapshot 如何变成 UI model。
-
-6. app_ui/
-   -> 最后看具体页面怎么渲染 model。
-```
+| `include/app_event_bus.h` / `src/app_event_bus.c` | App 层事件队列，统一串行化外部回调输入。 |
+| `src/app_session_controller.h/c` | App 到 Session/SR/ringbuf 的窄适配层。 |
+| `src/app_model.h/c` | 从 Service snapshot 和 `app_ai_model_t` 构建 UI ViewModel。 |
+| `include/app_view_models.h` | Home / Game / Info / AI / Footer 的 UI model。 |
+| `src/app_ui/` | 状态栏、页面、Footer、字体和图片渲染。 |
 
 ## 3. 启动模型
-
-`app_application_start()` 只转到 `app_core_start()`。真正的启动顺序集中在 `app_core.c`，这样可以一眼看出 App 依赖哪些服务，以及事件循环从哪里开始。
 
 ```text
 app_application_start()
@@ -86,269 +51,190 @@ app_application_start()
   -> app_event_bus_init()
   -> display_service_init()
   -> app_ui_init()
-  -> sensor_service_init(callback)
-  -> time_service_init(callback)
-  -> sd_service_init()
-  -> app_page_manager_init()
-  -> audio_service_init()
-  -> network_service_init(callback)
-  -> button_service_init(callback)
-  -> app_data_flow_load_initial_snapshots()
-  -> app_game_flow_init()
-  -> app_ui_show_page(Home)
+  -> init_app_state()
+  -> sensor/time/sd/audio/network/button init
+  -> app_session_controller_init()
+       -> create audio ringbuf
+       -> sr_service_start()
+  -> refresh_service_model()
+  -> render_current_page()
   -> sensor/time/network start
   -> while true: receive AppEvent -> dispatch_event()
 ```
 
-几个关键点：
+关键约束：
 
-- EventBus、Display 和 UI 先初始化，保证后续状态有地方投递和展示。
-- Sensor / Time / SD 初始化失败只记录 warning，主 App 仍可启动。
-- Audio、Network、Button 是当前主链路依赖，失败会阻止 App 继续启动。
-- 初始 snapshot 会先投影到 UI model，再显示 Home 页面。
-- 主循环用 `app_event_bus_receive()` 串行消费事件，避免多个 callback 直接并发操作 UI 或业务状态。
+- Button / Sensor / Time / Network / SR / Session 回调只投递 `AppEvent`。
+- `dispatch_event()` 是业务决策入口。
+- Session callback 不直接操作 UI。
+- UI 更新只通过 `app_ui_render_frame()`、`app_ui_render_status()`、`app_ui_render_page()`、`app_ui_render_footer()`、`app_ui_update_game()` 和 `app_ui_show_game_hit_feedback()`。
 
-## 4. AppEventBus 模型
+## 4. 输入策略
 
-App 层用 `AppEventBus` 把外部回调收口成单一事件流。Button、Sensor、Time、Network 回调只负责投递事件，不直接做页面切换、UI 更新或耗时业务。
-
-```text
-ButtonService callback
-SensorService callback
-TimeService callback
-NetworkService callback
-  -> app_event_bus_post(AppEvent)
-  -> app_core dispatch_event()
-  -> app_input_policy / app_data_flow / app_page_manager
-  -> PageManager / UI model / Service narrow API
-```
-
-主要事件来源：
-
-| 来源 | AppEvent | 后续处理 |
-| --- | --- | --- |
-| ButtonService | `APP_EVENT_BUTTON` | `app_input_policy_handle_button()` |
-| SensorService | `APP_EVENT_SENSOR_UPDATED` | `app_data_flow_handle_event()` |
-| TimeService | `APP_EVENT_TIME_UPDATED` | `app_data_flow_handle_event()` |
-| NetworkService | `APP_EVENT_NETWORK_UPDATED` | `app_data_flow_handle_event()` |
-
-`app_event_bus_post()` 会补齐事件时间戳，并将事件写入 FreeRTOS queue。如果队列满，会丢弃事件并打印日志。Sensor/Time 这类高频刷新事件使用 debug 日志，避免刷屏。
-
-## 5. 输入策略模型
-
-`app_input_policy.c` 是按键产品语义的集中入口。ButtonService 只告诉 App “哪个按键发生了什么动作”，App 层再决定这个动作在当前产品里代表什么。
-
-```text
-APP_EVENT_BUTTON
-  -> button.id == BOOT
-       single click  -> 下一页
-       double click  -> 回 Home
-       long press    -> 忽略
-
-  -> button.id == KEY
-       Info + very long press -> 重置 Wi-Fi 并进入配网
-       otherwise              -> 页面业务
-```
-
-### 5.1 BOOT_KEY
-
-BOOT 只负责系统导航：
+BOOT 负责系统导航和 AI 会话入口：
 
 | 动作 | 行为 |
 | --- | --- |
-| 单击 | `app_page_manager_next_page()` |
-| 双击 | `app_page_manager_go_home()` |
-| 长按 | 记录日志并忽略 |
+| 单击 | Home -> Game -> Info -> Home |
+| 双击 | 回 Home |
+| 长按 | AI inactive 时显示 `请说：你好，小智`；AI Session active 时停止 Session |
 
-BOOT 长按不直接操作 SR、WebSocket 或 Audio output。
+KEY 回到页面业务：
 
-### 5.2 KEY
+| 场景 | 行为 |
+| --- | --- |
+| Game + KEY 单击/长按/长按保持 | `merit_count` 加 1，最大 999，并显示 hit feedback。 |
+| Info + KEY 超长按 | 重置 Wi-Fi 凭据并进入配网。 |
+| 非 Game 普通 KEY | 保留给页面业务，当前只记录并忽略。 |
+| 非 Info 超长 KEY | 忽略。 |
 
-KEY 默认回到页面业务：
-
-```text
-KEY action
-  -> Info + very long press
-       -> network_service_reset_credentials()
-       -> network_service_start_provisioning()
-  -> other very long press
-       -> ignore
-  -> otherwise
-       -> app_game_flow_handle_key_button()
-```
-
-当前只有 Game 页消费 KEY 单击、长按和长按保持，用于计分。非 Game 页的普通 KEY 操作会被保留，不触发业务。
-
-## 6. 页面导航模型
-
-页面切换只允许通过 `PageManager`。页面对象和业务 flow 不直接改当前页面状态。
+## 5. AI Session 事件流
 
 ```text
-BOOT single:
-  Home -> Game -> Info -> Home
-
-BOOT double:
-  any page -> Home
+BOOT long press
+  -> app_core checks network ready
+  -> Footer 请说：你好，小智
+  -> no session_start yet
 ```
-
-`app_page_manager.c` 内部维护 `s_current_page`：
 
 ```text
-switch_to_page(page)
-  -> 更新 s_current_page
-  -> app_ui_show_page(page)
-  -> app_footer_bar_set_page(page)
+SRService wake
+  -> app_session_controller callback
+  -> APP_EVENT_SR_WAKE_WORD
+  -> app_core checks network ready
+  -> app_session_controller_start()
+  -> session_start
+  -> session_start_ack
+  -> wake_start
+  -> Session state LISTENING
+  -> APP_EVENT_SESSION_UPDATED
+  -> Footer LISTENING...
 ```
-
-数据刷新也通过页面管理收口：
 
 ```text
-Service snapshot updated
-  -> app_data_flow_handle_event()
-  -> current page is Home or Info ? app_page_manager_refresh() : no-op
+Server turn_new
+  -> Session state THINKING
+  -> APP_EVENT_SESSION_UPDATED
+  -> Footer THINKING...
+
+Server output_text
+  -> Session saves output_text
+  -> Session state SPEAKING
+  -> APP_EVENT_SESSION_UPDATED
+  -> Footer output_text
+
+Server turn_done
+  -> Session state LISTENING
+  -> APP_EVENT_SESSION_UPDATED
+  -> Footer LISTENING...
 ```
 
-Game 页主要依赖自身计分 model，不需要每次传感器、时间或网络更新都重绘。
+Session 收口：
 
-## 7. Snapshot 到 ViewModel 的数据流
+```text
+BOOT long press / server close / timeout
+  -> session_stop or local close
+  -> Session state IDLE
+  -> APP_EVENT_SESSION_UPDATED
+  -> Footer page hints
+```
 
-UI 不直接依赖 `sensor_snapshot_t`、`network_snapshot_t` 等 Service 类型。App 层先读取各 Service snapshot，再投影成 UI 能直接渲染的 model。
+## 6. 页面与 Footer
+
+`app_core` 持有 `current_page`。页面切换后统一渲染：
+
+```text
+render_current_page()
+  -> app_ui_render_frame(current_page, status/home/game/info/footer model)
+       -> one LVGL lock for status + page + footer
+```
+
+默认 Footer：
+
+| 页面 | 默认 Footer |
+| --- | --- |
+| Home | `BOOT 下一页` / `BOOT长按 AI` / `BOOT双击 HOME` |
+| Game | `KEY 得分` / `KEY长按 连击` |
+| Info | `KEY 长按3秒配置` |
+
+AI Footer：
+
+| App AI state | Footer |
+| --- | --- |
+| `IDLE` | 当前页面默认提示 |
+| `WAKE_PROMPT` | `请说：你好，小智` |
+| `LISTENING` | `LISTENING...` |
+| `THINKING` | `THINKING...` |
+| `SPEAKING` | 云端 `output_text`，没有文本时显示 `SPEAKING...` |
+| `ERROR` | `AI ERROR` 或具体错误提示 |
+
+## 7. Snapshot 到 ViewModel
+
+`app_model` 是纯投影层，只读取 Service snapshot，并接收 App 层 AI model：
 
 ```text
 Sensor / Time / Network / SD / Audio snapshot
-  -> app_data_flow project_service_snapshots()
+app_ai_model_t
+  -> app_model_build_from_services_with_ai()
   -> app_status_model_t
   -> app_home_model_t
   -> app_info_model_t
-  -> app_ui_set_status_model()
-  -> app_ui_set_home_model()
-  -> app_ui_set_info_model()
-  -> current page refresh if needed
 ```
 
-对应 model 定义在 `app_view_models.h`：
+Info 页 AI 文案：
 
-| Model | 用途 |
+| 条件 | Info AI |
 | --- | --- |
-| `app_status_model_t` | 顶部状态栏时间和 Wi-Fi 状态。 |
-| `app_home_model_t` | Home 页日期、时间、温湿度和宠物时段图。 |
-| `app_info_model_t` | Info 页 Wi-Fi、IP、AI、时间、麦克风、SD 卡状态。 |
-| `app_game_model_t` | Game 页计分。 |
-| `app_footer_model_t` | Footer 页面提示、回复或错误。 |
+| 网络断开 | `Offline` |
+| 配网中或需要配网 | `Setup Wi-Fi` |
+| 网络 ready + AI idle | `Ready` |
+| AI wake prompt | `Wake Prompt` |
+| AI listening | `Listening` |
+| AI thinking | `Thinking` |
+| AI speaking | `Speaking` |
+| AI error | `Error` |
 
-### 7.1 重要分支
-
-Wi-Fi 和 AI 可用性显示：
-
-```text
-network_ready(net)
-  -> connected && has_ip
-       -> Info AI: Ready
-  -> provisioning/config required
-       -> Info AI: Setup Wi-Fi
-  -> otherwise
-       -> Info AI: Offline
-```
-
-Home 宠物图按时间段选择；如果时间无效，默认使用 `STUDY_AM`，避免上电前显示睡眠态：
+Network 更新时，`app_core` 负责通知 TimeService：
 
 ```text
-05:30 - 08:30 -> MORNING
-08:30 - 11:30 -> STUDY_AM
-11:30 - 13:30 -> LUNCH
-13:30 - 17:30 -> STUDY_PM
-17:30 - 19:30 -> DINNER
-19:30 - 22:00 -> FUN
-valid other    -> SLEEP
-invalid time   -> STUDY_AM
+network ready
+  -> time_service_on_network_connected()
+  -> time_service_refresh_snapshot()
+
+network disconnected or no IP
+  -> time_service_on_network_disconnected()
 ```
 
-Network 更新时，App 会顺带通知 TimeService：
+## 8. 设计约束
 
-```text
-APP_EVENT_NETWORK_UPDATED
-  -> network ready
-       -> time_service_on_network_connected()
-       -> time_service_refresh_snapshot()
-  -> Wi-Fi disconnected or no IP
-       -> time_service_on_network_disconnected()
-  -> rebuild UI models
-  -> refresh status bar and data-bound page
+- `app_model` 不调用 UI、页面渲染、网络配网或时间刷新副作用。
+- `app_session_controller` 是 App 层唯一直接调用 `session_start/session_stop`、`sr_service_start` 和 `rb_create/rb_destroy` 的文件。
+- `app_core` 只通过 `app_session_controller_*` 操作 AI 会话。
+- `app_ui` 不读取 Service snapshot，不缓存业务 model。
+- 页面文件只渲染传入 model，不调用 Service。
+- `session service` 不直接更新 App UI，不决定按键语义。
+
+## 9. 验证建议
+
+推荐门禁：
+
+```powershell
+Get-ChildItem components\app_application\test\test_*.py | Sort-Object Name | ForEach-Object { python $_.FullName }
+Get-ChildItem components\service\src\session\test\test_*.py | Sort-Object Name | ForEach-Object { python $_.FullName }
+git diff --check -- components/app_application components/service/include/session.h components/service/src/session/session.c
+idf.py build
 ```
 
-这让 TimeService 自己管理 RTC/SNTP 语义，App 只在网络状态变化时告诉它外部条件变了。
+人工场景：
 
-## 8. Game 和 Info 页特殊业务
-
-App 层保留少量页面业务，但不把页面渲染细节混进 flow。
-
-### 8.1 Game 计分
-
-`app_game_flow.c` 拥有 Game 页分数状态：
-
-```text
-KEY single / long / long hold
-  -> current page == Game ?
-       -> merit_count++，最大 999
-       -> app_ui_set_game_model()
-       -> app_ui_game_show_hit_feedback()
-  -> otherwise
-       -> log reserved and ignore
-```
-
-UI 只渲染 `app_game_model_t` 和 hit feedback，不拥有计分规则。
-
-### 8.2 Info 配网入口
-
-Info 页 KEY 超长按是维护入口：
-
-```text
-Info + KEY very long press
-  -> network_service_reset_credentials()
-  -> network_service_start_provisioning()
-```
-
-这个入口放在 App 输入策略里，而不是放在 Info UI 页面里，是为了保持 UI 只展示状态，不直接调用 NetworkService。
-
-## 9. 设计边界和注意事项
-
-当前 App 层边界可以概括为：
-
-```text
-Service 层：提供能力、事件和 snapshot。
-App 层：解释产品语义，编排页面、Footer 和 Service 窄接口。
-UI 层：只渲染 App 提供的 model。
-```
-
-需要保持的约束：
-
-- Button callback 只投递 `AppEvent`，不直接操作 UI、音频或网络。
-- LVGL/UI 更新只走 `app_ui_*` 和页面渲染入口。
-- 页面切换只走 `PageManager`。
-- Footer 只展示 App 投影后的状态，不直接判断协议。
-- Service snapshot 先在 `app_data_flow.c` 转成 ViewModel，再交给 UI。
-- 页面业务如果开始变复杂，应优先放入对应 `app_*_flow.c`，不要下沉到 UI 页面文件。
-
-## 10. 可验证点
-
-文档对应的主要代码路径：
-
-```text
-components/app_application/src/app_core.c
-components/app_application/include/app_events.h
-components/app_application/src/app_event_bus.c
-components/app_application/src/app_flow/app_input_policy.c
-components/app_application/src/app_page_manager.c
-components/app_application/src/app_flow/app_data_flow.c
-components/app_application/src/app_flow/app_game_flow.c
-components/app_application/include/app_view_models.h
-```
-
-阅读验证建议：
-
-- 从 `app_core_start()` 看启动顺序是否和本文一致。
-- 从 `dispatch_event()` 看 AppEvent 是否按本文分发到各 flow。
-- 从 `app_input_policy_handle_button()` 看 BOOT / KEY 行为是否和本文一致。
-- 从 `project_service_snapshots()` 看 snapshot 到 ViewModel 的投影。
-
-如果只修改本文档，不需要运行固件构建；发布前整体回归仍建议执行 `idf.py build`。
+- 上电进入 Home。
+- BOOT 单击循环 Home -> Game -> Info -> Home。
+- BOOT 双击回 Home。
+- BOOT 长按显示 `请说：你好，小智`，不发送 `session_start`。
+- WakeNet 唤醒后启动 AI Session。
+- AI Session active 时 BOOT 长按停止 Session。
+- Footer 显示 `请说：你好，小智 / LISTENING... / THINKING... / output_text / AI ERROR`。
+- Info 页 AI 字段随 Session 状态变化。
+- Game 页 KEY 计分，非 Game 页 KEY 不计分。
+- Info 页 KEY 超长按进入配网。
+- Sensor / Time / Network 刷新能更新对应页面和状态栏。

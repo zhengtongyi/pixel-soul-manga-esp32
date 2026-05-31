@@ -3,6 +3,7 @@
 #include "display_config.h"
 #include "display_bsp.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "lvgl_bsp.h"
 
 namespace {
@@ -10,6 +11,10 @@ namespace {
 const char *TAG = "display_service";
 DisplayPort *s_display = nullptr;
 bool s_display_inited = false;
+#if DISPLAY_UI_PERF_LOG_ENABLED
+uint32_t s_flush_chunks = 0;
+uint32_t s_rlcd_tx_count = 0;
+#endif
 
 void display_lvgl_flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t *px_map)
 {
@@ -18,6 +23,10 @@ void display_lvgl_flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t
         lv_display_flush_ready(display);
         return;
     }
+
+#if DISPLAY_UI_PERF_LOG_ENABLED
+    ++s_flush_chunks;
+#endif
 
     uint16_t *buffer = reinterpret_cast<uint16_t *>(px_map);
     for (int y = area->y1; y <= area->y2; ++y) {
@@ -28,7 +37,23 @@ void display_lvgl_flush_cb(lv_display_t *display, const lv_area_t *area, uint8_t
         }
     }
 
-    s_display->RLCD_Display();
+    if (lv_display_flush_is_last(display)) {
+#if DISPLAY_UI_PERF_LOG_ENABLED
+        const int64_t tx_start_us = esp_timer_get_time();
+#endif
+        s_display->RLCD_Display();
+#if DISPLAY_UI_PERF_LOG_ENABLED
+        ++s_rlcd_tx_count;
+        const int64_t tx_ms = (esp_timer_get_time() - tx_start_us) / 1000;
+        ESP_LOGI(TAG,
+                 "UI_PERF flush_chunks=%u rLCD_tx_count=%u tx_ms=%lld",
+                 (unsigned)s_flush_chunks,
+                 (unsigned)s_rlcd_tx_count,
+                 (long long)tx_ms);
+        s_flush_chunks = 0;
+        s_rlcd_tx_count = 0;
+#endif
+    }
     lv_display_flush_ready(display);
 }
 

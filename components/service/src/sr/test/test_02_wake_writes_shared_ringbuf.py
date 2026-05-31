@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T02: SRService writes AFE mono PCM into shared ringbuf after wake."""
+"""T02: SRService writes VAD speech PCM into shared ringbuf after wake."""
 
 from __future__ import annotations
 
@@ -12,10 +12,10 @@ import time
 import serial
 
 
-CASE_ID = "T02_WAKE_WRITES_SHARED_RINGBUF"
+CASE_ID = "T02_WAKE_VAD_SPEECH_WRITES_SHARED_RINGBUF"
 PASS_MARKER = "TEST_SR_WAKE_RINGBUF: PASS"
 FAIL_MARKER = "TEST_SR_WAKE_RINGBUF: FAIL"
-WAKE_HINT = "请在测试窗口内说唤醒词：你好，小智"
+WAKE_HINT = "请在测试窗口内先说唤醒词，再继续说一段测试语音；只有 VAD_SPEECH 会写入 ringbuf。"
 
 
 def parse_args() -> argparse.Namespace:

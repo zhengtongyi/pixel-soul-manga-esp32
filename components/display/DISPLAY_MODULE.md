@@ -19,12 +19,14 @@
 LVGL render buffer
   -> display_lvgl_flush_cb()
   -> RLCD_SetPixel()
-  -> RLCD_Display()
+  -> lv_display_flush_is_last() ? RLCD_Display()
   -> esp_lcd_panel_io_tx_color()
   -> SPI DMA
 ```
 
 LVGL render buffer 使用 PSRAM，承担 16bit LVGL 渲染中间结果；RLCD 自身 `DispBuffer` 是 400x300 的 1bit 发送缓冲，大小约 15000 bytes。
+
+LVGL partial render 可能把同一帧拆成多个 flush chunk。`display_lvgl_flush_cb()` 只负责把每个 chunk 写进 1bit `DispBuffer`；只有 `lv_display_flush_is_last(display)` 为 true 时才允许调用一次 `RLCD_Display()` 做整屏发送，避免单帧多次 SPI 整屏传输造成页面切换卡顿和拖屏。
 
 ## 3. RLCD DMA Buffer 规则
 
@@ -86,6 +88,7 @@ heap_caps_malloc(DisplayLen, MALLOC_CAP_SPIRAM)
 
 - RLCD 发送给 `esp_lcd_panel_io_tx_color()` 的 buffer 必须是 DMA-capable 内部内存。
 - LVGL render buffer 可以继续放 PSRAM，因为 flush callback 会转换到 RLCD 1bit `DispBuffer` 后再发送。
+- LVGL partial render 的非最后 flush chunk 不得调用 `RLCD_Display()`；整屏发送必须收口到 `lv_display_flush_is_last(display)`。
 - 显示发送失败不能轻易用 `ESP_ERROR_CHECK()` 扩散到业务场景；如后续仍遇到显示 no-mem，应优先降级为日志和跳帧，而不是让 AI 会话导致整机重启。
 - 修改 LVGL buffer、RLCD buffer、SPI queue depth 或显示刷新频率后，必须复测 AI/SR/Wi-Fi 并发场景。
 

@@ -1,3 +1,15 @@
 idf_component_register(SRCS "app_main.c"
                     INCLUDE_DIRS "."
                     REQUIRES app_application bsp test)
+
+if(DEFINED TEST_SESSION_SCENARIO_ENABLED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST_SESSION_SCENARIO_ENABLED=${TEST_SESSION_SCENARIO_ENABLED})
+endif()
+
+if(DEFINED TEST_SESSION_CLOUD_SMOKE_ENABLED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST_SESSION_CLOUD_SMOKE_ENABLED=${TEST_SESSION_CLOUD_SMOKE_ENABLED})
+endif()
+
+if(DEFINED TEST_WS1_SMOKE_ENABLED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST_WS1_SMOKE_ENABLED=${TEST_WS1_SMOKE_ENABLED})
+endif()
