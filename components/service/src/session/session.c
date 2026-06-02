@@ -47,6 +47,7 @@ static esp_err_t session_send_json(const char *json, size_t len);
 static esp_err_t session_set_downlink_enabled(bool enabled);
 static esp_err_t session_apply_publish(bool enabled);
 static esp_err_t session_apply_prefix(void);
+static esp_err_t session_interrupt_output_local(const char *reason);
 static void session_clear_downlink(void);
 static esp_err_t session_stop_reason(const char *reason);
 static esp_err_t session_close_timeout(void);
@@ -58,6 +59,7 @@ static esp_err_t session_handle_start_ack(const protocol_message_t *msg);
 static esp_err_t session_handle_turn_new(const protocol_message_t *msg);
 static esp_err_t session_handle_output_text(const protocol_message_t *msg);
 static esp_err_t session_handle_turn_done(const protocol_message_t *msg);
+static esp_err_t session_handle_turn_terminate_ack(const protocol_message_t *msg);
 static esp_err_t session_handle_close(const protocol_message_t *msg);
 static esp_err_t session_handle_error(const protocol_message_t *msg);
 static esp_err_t session_enter_error(esp_err_t error);
@@ -191,7 +193,51 @@ esp_err_t session_publish_voice_prefix(void)
     return session_apply_prefix();
 }
 
-esp_err_t session_interrupt_output_local(const char *reason)
+esp_err_t session_terminate_turn(const char *reason)
+{
+    if (!s_session.session_active ||
+        s_session.state != SESSION_STATE_SPEAKING ||
+        !s_session.output_context_active ||
+        s_session.session_id[0] == '\0' ||
+        s_session.active_turn_id[0] == '\0') {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    const char *terminate_reason = (reason != NULL && reason[0] != '\0') ? reason : "client_request";
+    char session_id[PROTOCOL_ID_MAX_LEN];
+    char turn_id[PROTOCOL_ID_MAX_LEN];
+    snprintf(session_id, sizeof(session_id), "%s", s_session.session_id);
+    snprintf(turn_id, sizeof(turn_id), "%s", s_session.active_turn_id);
+
+    esp_err_t local_ret = session_interrupt_output_local(terminate_reason);
+
+    extern esp_err_t protocol_build_turn_terminate(const char *session_id,
+                                                   const char *turn_id,
+                                                   const char *trace_id,
+                                                   const char *reason,
+                                                   char *out,
+                                                   size_t out_size,
+                                                   size_t *out_len) __attribute__((weak));
+    if (protocol_build_turn_terminate == NULL) {
+        return local_ret == ESP_OK ? ESP_ERR_NOT_SUPPORTED : local_ret;
+    }
+
+    char json[PROTOCOL_JSON_MAX_LEN];
+    size_t json_len = 0;
+    esp_err_t ret = protocol_build_turn_terminate(session_id,
+                                                  turn_id,
+                                                  terminate_reason,
+                                                  terminate_reason,
+                                                  json,
+                                                  sizeof(json),
+                                                  &json_len);
+    if (ret == ESP_OK) {
+        ret = session_send_json(json, json_len);
+    }
+    return ret == ESP_OK ? local_ret : ret;
+}
+
+static esp_err_t session_interrupt_output_local(const char *reason)
 {
     (void)reason;
 
@@ -349,6 +395,8 @@ static esp_err_t session_handle_json(const char *json)
         return session_handle_output_text(&msg);
     case PROTOCOL_MSG_TURN_DONE:
         return session_handle_turn_done(&msg);
+    case PROTOCOL_MSG_TURN_TERMINATE_ACK:
+        return session_handle_turn_terminate_ack(&msg);
     case PROTOCOL_MSG_SESSION_CLOSE:
         return session_handle_close(&msg);
     case PROTOCOL_MSG_ERROR:
@@ -505,6 +553,19 @@ static esp_err_t session_handle_turn_done(const protocol_message_t *msg)
     }
     s_session.last_error = ESP_OK;
     session_notify_update();
+    return ESP_OK;
+}
+
+static esp_err_t session_handle_turn_terminate_ack(const protocol_message_t *msg)
+{
+    if (!session_match_session(msg)) {
+        return session_send_mismatch(msg != NULL ? msg->session_id : "");
+    }
+
+    if (session_match_interrupted_turn(msg) ||
+        strcmp(msg->turn_id, s_session.active_turn_id) == 0) {
+        s_session.last_error = ESP_OK;
+    }
     return ESP_OK;
 }
 

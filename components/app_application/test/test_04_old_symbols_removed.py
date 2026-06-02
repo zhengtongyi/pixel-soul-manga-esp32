@@ -33,7 +33,7 @@ def main() -> int:
         ui_internal_h = (APP / "src" / "app_ui" / "app_ui_internal.h").read_text(encoding="utf-8")
         footer_c = (APP / "src" / "app_ui" / "app_footer_bar.c").read_text(encoding="utf-8")
         module_doc = (APP / "APP_APPLICATION_MODULE.md").read_text(encoding="utf-8")
-        ui_spec = (DOCS / "UI_SPEC.md").read_text(encoding="utf-8")
+        ui_spec = (DOCS / "UI.md").read_text(encoding="utf-8")
 
         removed_files = (
             APP / "include" / "app_page_manager.h",

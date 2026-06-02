@@ -552,7 +552,7 @@ esp_err_t app_session_controller_interrupt_output(void)
                  esp_err_to_name(publish_ret));
     }
 
-    esp_err_t ret = session_interrupt_output_local("key_click");
+    esp_err_t ret = session_terminate_turn("key_click");
     notify_app(APP_SESSION_EVENT_UPDATED);
     ESP_LOGI(TAG, "KEY output interrupt ret=%s", esp_err_to_name(ret));
     return ret == ESP_OK ? publish_ret : ret;

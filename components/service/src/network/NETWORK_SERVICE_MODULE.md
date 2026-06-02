@@ -850,5 +850,5 @@ TEST_NETWORK_SERVICE: PASS
 ```text
 1. 给 snapshot 改成拷贝式 get_snapshot(out)，避免外部持有内部指针。
 2. 给 command queue 满、重复命令、配网/连接并发切换补充更明确的状态规则。
-3. 增加 portal 提交参数长度和字符集的验收测试。
+3. 增加 portal 提交参数长度和字符集的边界测试。
 ```

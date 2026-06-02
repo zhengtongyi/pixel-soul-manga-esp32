@@ -526,7 +526,7 @@ static void handle_key_button(button_action_t action)
         }
         if (interrupt_ret != ESP_ERR_INVALID_STATE) {
             ESP_LOGW(TAG,
-                     "KEY local output interrupt failed: %s",
+                     "KEY turn terminate failed: %s",
                      esp_err_to_name(interrupt_ret));
             handle_session_updated_event();
             return;

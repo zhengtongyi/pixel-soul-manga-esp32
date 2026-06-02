@@ -1,14 +1,14 @@
 # Session 模块说明
 
-## Stop reason 补充
+## 1. 模块定位
+
+`Session` 是设备侧 AI Session owner。它负责维护云端协议里的 session / turn 上下文，并用一套业务状态描述本地会话阶段。
+
+Stop reason 当前口径：
 
 - `session_stop()` 保持默认语义：active session 下发送 `session_close(reason="client_request")`。
 - `session_stop_with_reason(reason)` 允许调用方指定 close reason，并使用同一个值作为 `trace_id`。
 - AppApplication 的 BOOT 长按主动退出调用 `session_stop_with_reason("user_exit")`。
-
-## 1. 模块定位
-
-`Session` 是设备侧 AI Session owner。它负责维护云端协议里的 session / turn 上下文，并用一套业务状态描述本地会话阶段。
 
 核心链路：
 
@@ -54,7 +54,7 @@ esp_err_t session_stop_with_reason(const char *reason);
 esp_err_t session_set_audio_publish_enabled(bool enabled);
 esp_err_t session_publish_voice_prefix(void);
 esp_err_t session_set_output_ducking(bool enabled);
-esp_err_t session_interrupt_output_local(const char *reason);
+esp_err_t session_terminate_turn(const char *reason);
 esp_err_t session_poll_output_state(void);
 session_snapshot_t session_get_snapshot(void);
 ```
@@ -118,7 +118,7 @@ turn_done:
   audio_publish_enabled=false
 ```
 
-当前设备策略：AppSessionController 在 `SPEAKING` 期间关闭 SR Voice Activity。播放期自动 VAD barge-in 不是主路径；`KEY` 单击执行本地输出打断，设备回到 `LISTENING` 后再采集下一句用户语音。
+当前设备策略：AppSessionController 在 `SPEAKING` 期间关闭 SR Voice Activity。播放期自动 VAD barge-in 不是主路径；`KEY` 单击执行 `turn_terminate`，设备本地立即停播并回到 `LISTENING` 后再采集下一句用户语音。
 
 ### ERROR
 
@@ -162,9 +162,9 @@ session_close(current session)
 
 `turn_new` 是强边界；新 turn 替换旧 turn 时清下行 PCM 和旧输出上下文，但不关闭整个 session。
 
-### Local output interrupt
+### Turn terminate
 
-`session_interrupt_output_local(reason)` 是设备侧本地输出打断接口，当前由 `KEY` 单击触发，用于停止当前本地 TTS 输出并回到 `LISTENING`。它不发送 `turn_terminate`，不发送 `session_close`，也不创建新 `turn_new`。
+`session_terminate_turn(reason)` 是设备侧 turn 终止接口，当前由 `KEY` 单击触发。它会发送 `turn_terminate` 通知云端取消当前 turn，同时立即停止当前本地 TTS 输出并回到 `LISTENING`；本地停播不等待 ACK。
 
 行为约束：
 
@@ -175,9 +175,10 @@ precondition:
   output_context_active=true
 
 effect:
+  send turn_terminate(session_id, active_turn_id, reason)
   clear local downlink PCM
   disable rx audio gate until old turn_done or next turn_new
-  remember interrupted active_turn_id
+  remember terminated active_turn_id
   output_context_active=false
   output_pending_done=false
   output_playback_active=false
@@ -186,11 +187,12 @@ effect:
   state=LISTENING
 
 late old turn:
-  output_text(interrupted turn) -> ignore
-  turn_done(interrupted turn) -> ignore
+  output_text(terminated turn) -> ignore
+  turn_done(terminated turn) -> ignore
+  turn_terminate_ack(terminated turn) -> accept/ignore without changing UI state
 ```
 
-该接口是本地 UX 控制，不是云端协议级取消。后续若接入云端协作取消，wire message 名称使用 `turn_terminate / turn_terminate_ack`。
+`turn_terminate_ack.accepted=true` 只表示云端已接收并使当前 turn 失效；`accepted=false` 不恢复本地旧输出。BOOT 长按退出整个 AI Session，仍使用 `session_stop_with_reason("user_exit")` 和 `session_close(reason="user_exit")`，不等同于 turn terminate。
 
 ## 6. 音频管道控制原则
 
@@ -217,7 +219,7 @@ LISTENING 正式输入:
 SPEAKING:
   audio_publish_enabled=false
   voice_activity_enabled=false
-  KEY 单击本地打断后回 LISTENING
+  KEY 单击发送 turn_terminate，本地立即停播后回 LISTENING
 
 close / stop / timeout / error:
   audio_publish_enabled=false
@@ -263,13 +265,13 @@ Get-ChildItem components\service\src\session\test -Filter test_*.py |
 
 - SR `voice_activity_enabled` is controlled by AppSessionController from Session snapshots.
 - It is enabled only for formal `LISTENING && voice_input_ready` input windows.
-- It is disabled during wake greeting, `THINKING`, `SPEAKING`, close/error/user exit and local output interrupt.
+- It is disabled during wake greeting, `THINKING`, `SPEAKING`, close/error/user exit and turn terminate.
 
 - `IDLE / LISTENING / THINKING / SPEAKING / ERROR` 是唯一业务状态模型。
 - `audio_publish_enabled` 是 Session 对 SR 的上行授权；不是 SR 运行态，也不是 VAD 状态。
 - `session_publish_voice_prefix()` 只用于显式补 `vad_cache/pre-roll`，调用方必须自己决定时机。
 - `streaming_enabled` 只作为兼容字段保留。
 - `wake_start` 发送成功到首个 `output_text` 前不允许上传 binary input audio。
-- `SPEAKING` 默认关闭上行和 Voice Activity；播放期打断主路径是 KEY 本地打断。
+- `SPEAKING` 默认关闭上行和 Voice Activity；播放期打断主路径是 KEY 触发 `turn_terminate`。
 - `turn_done` 不直接关闭 session，也不直接结束 SPEAKING；必须等本地播放 drained。
 - Session 不理解 stop 文本语义，不做 ASR endpoint；这些仍由云端和上层策略处理。

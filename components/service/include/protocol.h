@@ -31,6 +31,8 @@ typedef enum {
     PROTOCOL_MSG_TURN_DONE,
     PROTOCOL_MSG_SESSION_CLOSE,
     PROTOCOL_MSG_ERROR,
+    PROTOCOL_MSG_TURN_TERMINATE,
+    PROTOCOL_MSG_TURN_TERMINATE_ACK,
 } protocol_msg_type_t;
 
 typedef struct {
@@ -86,6 +88,14 @@ esp_err_t protocol_build_session_close(const char *session_id,
                                        char *out,
                                        size_t out_size,
                                        size_t *out_len);
+
+esp_err_t protocol_build_turn_terminate(const char *session_id,
+                                        const char *turn_id,
+                                        const char *trace_id,
+                                        const char *reason,
+                                        char *out,
+                                        size_t out_size,
+                                        size_t *out_len);
 
 esp_err_t protocol_build_error(const protocol_error_t *error,
                                const char *session_id,

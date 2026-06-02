@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T29: KEY local output interrupt stops local playback without a wire turn_terminate."""
+"""T29: KEY interrupt sends turn_terminate and stops local playback immediately."""
 
 from __future__ import annotations
 
@@ -64,6 +64,8 @@ def main() -> int:
                         PROTOCOL_MSG_TURN_DONE,
                         PROTOCOL_MSG_SESSION_CLOSE,
                         PROTOCOL_MSG_ERROR,
+                        PROTOCOL_MSG_TURN_TERMINATE,
+                        PROTOCOL_MSG_TURN_TERMINATE_ACK,
                     } protocol_msg_type_t;
                     typedef struct {
                         char code[PROTOCOL_CODE_MAX_LEN];
@@ -85,6 +87,7 @@ def main() -> int:
                     esp_err_t protocol_build_wake_start(const char *session_id, const char *trace_id, const char *reason, bool cold_start_warmup, char *out, size_t out_size, size_t *out_len);
                     esp_err_t protocol_build_session_close(const char *session_id, const char *trace_id, const char *reason, char *out, size_t out_size, size_t *out_len);
                     esp_err_t protocol_build_error(const protocol_error_t *error, const char *session_id, const char *turn_id, const char *trace_id, char *out, size_t out_size, size_t *out_len);
+                    esp_err_t protocol_build_turn_terminate(const char *session_id, const char *turn_id, const char *trace_id, const char *reason, char *out, size_t out_size, size_t *out_len);
                     esp_err_t protocol_parse_text(const char *json, size_t len, protocol_message_t *out, protocol_error_t *error);
                     """
                 ),
@@ -104,6 +107,7 @@ def main() -> int:
                     static int downlink_disable_calls;
                     static int downlink_enable_calls;
                     static int publish_disable_calls;
+                    static int terminate_json_calls;
                     static int update_count;
 
                     static void on_session_update(void *ctx)
@@ -151,6 +155,19 @@ def main() -> int:
                         return ESP_OK;
                     }
 
+                    esp_err_t protocol_build_turn_terminate(const char *session_id, const char *turn_id, const char *trace_id, const char *reason, char *out, size_t out_size, size_t *out_len)
+                    {
+                        int n = snprintf(out,
+                                         out_size,
+                                         "{\"type\":\"turn_terminate\",\"session_id\":\"%s\",\"turn_id\":\"%s\",\"trace_id\":\"%s\",\"reason\":\"%s\"}",
+                                         session_id,
+                                         turn_id,
+                                         trace_id,
+                                         reason);
+                        *out_len = (size_t)n;
+                        return n > 0 && (size_t)n < out_size ? ESP_OK : ESP_FAIL;
+                    }
+
                     esp_err_t protocol_parse_text(const char *json, size_t len, protocol_message_t *out, protocol_error_t *error)
                     {
                         (void)len;
@@ -177,14 +194,26 @@ def main() -> int:
                             out->type = PROTOCOL_MSG_TURN_DONE;
                             return ESP_OK;
                         }
+                        if (strstr(json, "turn_terminate_ack") != NULL) {
+                            out->type = PROTOCOL_MSG_TURN_TERMINATE_ACK;
+                            out->accepted = strstr(json, "\"accepted\":true") != NULL;
+                            snprintf(out->reason, sizeof(out->reason), "key_click");
+                            return ESP_OK;
+                        }
                         return ESP_FAIL;
                     }
 
                     esp_err_t session_test_on_send_json(const char *json, size_t len)
                     {
                         if (strstr(json, "turn_terminate") != NULL) {
-                            printf("unexpected turn_terminate json=%.*s\n", (int)len, json);
-                            return ESP_FAIL;
+                            if (strstr(json, "\"session_id\":\"sess_001\"") == NULL ||
+                                strstr(json, "\"turn_id\":\"turn_001\"") == NULL ||
+                                strstr(json, "\"reason\":\"key_click\"") == NULL) {
+                                printf("bad turn_terminate json=%.*s\n", (int)len, json);
+                                return ESP_FAIL;
+                            }
+                            terminate_json_calls++;
+                            return ESP_OK;
                         }
                         send_json_calls++;
                         return ESP_OK;
@@ -227,9 +256,10 @@ def main() -> int:
                         if (session_set_audio_publish_enabled(true) != ESP_OK) return 5;
 
                         send_json_calls = 0;
+                        terminate_json_calls = 0;
                         downlink_enable_calls = 0;
                         downlink_disable_calls = 0;
-                        if (session_interrupt_output_local("key_click") != ESP_OK) return 6;
+                        if (session_terminate_turn("key_click") != ESP_OK) return 6;
                         session_snapshot_t interrupted = session_get_snapshot();
                         if (interrupted.state != SESSION_STATE_LISTENING ||
                             interrupted.output_context_active ||
@@ -253,30 +283,42 @@ def main() -> int:
                                    publish_disable_calls);
                             return 8;
                         }
-                        if (send_json_calls != 0) {
-                            printf("local interrupt sent json calls=%d\n", send_json_calls);
+                        if (send_json_calls != 0 || terminate_json_calls != 1) {
+                            printf("json calls=%d terminate_json_calls=%d\n", send_json_calls, terminate_json_calls);
                             return 9;
+                        }
+
+                        if (session_test_feed_json("{\"type\":\"turn_terminate_ack\",\"accepted\":true}") != ESP_OK) return 10;
+                        session_snapshot_t acked = session_get_snapshot();
+                        if (acked.state != SESSION_STATE_LISTENING ||
+                            acked.output_context_active ||
+                            acked.last_error != ESP_OK) {
+                            printf("ack changed state=%d ctx=%d err=%d\n",
+                                   acked.state,
+                                   acked.output_context_active,
+                                   acked.last_error);
+                            return 11;
                         }
 
                         if (session_test_feed_json("{\"type\":\"output_text\"}") != ESP_OK) return 10;
                         session_snapshot_t late_text = session_get_snapshot();
                         if (late_text.state != SESSION_STATE_LISTENING || late_text.output_context_active) {
                             printf("late output revived state=%d ctx=%d\n", late_text.state, late_text.output_context_active);
-                            return 11;
+                            return 12;
                         }
                         if (downlink_enable_calls != 0) {
                             printf("late output re-enabled downlink=%d\n", downlink_enable_calls);
-                            return 12;
+                            return 13;
                         }
                         if (session_test_feed_json("{\"type\":\"turn_done\"}") != ESP_OK) return 13;
                         session_snapshot_t late_done = session_get_snapshot();
                         if (late_done.state != SESSION_STATE_LISTENING || late_done.last_error != ESP_OK) {
                             printf("late done changed state=%d err=%d\n", late_done.state, late_done.last_error);
-                            return 14;
+                            return 15;
                         }
                         if (downlink_enable_calls != 1) {
                             printf("downlink_enable=%d\n", downlink_enable_calls);
-                            return 15;
+                            return 16;
                         }
                         if (session_test_feed_json("{\"type\":\"output_text\"}") != ESP_OK) return 16;
                         session_snapshot_t after_done_text = session_get_snapshot();
@@ -284,11 +326,11 @@ def main() -> int:
                             printf("post-done output revived state=%d ctx=%d\n",
                                    after_done_text.state,
                                    after_done_text.output_context_active);
-                            return 17;
+                            return 18;
                         }
                         if (update_count < 4) {
                             printf("too few updates=%d\n", update_count);
-                            return 17;
+                            return 19;
                         }
                         return 0;
                     }

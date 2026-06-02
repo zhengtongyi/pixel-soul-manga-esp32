@@ -54,12 +54,12 @@ def main() -> int:
         game = function_body(core, "handle_game_button")
         interrupt = function_body(ctrl, "app_session_controller_interrupt_output")
 
-        require("esp_err_t session_interrupt_output_local(const char *reason);" in session_h,
-                "Session must expose local output interrupt API")
+        require("esp_err_t session_terminate_turn(const char *reason);" in session_h,
+                "Session must expose turn terminate API")
         require("esp_err_t app_session_controller_interrupt_output(void);" in ctrl_h,
                 "AppSessionController must expose KEY interrupt API")
-        require("session_interrupt_output_local(\"key_click\")" in interrupt,
-                "controller interrupt must tag the local interrupt as key_click")
+        require("session_terminate_turn(\"key_click\")" in interrupt,
+                "controller interrupt must terminate the active turn as key_click")
         require("set_output_ducking(false)" in interrupt,
                 "controller interrupt must restore duck/mute state")
         require("session_set_audio_publish_enabled(false)" in interrupt,
@@ -76,8 +76,8 @@ def main() -> int:
         require("BUTTON_ACTION_SINGLE_CLICK" in game and "s_app.game.merit_count++" in game,
                 "non-SPEAKING KEY single click must keep existing Game scoring path")
 
-        require("output_interrupt" not in ctrl and "turn_terminate" not in interrupt,
-                "local KEY interrupt must not send protocol-level interrupt messages")
+        require("output_interrupt" not in ctrl,
+                "KEY interrupt must use turn_terminate naming, not output_interrupt")
 
         result = "PASS"
         return 0

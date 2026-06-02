@@ -59,6 +59,14 @@ esp_err_t protocol_build_session_close(const char *session_id,
                                        size_t out_size,
                                        size_t *out_len);
 
+esp_err_t protocol_build_turn_terminate(const char *session_id,
+                                        const char *turn_id,
+                                        const char *trace_id,
+                                        const char *reason,
+                                        char *out,
+                                        size_t out_size,
+                                        size_t *out_len);
+
 esp_err_t protocol_build_error(const protocol_error_t *error,
                                const char *session_id,
                                const char *turn_id,
@@ -82,6 +90,10 @@ protocol_build_wake_start()
 protocol_build_session_close()
   -> 构建 session_close
   -> 表达当前 session 结束原因
+
+protocol_build_turn_terminate()
+  -> 构建 turn_terminate
+  -> 表达当前 turn 被设备侧主动终止，session 继续保持 active
 
 protocol_build_error()
   -> 构建 error
@@ -124,9 +136,10 @@ output_text
 turn_done
 session_close
 error
+turn_terminate_ack
 ```
 
-`session_start` 和 `wake_start` 是 Client -> Server 消息，当前固件端只构建，不作为服务端下行消息解析。
+`session_start`、`wake_start` 和 `turn_terminate` 是 Client -> Server 消息，当前固件端只构建，不作为服务端下行消息解析。
 
 ## 3. 核心结构体
 
@@ -229,6 +242,7 @@ WebSocket connect
   -> protocol_parse_text(output_text)
   -> binary output audio 进入 audio_rx_ringbuf
   -> protocol_parse_text(turn_done)
+  -> protocol_build_turn_terminate() 或继续下一 turn
   -> protocol_build_session_close() 或 protocol_parse_text(session_close)
 ```
 
@@ -271,11 +285,9 @@ src/protocol/test/test_protocol.c
 #define TEST_PROTOCOL_ENABLED 1
 ```
 
-## 9. turn_terminate 补充说明
+## 9. turn_terminate
 
-本轮设备侧 `KEY` 单击打断属于 `local output interrupt`：设备只停止本地 TTS、清空本地下行 PCM、回到 `LISTENING`，不新增 wire message，也不发送 `turn_terminate`。
-
-后续如果进入云端协作打断，协议消息名统一使用 `turn_terminate / turn_terminate_ack`。建议形态如下：
+设备侧 `KEY` 单击在 `SPEAKING` 期间会触发协议级 turn 终止。Session 会先本地停止 TTS、清空旧下行 PCM、回到 `LISTENING`，再发送 `turn_terminate` 通知云端取消当前 turn；本地 UX 不等待 ACK。
 
 ```json
 {
@@ -286,6 +298,8 @@ src/protocol/test/test_protocol.c
   "reason": "key_click"
 }
 ```
+
+云端收到后立即使该 turn 失效，并返回 `turn_terminate_ack`：
 
 ```json
 {
@@ -298,7 +312,7 @@ src/protocol/test/test_protocol.c
 }
 ```
 
-当前 `Protocol` public API 尚未提供 `protocol_build_turn_terminate()`，因为 gateway handler 尚未接入该 wire 行为。
+`turn_terminate_ack.accepted=true` 表示云端已接收并使当前 turn 失效，不表示 Agent/TTS provider 已经完全退出。`accepted=false` 表示云端没有终止该 turn，例如 `no_active_turn` 或 `turn_mismatch`；设备侧仍保持本地已停止输出的状态。
 
 运行方式与其他组件测试一致：`app_main.c` 在测试宏开启后调用 `test_run_protocol()` 并返回，不启动正常应用。
 

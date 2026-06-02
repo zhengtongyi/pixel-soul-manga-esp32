@@ -189,14 +189,14 @@ WakeNet 命中:
 SPEAKING:
   voice_activity_enabled=false by default
   TTS playback does not produce Voice Activity events by default
-  KEY single click is the primary local output interrupt path
+  KEY single click is the primary turn_terminate path
   audio_publish_enabled=false
 
 session_close / user_exit / start_failed / SR deactivate:
   关闭 audio_publish_enabled
   清 wake_latched、Voice Activity、pre-roll/vad_cache 上下文
 
-KEY local output interrupt:
+KEY turn terminate:
   audio_publish_enabled=false
   下一轮用户语音仍由 VOICE_ACTIVITY_START 决定何时显式发布 prefix 并打开上行授权
 ```
@@ -207,4 +207,4 @@ KEY local output interrupt:
 - `vad_cache/pre-roll` 通过 `sr_service_publish_voice_prefix()` 显式发布，接口只负责写缓存，不做业务状态判断。
 - 不让 Session 逐帧消费 PCM；Session 只切换授权，并在合适时机调用 prefix publish。
 - 不把 stop intent、end_session、device_action 放进 SR；SR 不理解文本语义。
-- SPEAKING 默认关闭 Voice Activity；播放期打断主路径是 KEY 本地打断。
+- SPEAKING 默认关闭 Voice Activity；播放期打断主路径是 KEY 触发 `turn_terminate`。

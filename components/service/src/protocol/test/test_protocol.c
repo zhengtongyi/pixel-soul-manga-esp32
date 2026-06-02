@@ -190,6 +190,50 @@ static bool test_session_close_builds_and_parses_reason(void)
     return true;
 }
 
+static bool test_turn_terminate_builds_and_ack_parses(void)
+{
+    char json[PROTOCOL_JSON_MAX_LEN];
+    size_t json_len = 0;
+    esp_err_t ret = protocol_build_turn_terminate("sess_001",
+                                                  "turn_002",
+                                                  "key_click_interrupt_001",
+                                                  "key_click",
+                                                  json,
+                                                  sizeof(json),
+                                                  &json_len);
+    if (ret != ESP_OK || json_len == 0) {
+        ESP_LOGE(TAG, "TURN_TERMINATE_BUILD: FAIL ret=%s", esp_err_to_name(ret));
+        return false;
+    }
+
+    cJSON *root = parse_built_json(json, json_len);
+    if (root == NULL) {
+        return false;
+    }
+    bool build_ok = expect_string(root, "type", "turn_terminate") &&
+                    expect_string(root, "session_id", "sess_001") &&
+                    expect_string(root, "turn_id", "turn_002") &&
+                    expect_string(root, "trace_id", "key_click_interrupt_001") &&
+                    expect_string(root, "reason", "key_click");
+    cJSON_Delete(root);
+    if (!build_ok) {
+        return false;
+    }
+
+    const char ack_json[] = "{\"type\":\"turn_terminate_ack\",\"session_id\":\"sess_001\",\"turn_id\":\"turn_002\","
+                            "\"trace_id\":\"key_click_interrupt_001\",\"accepted\":true,\"reason\":\"key_click\"}";
+    protocol_message_t msg;
+    protocol_error_t error;
+    ret = protocol_parse_text(ack_json, strlen(ack_json), &msg, &error);
+    if (ret != ESP_OK || msg.type != PROTOCOL_MSG_TURN_TERMINATE_ACK || !msg.accepted ||
+        strcmp(msg.session_id, "sess_001") != 0 || strcmp(msg.turn_id, "turn_002") != 0 ||
+        strcmp(msg.reason, "key_click") != 0) {
+        ESP_LOGE(TAG, "TURN_TERMINATE_ACK_PARSE: FAIL ret=%s error=%s", esp_err_to_name(ret), error.code);
+        return false;
+    }
+    return true;
+}
+
 static bool test_error_builds_and_parses_scope(void)
 {
     protocol_error_t source = {
@@ -285,6 +329,9 @@ void test_run_protocol(void)
         return;
     }
     if (!test_session_close_builds_and_parses_reason()) {
+        return;
+    }
+    if (!test_turn_terminate_builds_and_ack_parses()) {
         return;
     }
     if (!test_error_builds_and_parses_scope()) {

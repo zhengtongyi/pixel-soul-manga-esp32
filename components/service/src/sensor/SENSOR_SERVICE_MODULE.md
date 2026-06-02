@@ -732,7 +732,7 @@ TEST_SENSOR_SERVICE: PASS
 TEST_SENSOR_SERVICE: WARN not_found
 ```
 
-如果当前硬件验收要求 SHTC3 必须存在，则：
+如果当前硬件配置要求 SHTC3 必须存在，则：
 
 ```text
 NOT_FOUND 应判定为 FAIL。
@@ -755,7 +755,7 @@ NOT_FOUND 应判定为 FAIL。
 ```text
 1. 增加 SensorService smoke 测试入口。
 2. smoke 中等待若干次 update callback 或轮询 snapshot。
-3. 对 OK / NOT_FOUND 按硬件验收模式分别判定 PASS/WARN/FAIL。
+3. 对 OK / NOT_FOUND 按硬件配置策略分别判定 PASS/WARN/FAIL。
 4. 在 Home 页面继续展示 temp、humidity；Info 页面不再展示 SensorService 明细。
 ```
 

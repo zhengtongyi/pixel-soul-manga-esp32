@@ -75,7 +75,7 @@ esp_err_t session_stop_with_reason(const char *reason);
 esp_err_t session_set_audio_publish_enabled(bool enabled);
 esp_err_t session_publish_voice_prefix(void);
 esp_err_t session_set_output_ducking(bool enabled);
-esp_err_t session_interrupt_output_local(const char *reason);
+esp_err_t session_terminate_turn(const char *reason);
 esp_err_t session_poll_output_state(void);
 esp_err_t session_handle_websocket_rx(const session_ws_rx_item_t *item);
 session_snapshot_t session_get_snapshot(void);

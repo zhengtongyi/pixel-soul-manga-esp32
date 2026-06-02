@@ -35,11 +35,10 @@ components/service/src/player/test/
 | --- | --- |
 | `tts_player.h` | public API、配置和 opaque handle |
 | `tts_player.c` | 单 task PCM 播放循环、start / clear / stop / destroy |
-| `test/PLAYER_TEST_PLAN.md` | TDD 测试计划 |
 | `test/test_tts_player.c` | 设备侧测试主体 |
 | `test/test_*.py` | PC 侧串口 PASS/FAIL 脚本 |
 
-`components/test/src/test_tts_player.c` 只是 ESP-IDF test component 的最小编译适配入口。
+`components/test/src/test_tts_player.c` 只是 ESP-IDF test component 的最小编译适配入口。长期测试入口见 [docs/TESTING.md](../../../../docs/TESTING.md)。
 
 ## 3. Public API
 

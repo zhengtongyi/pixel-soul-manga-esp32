@@ -1,41 +1,32 @@
-# Pixel Soul Manga 文档导航
+# Pixel Soul Manga ESP32 文档
 
-本目录只保留面向公开阅读的项目说明、使用说明、架构说明和验收摘要。阶段性开发过程、设备接入过程和推送前整理记录已归档到 `archive/`，不作为主阅读路径。
+本目录保留面向公开阅读的最终文档。阶段性计划、测试流水、联调过程记录和临时展示稿不作为主阅读路径；长期有效的信息已经合并到下面这些文档。
 
-## 快速了解
+## 推荐阅读顺序
 
-- [项目展示说明](项目展示说明.md)：项目概览、功能概览、工程亮点和演示路径。
-- [产品 PRD](PRD.md)：产品定位、页面结构、按键和 AI Footer 需求。
-- [项目公开验收摘要](项目验收记录.md)：长期验收范围和回归入口。
+1. [快速开始](GETTING_STARTED.md)：开发环境、依赖恢复、编译、烧录和串口监视。
+2. [产品 PRD](PRD.md)：产品定位、页面结构、按键语义和 AI Footer 行为。
+3. [系统架构](ARCHITECTURE.md)：设备侧分层、启动流程、AI Session 链路和模块边界。
+4. [设备协议](PROTOCOL.md)：设备实现的 `ai-session-ws/1` WebSocket JSON + binary PCM 协议。
+5. [模块索引](MODULES.md)：各组件和 Service 模块说明文档入口。
+6. [测试说明](TESTING.md)：host/static 测试、设备侧测试、smoke 测试和推送前建议。
+7. [UI 规范](UI.md)：400x300 1bit 黑白屏、Footer、字体和页面布局规则。
+8. [硬件平台](hardware/ESP32-S3-RLCD-4.2.md)：ESP32-S3-RLCD-4.2 硬件、屏幕、音频和传感器。
 
-## 使用与运行
-
-- [环境搭建说明](环境搭建说明.md)：ESP-IDF v5.5.3 环境、依赖恢复、编译、烧录和串口监视。
-- [端云协议摘要](端云协议摘要.md)：设备侧需要理解的 WebSocket JSON + binary PCM 协议边界。
-
-## 架构与交互
-
-- [技术设计](TECHNICAL_DESIGN.md)：设备侧整体软件分层和模块职责。
-- [交互逻辑](交互逻辑.md)：页面导航、按键语义、AI Footer、多轮对话、打断和退出。
-- [UI 规范](UI_SPEC.md)：400x300 1bit 黑白屏 UI、Footer、字体和页面规则。
-
-## 硬件平台
-
-- [ESP32-S3-RLCD-4.2](hardware/ESP32-S3-RLCD-4.2.md)：硬件平台、屏幕、音频、传感器和参考资料。
-
-## 模块说明
-
-- [AppApplication 模块说明](../components/app_application/APP_APPLICATION_MODULE.md)
-- [SRService 模块说明](../components/service/src/sr/SR_SERVICE_MODULE.md)
-- [WebSocketTask 模块说明](../components/service/src/websocket/WEBSOCKET_TASK_MODULE.md)
-- [Display 模块说明](../components/display/DISPLAY_MODULE.md)
-
-## 归档资料
-
-归档资料保留开发过程和整理过程记录，默认不作为公开阅读主路径；其中阶段性状态记录可能与当前主文档不一致。
+## 目录约定
 
 ```text
-archive/device-cloud-integration/  设备接入阶段需求、设计和架构梳理
+docs/
+  README.md              文档导航
+  GETTING_STARTED.md     构建和运行
+  PRD.md                 产品需求
+  ARCHITECTURE.md        系统架构
+  PROTOCOL.md            设备协议
+  MODULES.md             模块索引
+  TESTING.md             测试说明
+  UI.md                  UI 规范
+  hardware/              硬件资料
+  ui/                    UI 视觉草图和图片资产说明
 ```
 
-云端 AI 服务已拆分到独立仓库：<https://gitee.com/zhengtongyi/pixel-soul-cloud-new>
+模块级文档放在模块目录内，便于读源码时就近查看；`MODULES.md` 提供统一索引。

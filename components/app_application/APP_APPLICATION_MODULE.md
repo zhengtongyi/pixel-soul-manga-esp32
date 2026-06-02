@@ -83,7 +83,7 @@ KEY 回到页面业务：
 
 | 场景 | 行为 |
 | --- | --- |
-| AI `SPEAKING` + KEY 单击 | 优先执行本地输出打断：停止本地 TTS、清空旧下行 PCM，Footer 回 `LISTENING...`。不发送 `turn_terminate`，不触发 Game 计分。 |
+| AI `SPEAKING` + KEY 单击 | 优先执行 turn 终止：本地立即停止 TTS、清空旧下行 PCM，发送 `turn_terminate(reason="key_click")`，Footer 回 `LISTENING...`。不触发 Game 计分。 |
 | Game + KEY 单击/长按/长按保持 | `merit_count` 加 1，最大 999，并显示 hit feedback。 |
 | Info + KEY 超长按 | 重置 Wi-Fi 凭据并进入配网。 |
 | 非 Game 普通 KEY | 保留给页面业务，当前只记录并忽略。 |
@@ -137,11 +137,12 @@ Server turn_done
 ```text
 KEY single click while AI SPEAKING
   -> app_session_controller_interrupt_output()
-  -> session_interrupt_output_local("key_click")
+  -> session_terminate_turn("key_click")
   -> stop local TTS / clear downlink
+  -> send turn_terminate(reason="key_click")
   -> Session state LISTENING
   -> Footer LISTENING...
-  -> no turn_terminate wire message
+  -> turn_terminate_ack only confirms cloud-side turn invalidation
 ```
 
 SR Voice Activity gate:

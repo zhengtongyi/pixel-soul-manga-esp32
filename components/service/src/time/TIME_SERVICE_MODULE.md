@@ -813,7 +813,7 @@ TEST_TIME_SERVICE: PASS
 TEST_TIME_SERVICE_RTC: WARN unavailable
 ```
 
-如果当前硬件验收要求 RTC 必须存在，则：
+如果当前硬件配置要求 RTC 必须存在，则：
 
 ```text
 RTC unavailable 应判定为 FAIL。
@@ -843,7 +843,7 @@ RTC unavailable 应判定为 FAIL。
 如果要进一步增强健壮性：
 
 ```text
-1. 明确 RTC 必装/选装验收模式。
+1. 明确 RTC 必装/选装策略。
 2. 如未来需要低功耗或动态关闭，再增加 stop/deinit。
 3. 如果 SNTP 重连行为在实机上不稳定，再补充更明确的 stop/start 状态管理。
 ```

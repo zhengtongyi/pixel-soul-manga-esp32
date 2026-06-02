@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
-"""T30: Local KEY interrupt docs distinguish device control from turn_terminate wire protocol."""
+"""T30: KEY interrupt docs describe turn_terminate wire protocol."""
 
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 
 
 CASE_ID = "T30_LOCAL_INTERRUPT_DOCS_STATIC"
 ROOT = pathlib.Path(__file__).resolve().parents[5]
 PROTOCOL_DOC = ROOT / "components" / "service" / "src" / "protocol" / "PROTOCOL_MODULE.md"
-SESSION_DOC = ROOT / "components" / "service" / "src" / "session" / "SESSION_MODULE_DRAFT.md"
+SESSION_DOC = ROOT / "components" / "service" / "src" / "session" / "SESSION_MODULE.md"
 APP_DOC = ROOT / "components" / "app_application" / "APP_APPLICATION_MODULE.md"
 SR_DOC = ROOT / "components" / "service" / "src" / "sr" / "SR_SERVICE_MODULE.md"
 SESSION_H = ROOT / "components" / "service" / "include" / "session.h"
@@ -24,6 +25,22 @@ WEBSOCKET_C = ROOT / "components" / "service" / "src" / "websocket" / "websocket
 def require(condition: bool, reason: str) -> None:
     if not condition:
         raise AssertionError(reason)
+
+
+def function_body(source: str, name: str) -> str:
+    match = re.search(rf"\b(?:static\s+)?esp_err_t\s+{re.escape(name)}\s*\([^)]*\)\s*\{{", source)
+    require(match is not None, f"missing function {name}")
+    start = match.end()
+    depth = 1
+    pos = start
+    while pos < len(source) and depth:
+        if source[pos] == "{":
+            depth += 1
+        elif source[pos] == "}":
+            depth -= 1
+        pos += 1
+    require(depth == 0, f"unterminated function {name}")
+    return source[start:pos - 1]
 
 
 def main() -> int:
@@ -43,37 +60,37 @@ def main() -> int:
         all_docs = "\n".join((protocol_doc, session_doc, app_doc, sr_doc))
 
         require("turn_terminate" in protocol_doc and "turn_terminate_ack" in protocol_doc,
-                "protocol doc must reserve the agreed turn_terminate naming")
+                "protocol doc must document turn_terminate naming")
         require('"type": "turn_terminate"' in protocol_doc,
                 "protocol doc must include the turn_terminate request shape")
         require('"type": "turn_terminate_ack"' in protocol_doc,
                 "protocol doc must include the turn_terminate ack shape")
-        require("local output interrupt" in protocol_doc and "不发送 `turn_terminate`" in protocol_doc,
-                "protocol doc must say current KEY interrupt is local-only")
+        require("protocol_build_turn_terminate" in protocol_doc,
+                "protocol doc must document the turn_terminate builder")
         require("output_interrupt" not in all_docs,
                 "docs must not keep the old output_interrupt name")
 
-        require("session_interrupt_output_local" in session_h,
-                "Session public API must expose local output interrupt")
-        require("session_interrupt_output_local(reason)" in session_doc,
-                "Session doc must describe the local interrupt API")
-        require("不发送 `turn_terminate`" in session_doc,
-                "Session doc must say local interrupt does not send turn_terminate")
-        require("KEY single click while AI SPEAKING" in app_doc,
-                "App doc must document KEY SPEAKING local interrupt")
-        require("KEY local output interrupt" in sr_doc and "audio_publish_enabled=false" in sr_doc,
+        require("session_terminate_turn" in session_h,
+                "Session public API must expose protocol turn terminate")
+        require("session_terminate_turn(reason)" in session_doc,
+                "Session doc must describe the turn terminate API")
+        require("发送 `turn_terminate`" in session_doc and "不等待 ACK" in session_doc,
+                "Session doc must say turn terminate sends wire message but local UX does not wait for ACK")
+        require("KEY single click while AI SPEAKING" in app_doc and "turn_terminate" in app_doc,
+                "App doc must document KEY SPEAKING protocol interrupt")
+        require("KEY turn terminate" in sr_doc and "audio_publish_enabled=false" in sr_doc,
                 "SR doc must document that KEY interrupt leaves audio publish closed")
         require("SPEAKING 默认关闭 Voice Activity" in sr_doc,
                 "SR doc must document that SPEAKING does not use automatic Voice Activity barge-in")
 
-        interrupt_api = session_c[session_c.find("esp_err_t session_interrupt_output_local"):]
-        interrupt_api = interrupt_api[: interrupt_api.find("\n}", interrupt_api.find("{")) + 2]
-        require("session_send_json" not in interrupt_api,
-                "local interrupt implementation must not send wire JSON")
-        require("turn_terminate" not in interrupt_api,
-                "local interrupt implementation must not build turn_terminate")
-        require("session_set_downlink_enabled(false)" in interrupt_api,
-                "local interrupt must close the downlink gate so late binary PCM is dropped")
+        terminate_api = function_body(session_c, "session_terminate_turn")
+        local_api = function_body(session_c, "session_interrupt_output_local")
+        require("protocol_build_turn_terminate" in terminate_api and "session_send_json" in terminate_api,
+                "turn terminate implementation must build and send wire JSON")
+        require("session_interrupt_output_local" in terminate_api,
+                "turn terminate must reuse local immediate output stop")
+        require("session_set_downlink_enabled(false)" in local_api,
+                "turn terminate must close the downlink gate so late binary PCM is dropped")
         require("session_adapter_set_downlink_enabled" in session_internal and
                 "websocket_task_set_rx_audio_enabled(s_session_ws_task, enabled)" in session_adapter,
                 "Session adapter must bridge the downlink gate to WebSocketTask")

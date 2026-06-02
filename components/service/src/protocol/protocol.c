@@ -121,6 +121,40 @@ esp_err_t protocol_build_session_close(const char *session_id,
     return ret;
 }
 
+esp_err_t protocol_build_turn_terminate(const char *session_id,
+                                        const char *turn_id,
+                                        const char *trace_id,
+                                        const char *reason,
+                                        char *out,
+                                        size_t out_size,
+                                        size_t *out_len)
+{
+    if (session_id == NULL || turn_id == NULL || reason == NULL || out == NULL || out_size == 0 || out_len == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t ret = ESP_OK;
+    if (!cJSON_AddStringToObject(root, "type", "turn_terminate") ||
+        !cJSON_AddStringToObject(root, "session_id", session_id) ||
+        !cJSON_AddStringToObject(root, "turn_id", turn_id) ||
+        !cJSON_AddStringToObject(root, "reason", reason)) {
+        ret = ESP_ERR_NO_MEM;
+    }
+    if (ret == ESP_OK && trace_id != NULL && trace_id[0] != '\0' && !cJSON_AddStringToObject(root, "trace_id", trace_id)) {
+        ret = ESP_ERR_NO_MEM;
+    }
+    if (ret == ESP_OK) {
+        ret = copy_printed_json(root, out, out_size, out_len);
+    }
+    cJSON_Delete(root);
+    return ret;
+}
+
 esp_err_t protocol_build_error(const protocol_error_t *error,
                                const char *session_id,
                                const char *turn_id,
@@ -185,7 +219,10 @@ esp_err_t protocol_parse_text(const char *json, size_t len, protocol_message_t *
     }
 
     out->type = msg_type_from_string(type->valuestring);
-    if (out->type == PROTOCOL_MSG_UNKNOWN || out->type == PROTOCOL_MSG_SESSION_START || out->type == PROTOCOL_MSG_WAKE_START) {
+    if (out->type == PROTOCOL_MSG_UNKNOWN ||
+        out->type == PROTOCOL_MSG_SESSION_START ||
+        out->type == PROTOCOL_MSG_WAKE_START ||
+        out->type == PROTOCOL_MSG_TURN_TERMINATE) {
         cJSON_Delete(root);
         fill_protocol_error(error, "unsupported_message_type", "unsupported message type", false, "connection");
         return ESP_FAIL;
@@ -346,6 +383,12 @@ static protocol_msg_type_t msg_type_from_string(const char *type)
     if (strcmp(type, "error") == 0) {
         return PROTOCOL_MSG_ERROR;
     }
+    if (strcmp(type, "turn_terminate") == 0) {
+        return PROTOCOL_MSG_TURN_TERMINATE;
+    }
+    if (strcmp(type, "turn_terminate_ack") == 0) {
+        return PROTOCOL_MSG_TURN_TERMINATE_ACK;
+    }
     return PROTOCOL_MSG_UNKNOWN;
 }
 
@@ -422,6 +465,16 @@ static esp_err_t parse_message_by_type(cJSON *root, protocol_message_t *out, pro
             !copy_json_string(root, "session_id", out->session_id, sizeof(out->session_id), false, error) ||
             !copy_json_string(root, "turn_id", out->turn_id, sizeof(out->turn_id), false, error) ||
             !copy_json_string(root, "trace_id", out->trace_id, sizeof(out->trace_id), false, error)) {
+            return ESP_FAIL;
+        }
+        return ESP_OK;
+
+    case PROTOCOL_MSG_TURN_TERMINATE_ACK:
+        if (!copy_json_string(root, "session_id", out->session_id, sizeof(out->session_id), true, error) ||
+            !copy_json_string(root, "turn_id", out->turn_id, sizeof(out->turn_id), true, error) ||
+            !copy_json_string(root, "trace_id", out->trace_id, sizeof(out->trace_id), false, error) ||
+            !read_json_bool(root, "accepted", &out->accepted, true, error) ||
+            !copy_json_string(root, "reason", out->reason, sizeof(out->reason), true, error)) {
             return ESP_FAIL;
         }
         return ESP_OK;
