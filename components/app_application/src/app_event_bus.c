@@ -90,6 +90,8 @@ const char *app_event_type_to_str(app_event_type_t type)
         return "APP_EVENT_SESSION_UPDATED";
     case APP_EVENT_SESSION_ERROR:
         return "APP_EVENT_SESSION_ERROR";
+    case APP_EVENT_GATEWAY_UPDATED:
+        return "APP_EVENT_GATEWAY_UPDATED";
 
     default:
         return "APP_EVENT_UNKNOWN";

@@ -42,7 +42,7 @@ def main() -> int:
             "app_session_controller_start",
             "app_session_controller_stop",
             "app_session_controller_is_active",
-            "app_session_controller_is_ai_active",
+            "app_session_controller_has_active_session",
             "app_session_controller_get_ai_model",
         ):
             require(token in header, f"missing controller API token: {token}")

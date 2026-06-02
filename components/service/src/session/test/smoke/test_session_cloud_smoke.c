@@ -205,7 +205,6 @@ static bool wake_guard_ready(const session_snapshot_t *snap)
            snap->state == SESSION_STATE_LISTENING &&
            snap->session_active &&
            snap->wake_sent &&
-           snap->streaming_enabled &&
            !snap->output_context_active &&
            snap->session_id[0] != '\0';
 }
@@ -260,7 +259,7 @@ static bool wait_wake_guard(session_cloud_env_t *env, const char *case_id, sessi
         }
 
         if (output_seen &&
-            snap.session_active && snap.wake_sent && snap.streaming_enabled &&
+            snap.session_active && snap.wake_sent &&
             !write_noise_chunk(env, case_id, "wake_guard")) {
             return false;
         }
@@ -607,8 +606,6 @@ static bool wait_weather_turn(session_cloud_env_t *env,
         .active = true,
         .check_wake = true,
         .wake = true,
-        .check_streaming = true,
-        .streaming = true,
         .check_output_context = true,
         .output_context = true,
         .require_session_id = true,
@@ -631,8 +628,6 @@ static bool wait_weather_turn(session_cloud_env_t *env,
         .active = true,
         .check_wake = true,
         .wake = true,
-        .check_streaming = true,
-        .streaming = true,
         .check_output_context = true,
         .output_context = true,
         .require_session_id = true,
@@ -657,8 +652,6 @@ static bool wait_weather_turn(session_cloud_env_t *env,
         .active = true,
         .check_wake = true,
         .wake = true,
-        .check_streaming = true,
-        .streaming = true,
         .check_output_context = true,
         .output_context = false,
         .require_session_id = true,
@@ -705,8 +698,6 @@ static bool wait_turn_speaking(session_cloud_env_t *env,
         .active = true,
         .check_wake = true,
         .wake = true,
-        .check_streaming = true,
-        .streaming = true,
         .check_output_context = true,
         .output_context = true,
         .require_session_id = true,
@@ -729,8 +720,6 @@ static bool wait_turn_speaking(session_cloud_env_t *env,
         .active = true,
         .check_wake = true,
         .wake = true,
-        .check_streaming = true,
-        .streaming = true,
         .check_output_context = true,
         .output_context = true,
         .require_session_id = true,
@@ -770,7 +759,7 @@ static bool wait_output_guard_still_active(session_cloud_env_t *env,
 
     for (uint32_t i = 0; i < loops; ++i) {
         session_snapshot_t snap = session_get_snapshot();
-        if (!snap.session_active || !snap.wake_sent || !snap.streaming_enabled ||
+        if (!snap.session_active || !snap.wake_sent ||
             strcmp(snap.active_turn_id, turn_id) != 0) {
             ESP_LOGE(TAG,
                      "SESSION_CLOUD_SMOKE %s FAIL reason=output_guard_state_changed label=%s state=%s turn=%s expected_turn=%s",
@@ -870,8 +859,6 @@ static bool wait_specific_turn_done(const char *case_id,
         .active = true,
         .check_wake = true,
         .wake = true,
-        .check_streaming = true,
-        .streaming = true,
         .check_output_context = true,
         .output_context = false,
         .require_session_id = true,
@@ -911,8 +898,7 @@ static bool wait_stop_done_without_output_text(const char *case_id,
         if (strcmp(snap.active_turn_id, turn_id) == 0 &&
             snap.state == SESSION_STATE_LISTENING &&
             !snap.output_context_active &&
-            snap.session_active &&
-            snap.streaming_enabled) {
+            snap.session_active) {
             ESP_LOGW(TAG,
                      "SESSION_CLOUD_SMOKE %s STOP_TURN_DONE turn=%s",
                      case_id,
@@ -1056,8 +1042,6 @@ static bool run_cloud_03_output_replacement(void)
             .active = true,
             .check_wake = true,
             .wake = true,
-            .check_streaming = true,
-            .streaming = true,
             .check_output_context = true,
             .output_context = true,
             .require_session_id = true,

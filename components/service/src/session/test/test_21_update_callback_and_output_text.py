@@ -132,6 +132,7 @@ def main() -> int:
                         }
                         if (strstr(json, "turn_new") != NULL) {
                             out->type = PROTOCOL_MSG_TURN_NEW;
+                            snprintf(out->text, sizeof(out->text), "hello from user");
                             return ESP_OK;
                         }
                         if (strstr(json, "output_text") != NULL) {
@@ -240,4 +241,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-

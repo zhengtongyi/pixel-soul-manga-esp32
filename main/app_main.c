@@ -109,6 +109,11 @@ void app_main(void)
     return;
 #endif
 
+#if TEST_SR_TTS_ECHO_UPLOAD_ENABLED
+    test_run_sr_tts_echo_upload();
+    return;
+#endif
+
 #if TEST_SR_AEC_QUALITY_SMOKE_ENABLED
     test_run_sr_aec_quality_smoke();
     return;

@@ -83,6 +83,7 @@ KEY 回到页面业务：
 
 | 场景 | 行为 |
 | --- | --- |
+| AI `SPEAKING` + KEY 单击 | 优先执行本地输出打断：停止本地 TTS、清空旧下行 PCM，Footer 回 `LISTENING...`。不发送 `turn_terminate`，不触发 Game 计分。 |
 | Game + KEY 单击/长按/长按保持 | `merit_count` 加 1，最大 999，并显示 hit feedback。 |
 | Info + KEY 超长按 | 重置 Wi-Fi 凭据并进入配网。 |
 | 非 Game 普通 KEY | 保留给页面业务，当前只记录并忽略。 |
@@ -107,8 +108,10 @@ SRService wake
   -> session_start_ack
   -> wake_start
   -> Session state LISTENING
+  -> SR streaming remains disabled until first output_text
   -> APP_EVENT_SESSION_UPDATED
   -> Footer LISTENING...
+
 ```
 
 ```text
@@ -119,6 +122,8 @@ Server turn_new
 
 Server output_text
   -> Session saves output_text
+  -> Session marks voice_input_ready
+  -> App/SR voice activity opens audio publish later
   -> Session state SPEAKING
   -> APP_EVENT_SESSION_UPDATED
   -> Footer output_text
@@ -127,6 +132,26 @@ Server turn_done
   -> Session state LISTENING
   -> APP_EVENT_SESSION_UPDATED
   -> Footer LISTENING...
+```
+
+```text
+KEY single click while AI SPEAKING
+  -> app_session_controller_interrupt_output()
+  -> session_interrupt_output_local("key_click")
+  -> stop local TTS / clear downlink
+  -> Session state LISTENING
+  -> Footer LISTENING...
+  -> no turn_terminate wire message
+```
+
+SR Voice Activity gate:
+```text
+Wake greeting / THINKING / SPEAKING:
+  -> sr_service_set_voice_activity_enabled(false)
+
+Formal LISTENING input window:
+  -> sr_service_set_voice_activity_enabled(true)
+  -> VOICE_ACTIVITY_START publishes voice prefix and opens audio publish
 ```
 
 Session 收口：
@@ -181,12 +206,14 @@ app_ai_model_t
   -> app_info_model_t
 ```
 
-Info 页 AI 文案：
+Info 页 AI 文案固定使用英文 ASCII，避免字库或编码问题：
 
 | 条件 | Info AI |
 | --- | --- |
-| 网络断开 | `Offline` |
-| 配网中或需要配网 | `Setup Wi-Fi` |
+| 网络未 ready | `Net Offline` |
+| Gateway checking | `Checking` |
+| Gateway online + AI idle | `Gateway Online` |
+| Gateway offline + AI idle | `Gateway Offline` |
 | 网络 ready + AI idle | `Ready` |
 | AI wake prompt | `Wake Prompt` |
 | AI listening | `Listening` |

@@ -43,12 +43,24 @@ typedef struct {
     app_page_t current_page;
     app_page_t rendered_default_page;
     char text_buf[FOOTER_TEXT_MAX_BYTES];
+    lv_obj_t *reply_label;
     bool default_rendered;
     bool ready;
 } footer_bar_t;
 
 static const char *TAG = "footer_bar";
 static footer_bar_t s_footer;
+
+static void footer_reset_reply_refs(void)
+{
+    s_footer.reply_label = NULL;
+}
+
+static void footer_clean_root(void)
+{
+    lv_obj_clean(s_footer.root);
+    footer_reset_reply_refs();
+}
 
 static lv_obj_t *footer_create_plain(lv_obj_t *parent)
 {
@@ -152,7 +164,7 @@ static void footer_render_actions_unlocked(const footer_action_t *actions, size_
 {
     int x = (FOOTER_BAR_W - footer_actions_width(actions, count)) / 2;
 
-    lv_obj_clean(s_footer.root);
+    footer_clean_root();
 
     for (size_t i = 0; i < count; ++i) {
         if (i > 0) {
@@ -202,7 +214,7 @@ static void footer_render_default_unlocked(void)
 
 static void footer_render_ai_text_unlocked(const char *text)
 {
-    lv_obj_clean(s_footer.root);
+    footer_clean_root();
 
     lv_obj_t *label = lv_label_create(s_footer.root);
     lv_obj_set_pos(label, 10, 10);
@@ -210,6 +222,23 @@ static void footer_render_ai_text_unlocked(const char *text)
     lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
     footer_apply_ai_text_font(label, lv_color_black());
     lv_label_set_text(label, text != NULL ? text : "");
+}
+
+static lv_obj_t *footer_create_ai_reply_label(void)
+{
+    lv_obj_t *label = lv_label_create(s_footer.root);
+    lv_obj_set_size(label, FOOTER_BAR_W - 20, 22);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
+    footer_apply_ai_text_font(label, lv_color_black());
+    return label;
+}
+
+static void footer_prepare_ai_reply_unlocked(const char *text)
+{
+    footer_clean_root();
+    s_footer.reply_label = footer_create_ai_reply_label();
+    lv_obj_set_pos(s_footer.reply_label, 10, 10);
+    lv_label_set_text(s_footer.reply_label, text != NULL ? text : "");
 }
 
 static void footer_render_default_locked(void)
@@ -316,11 +345,19 @@ static void footer_set_ai_reply_unlocked(const char *display_text)
         return;
     }
 
+    if (s_footer.mode != FOOTER_MODE_AI_TEXT_SCROLL ||
+        s_footer.reply_label == NULL) {
+        snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", text);
+        s_footer.mode = FOOTER_MODE_AI_TEXT_SCROLL;
+        s_footer.default_rendered = false;
+        footer_prepare_ai_reply_unlocked(s_footer.text_buf);
+        return;
+    }
+
     snprintf(s_footer.text_buf, sizeof(s_footer.text_buf), "%s", text);
     s_footer.mode = FOOTER_MODE_AI_TEXT_SCROLL;
     s_footer.default_rendered = false;
-
-    footer_render_ai_text_unlocked(s_footer.text_buf);
+    lv_label_set_text(s_footer.reply_label, s_footer.text_buf);
 }
 
 static void footer_set_ai_reply(const char *display_text)

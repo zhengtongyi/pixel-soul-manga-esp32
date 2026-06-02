@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T05: AppModel can project App AI state into Info AI text."""
+"""T05: AppModel projects App AI state into ASCII Info AI text."""
 
 from __future__ import annotations
 
@@ -35,6 +35,10 @@ def main() -> int:
             "APP_AI_STATE_THINKING",
             "APP_AI_STATE_SPEAKING",
             "APP_AI_STATE_ERROR",
+            "APP_AI_GATEWAY_UNKNOWN",
+            "APP_AI_GATEWAY_CHECKING",
+            "APP_AI_GATEWAY_ONLINE",
+            "APP_AI_GATEWAY_OFFLINE",
             "APP_AI_TEXT_MAX_LEN",
             "app_ai_model_t",
         ):
@@ -47,8 +51,27 @@ def main() -> int:
         require("app_model_build_from_services_with_ai(NULL, out)" in model_c,
                 "plain AppModel build must delegate to AI-aware build with NULL")
 
-        for text in ("Ready", "Wake Prompt", "Listening", "Thinking", "Speaking", "Error", "Setup Wi-Fi", "Offline"):
+        for text in (
+            "Net Offline",
+            "Ready",
+            "Wake Prompt",
+            "Listening",
+            "Thinking",
+            "Speaking",
+            "Error",
+            "Checking",
+            "Gateway Offline",
+            "Gateway Online",
+        ):
             require(text in model_c, f"missing Info AI projection text: {text}")
+
+        for text in (
+            "等待网络连接",
+            "检查AI服务",
+            "AI服务未连接",
+            "AI服务在线",
+        ):
+            require(text not in model_c, f"Info AI projection must be ASCII, found: {text}")
 
         require("info_ai_status_from_app_ai" in model_c,
                 "missing network + app AI projection helper")

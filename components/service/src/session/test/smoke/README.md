@@ -7,7 +7,8 @@ This smoke verifies the device-side Session owner without UI, BOOT, WakeNet, ASR
 - `TEST_SESSION_SCENARIO_ENABLED=1` runs `test_run_session_scenario()` directly from `app_main`.
 - The runner calls `session_start()` and connects to `tools/session_scenario_mock_server.py`.
 - The test build uses the normal Session/WebSocketTask path, while the Session adapter bypasses SRService and local TTS playback under `TEST_SESSION_SCENARIO_ENABLED`.
-- Fake PCM is written only after Session reports `wake_sent=true` and `streaming_enabled=true`.
+- Mock/scenario fake PCM is written only after Session reports `wake_sent=true` and the runner explicitly enables audio publish.
+  `streaming_enabled` remains a legacy snapshot alias for older smoke assertions.
 
 ## Run
 
@@ -64,7 +65,7 @@ Scope:
 - `TEST_SESSION_CLOUD_SMOKE_ENABLED=1` runs `test_run_session_cloud_smoke()` directly from `app_main`.
 - The runner connects to `ws://192.168.1.6:8769` by default.
 - The runner waits for `session_start_ack`, lets Session send `wake_start`, observes the wake greeting `output_text`/`SPEAKING` boundary, then drives one selected Session-only cloud scenario.
-- While waiting for the wake greeting and hard-mute guard, the runner keeps sending ambient noise converted from `audio_brownian_noise.wav`, so the uplink behaves like an open microphone instead of a silent transport.
+- While waiting for the wake greeting hard-mute guard, the runner may write ambient noise converted from `audio_brownian_noise.wav` directly to the test `audio_tx_ringbuf`; this does not depend on SR audio publish state.
 - During output guard windows, the runner sends best-effort ambient noise at a lower cadence. Temporary TX ringbuf backpressure is logged as `NOISE_TX_SKIP` and does not fail the scenario.
 - After the embedded speech sample, the runner sends a finite deterministic `QUIET_TAIL` with pseudo-random int16 samples and RMS below 15, then waits quietly for `turn_new`, so the cloud endpoint can close the utterance deterministically while avoiding an unrealistic all-zero tail.
 - Each turn must use a non-empty Server-assigned `turn_id`; `turn_done` must not close the Session.

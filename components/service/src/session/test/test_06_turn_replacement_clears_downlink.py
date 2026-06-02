@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T06: A new turn_new while SPEAKING clears downlink only and keeps streaming."""
+"""T06: A new turn_new while SPEAKING clears downlink without changing audio publish."""
 
 from __future__ import annotations
 
@@ -123,6 +123,7 @@ def main() -> int:
                             out->type = PROTOCOL_MSG_TURN_NEW;
                             snprintf(out->session_id, sizeof(out->session_id), "sess_001");
                             snprintf(out->turn_id, sizeof(out->turn_id), "turn_%03d", turn_number);
+                            snprintf(out->text, sizeof(out->text), "replacement question");
                             return ESP_OK;
                         }
                         if (strstr(json, "output_text") != NULL) {
@@ -180,7 +181,7 @@ def main() -> int:
                             printf("downlink clear calls=%d\n", downlink_clear_calls);
                             return 4;
                         }
-                        if (!snap.streaming_enabled || streaming_disabled_calls != 0) {
+                        if (snap.streaming_enabled || streaming_disabled_calls != 0) {
                             printf("bad streaming snapshot=%d disabled_calls=%d\n", snap.streaming_enabled, streaming_disabled_calls);
                             return 5;
                         }

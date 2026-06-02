@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T03: SRService gates upstream PCM with local ESP-SR VAD speech."""
+"""T03: SRService publishes PCM only after wake and Session authorization."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def read_source() -> str:
 
 
 def extract_function(source: str, name: str) -> str:
-    match = re.search(rf"static .*?\b{name}\([^)]*\)\s*\{{", source)
+    match = re.search(rf"(?:static\s+)?[\w\s\*_]+?\b{name}\([^)]*\)\s*\{{", source)
     assert match is not None, f"missing function {name}"
 
     start = match.start()
@@ -53,24 +53,34 @@ def test_afe_vad_is_enabled_with_strict_thresholds() -> None:
     assert "afe_cfg->vad_init = false;" not in source
 
 
-def test_streaming_pcm_requires_vad_speech_before_ringbuf_write() -> None:
+def test_audio_publish_requires_only_wake_and_authorization() -> None:
     source = read_source()
-    function = extract_function(source, "sr_handle_streaming_pcm_locked")
+    voice_detect = extract_function(source, "sr_detect_voice_locked")
+    audio_publish = extract_function(source, "sr_publish_audio_locked")
 
-    assert "update_levels_locked(res->data, (size_t)res->data_size);" in function
-    assert "s_sr.run_state == SR_RUN_STREAMING" in function
-    assert "res->vad_state == AFE_VAD_SPEECH" in function or "res->vad_state == VAD_SPEECH" in function
-    assert "sr_stream_write_locked(res->data, (size_t)res->data_size);" in function
+    assert "update_levels_locked(res->data, (size_t)res->data_size);" in voice_detect
+    assert "s_sr.wake_latched" in audio_publish
+    assert "s_sr.audio_publish_enabled" in audio_publish
+    assert "res->vad_state == AFE_VAD_SPEECH" in voice_detect or "res->vad_state == VAD_SPEECH" in voice_detect
+    assert "sr_stream_write_locked(res->data, (size_t)res->data_size);" in audio_publish
+    assert "sr_stream_write_locked" not in voice_detect
+    assert "voice_activity_active" not in audio_publish
+    assert "voice_post_roll" not in audio_publish
+    assert "publish_segment_active" not in audio_publish
 
-    run_state_index = function.index("s_sr.run_state == SR_RUN_STREAMING")
-    vad_index = min(
-        index
-        for marker in ("res->vad_state == AFE_VAD_SPEECH", "res->vad_state == VAD_SPEECH")
-        if (index := function.find(marker)) >= 0
-    )
-    write_index = function.index("sr_stream_write_locked(res->data, (size_t)res->data_size);")
-    assert run_state_index < write_index
-    assert vad_index < write_index
+    wake_index = audio_publish.index("s_sr.wake_latched")
+    publish_index = audio_publish.index("s_sr.audio_publish_enabled")
+    write_index = audio_publish.index("sr_stream_write_locked(res->data, (size_t)res->data_size);")
+    assert wake_index < write_index
+    assert publish_index < write_index
+
+
+def test_audio_publish_toggle_does_not_clear_pending_pcm() -> None:
+    source = read_source()
+    function = extract_function(source, "sr_service_set_audio_publish_enabled")
+
+    assert "s_sr.audio_publish_enabled = enabled;" in function
+    assert "rb_reset" not in function, "publish authorization must not drop queued user PCM"
 
 
 def main() -> int:
@@ -78,7 +88,8 @@ def main() -> int:
     reason = ""
     try:
         test_afe_vad_is_enabled_with_strict_thresholds()
-        test_streaming_pcm_requires_vad_speech_before_ringbuf_write()
+        test_audio_publish_requires_only_wake_and_authorization()
+        test_audio_publish_toggle_does_not_clear_pending_pcm()
         result = "PASS"
         return 0
     except Exception as exc:

@@ -92,6 +92,10 @@
 #define TEST_SR_WAKE_RINGBUF_ENABLED 0
 #endif
 
+#ifndef TEST_SR_TTS_ECHO_UPLOAD_ENABLED
+#define TEST_SR_TTS_ECHO_UPLOAD_ENABLED 0
+#endif
+
 #ifndef TEST_SESSION_SMOKE_ENABLED
 #define TEST_SESSION_SMOKE_ENABLED 0
 #endif
@@ -202,6 +206,10 @@ void test_run_sr_wake_smoke(void);
 
 #if TEST_SR_WAKE_RINGBUF_ENABLED
 void test_run_sr_wake_ringbuf(void);
+#endif
+
+#if TEST_SR_TTS_ECHO_UPLOAD_ENABLED
+void test_run_sr_tts_echo_upload(void);
 #endif
 
 #if TEST_SESSION_SMOKE_ENABLED

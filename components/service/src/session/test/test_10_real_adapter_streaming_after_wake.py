@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T10: Non-host Session enables streaming through adapter only after wake_start send succeeds."""
+"""T10: Non-host Session waits for voice activity before enabling audio publish."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import tempfile
 import textwrap
 
 
-CASE_ID = "T10_REAL_ADAPTER_ENABLES_STREAMING_AFTER_WAKE"
+CASE_ID = "T10_REAL_ADAPTER_WAITS_FOR_VOICE_ACTIVITY_PUBLISH"
 ROOT = pathlib.Path(__file__).resolve().parents[5]
 
 
@@ -50,7 +50,14 @@ def main() -> int:
                     #include "esp_err.h"
                     #define PROTOCOL_ID_MAX_LEN 64U
                     #define PROTOCOL_JSON_MAX_LEN 1024U
-                    typedef enum { PROTOCOL_MSG_UNKNOWN = 0, PROTOCOL_MSG_SESSION_START_ACK } protocol_msg_type_t;
+                    #define PROTOCOL_TEXT_MAX_LEN 256U
+                    typedef enum {
+                        PROTOCOL_MSG_UNKNOWN = 0,
+                        PROTOCOL_MSG_SESSION_START_ACK,
+                        PROTOCOL_MSG_TURN_NEW,
+                        PROTOCOL_MSG_OUTPUT_TEXT,
+                        PROTOCOL_MSG_TURN_DONE,
+                    } protocol_msg_type_t;
                     typedef struct { char code[40]; char message[128]; bool retryable; char scope[16]; } protocol_error_t;
                     typedef struct { protocol_msg_type_t type; bool accepted; char session_id[PROTOCOL_ID_MAX_LEN]; char turn_id[PROTOCOL_ID_MAX_LEN]; protocol_error_t error; } protocol_message_t;
                     esp_err_t protocol_build_session_start(const char *client_id, const char *trace_id, char *out, size_t out_size, size_t *out_len);
@@ -96,6 +103,24 @@ def main() -> int:
                         (void)error;
                         memset(out, 0, sizeof(*out));
                         if (strstr(json, "session_start_ack") == NULL) {
+                            if (strstr(json, "turn_new") != NULL) {
+                                out->type = PROTOCOL_MSG_TURN_NEW;
+                                snprintf(out->session_id, sizeof(out->session_id), "sess_001");
+                                snprintf(out->turn_id, sizeof(out->turn_id), "turn_001");
+                                return ESP_OK;
+                            }
+                            if (strstr(json, "output_text") != NULL) {
+                                out->type = PROTOCOL_MSG_OUTPUT_TEXT;
+                                snprintf(out->session_id, sizeof(out->session_id), "sess_001");
+                                snprintf(out->turn_id, sizeof(out->turn_id), "turn_001");
+                                return ESP_OK;
+                            }
+                            if (strstr(json, "turn_done") != NULL) {
+                                out->type = PROTOCOL_MSG_TURN_DONE;
+                                snprintf(out->session_id, sizeof(out->session_id), "sess_001");
+                                snprintf(out->turn_id, sizeof(out->turn_id), "turn_001");
+                                return ESP_OK;
+                            }
                             return ESP_FAIL;
                         }
                         out->type = PROTOCOL_MSG_SESSION_START_ACK;
@@ -114,13 +139,13 @@ def main() -> int:
                         (void)len;
                         send_count++;
                         if (stream_enable_count != 0) {
-                            printf("streaming enabled before send json=%s\n", json);
+                            printf("streaming enabled before first output_text json=%s\n", json);
                             return ESP_FAIL;
                         }
                         return ESP_OK;
                     }
 
-                    esp_err_t session_adapter_enable_streaming(bool enabled)
+                    esp_err_t session_adapter_set_audio_publish_enabled(bool enabled)
                     {
                         if (enabled) {
                             stream_enable_count++;
@@ -166,9 +191,31 @@ def main() -> int:
                             return 3;
                         }
                         session_snapshot_t snap = session_get_snapshot();
-                        if (send_count != 2 || stream_enable_count != 1 || snap.state != SESSION_STATE_LISTENING || !snap.streaming_enabled) {
+                        if (send_count != 2 || stream_enable_count != 0 || snap.state != SESSION_STATE_LISTENING || snap.streaming_enabled) {
                             printf("bad after ack send=%d stream=%d state=%d snapshot_stream=%d\n", send_count, stream_enable_count, snap.state, snap.streaming_enabled);
                             return 4;
+                        }
+                        if (session_handle_websocket_rx(&(session_ws_rx_item_t){.type = SESSION_WS_RX_JSON, .data = "{\"type\":\"turn_new\"}"}) != ESP_OK) {
+                            printf("feed turn_new failed\n");
+                            return 5;
+                        }
+                        if (session_handle_websocket_rx(&(session_ws_rx_item_t){.type = SESSION_WS_RX_JSON, .data = "{\"type\":\"output_text\"}"}) != ESP_OK) {
+                            printf("feed output_text failed\n");
+                            return 6;
+                        }
+                        snap = session_get_snapshot();
+                        if (stream_enable_count != 0 || snap.state != SESSION_STATE_SPEAKING || snap.streaming_enabled) {
+                            printf("bad after output_text stream=%d state=%d snapshot_stream=%d\n", stream_enable_count, snap.state, snap.streaming_enabled);
+                            return 7;
+                        }
+                        if (session_handle_websocket_rx(&(session_ws_rx_item_t){.type = SESSION_WS_RX_JSON, .data = "{\"type\":\"turn_done\"}"}) != ESP_OK) {
+                            printf("feed turn_done failed\n");
+                            return 8;
+                        }
+                        snap = session_get_snapshot();
+                        if (stream_enable_count != 0 || snap.state != SESSION_STATE_LISTENING || snap.streaming_enabled) {
+                            printf("bad after turn_done stream=%d state=%d snapshot_stream=%d\n", stream_enable_count, snap.state, snap.streaming_enabled);
+                            return 9;
                         }
                         return 0;
                     }

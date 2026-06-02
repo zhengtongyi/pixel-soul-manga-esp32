@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T05: SRService bridges short VAD silence with RMS EMA instead of a fixed hangover."""
+"""T05: SRService does not hide extra post-roll state in audio publish."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import re
 import sys
 
 
-CASE_ID = "T05_SR_VAD_RMS_EMA_BRIDGE_STATIC"
+CASE_ID = "T05_SR_NO_AUDIO_PUBLISH_POST_ROLL_STATIC"
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[5]
 SR_SERVICE_C = REPO_ROOT / "components" / "service" / "src" / "sr" / "sr_service.c"
 
@@ -34,46 +34,33 @@ def extract_function(source: str, name: str) -> str:
     raise AssertionError(f"unterminated function {name}")
 
 
-def test_vad_silence_bridge_uses_rms_ema_with_time_bounds() -> None:
+def test_audio_publish_has_no_internal_post_roll_gate() -> None:
     source = read_source()
-    handle_pcm = extract_function(source, "sr_handle_streaming_pcm_locked")
+    voice_detect = extract_function(source, "sr_detect_voice_locked")
+    audio_publish = extract_function(source, "sr_publish_audio_locked")
     reset_stream = extract_function(source, "sr_stream_reset_locked")
 
-    assert "#define SR_SERVICE_VAD_MIN_BRIDGE_MS 200U" in source
-    assert "#define SR_SERVICE_VAD_MAX_BRIDGE_MS 800U" in source
-    assert "#define SR_SERVICE_VAD_RMS_STOP_THRESHOLD 4U" in source
     assert "#define SR_SERVICE_VAD_RMS_ATTACK_NUM 35U" in source
     assert "#define SR_SERVICE_VAD_RMS_RELEASE_NUM 8U" in source
     assert "#define SR_SERVICE_VAD_RMS_ALPHA_DEN 100U" in source
-    assert "SR_SERVICE_VAD_UPLOAD_HANGOVER_MS" not in source
-    assert "int64_t last_vad_speech_ms;" in source
+    assert "SR_SERVICE_POST_ROLL_MS" not in source
+    assert "voice_post_roll" not in source
+    assert "int64_t last_vad_speech_ms;" not in source
     assert "uint32_t vad_rms_ema;" in source
-    assert "s_sr.last_vad_speech_ms = 0;" in reset_stream
     assert "s_sr.vad_rms_ema = 0;" in reset_stream
-    assert "now_ms = sr_now_ms();" in handle_pcm
-    assert "bool vad_speech = res->vad_state == VAD_SPEECH;" in handle_pcm
-    assert "sr_update_vad_rms_ema_locked(vad_speech);" in handle_pcm
-    assert "s_sr.last_vad_speech_ms = now_ms;" in handle_pcm
-    assert "int64_t vad_silence_ms = 0;" in handle_pcm
-    assert "vad_silence_ms = now_ms - s_sr.last_vad_speech_ms;" in handle_pcm
-    assert "bool vad_min_bridge" in handle_pcm
-    assert "SR_SERVICE_VAD_MIN_BRIDGE_MS" in handle_pcm
-    assert "bool vad_energy_bridge" in handle_pcm
-    assert "s_sr.vad_rms_ema >= SR_SERVICE_VAD_RMS_STOP_THRESHOLD" in handle_pcm
-    assert "SR_SERVICE_VAD_MAX_BRIDGE_MS" in handle_pcm
-    assert "vad_speech || vad_min_bridge || vad_energy_bridge" in handle_pcm
-    assert "sr_stream_write_locked(res->data, (size_t)res->data_size);" in handle_pcm
-
-    vad_index = handle_pcm.index("bool vad_speech = res->vad_state == VAD_SPEECH;")
-    write_index = handle_pcm.index("sr_stream_write_locked(res->data, (size_t)res->data_size);")
-    assert vad_index < write_index
+    assert "voice.vad_speech = res->vad_state == VAD_SPEECH;" in voice_detect
+    assert "sr_update_vad_rms_ema_locked(voice.vad_speech);" in voice_detect
+    assert "SR_SERVICE_VAD_MAX_BRIDGE_MS" not in source
+    assert "sr_stream_write_locked(res->data, (size_t)res->data_size);" in audio_publish
+    assert "sr_stream_write_locked" not in voice_detect
+    assert "voice_activity_active" not in audio_publish
 
 
 def main() -> int:
     result = "FAIL"
     reason = ""
     try:
-        test_vad_silence_bridge_uses_rms_ema_with_time_bounds()
+        test_audio_publish_has_no_internal_post_roll_gate()
         result = "PASS"
         return 0
     except Exception as exc:

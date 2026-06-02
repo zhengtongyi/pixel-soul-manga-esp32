@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T06: SRService sends ESP-SR vad_cache when a new VAD speech segment starts."""
+"""T06: SRService exposes explicit vad_cache/pre-roll publishing."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ def read_source() -> str:
 
 
 def extract_function(source: str, name: str) -> str:
-    match = re.search(rf"static .*?\b{name}\([^)]*\)\s*\{{", source)
+    match = re.search(rf"(?:static\s+)?[\w\s\*_]+?\b{name}\([^)]*\)\s*\{{", source)
     assert match is not None, f"missing function {name}"
 
     start = match.start()
@@ -34,31 +34,35 @@ def extract_function(source: str, name: str) -> str:
     raise AssertionError(f"unterminated function {name}")
 
 
-def test_vad_cache_is_sent_once_when_upload_segment_starts() -> None:
+def test_vad_cache_and_preroll_are_internal_to_sr() -> None:
     source = read_source()
-    handle_pcm = extract_function(source, "sr_handle_streaming_pcm_locked")
+    voice_detect = extract_function(source, "sr_detect_voice_locked")
+    audio_publish = extract_function(source, "sr_publish_audio_locked")
+    publish_prefix = extract_function(source, "sr_service_publish_voice_prefix")
     reset_stream = extract_function(source, "sr_stream_reset_locked")
 
-    assert "bool vad_upload_active;" in source
-    assert "s_sr.vad_upload_active = false;" in reset_stream
-    assert "bool vad_start = vad_speech && !s_sr.vad_upload_active;" in handle_pcm
-    assert "res->vad_cache != NULL" in handle_pcm
-    assert "res->vad_cache_size > 0" in handle_pcm
-    assert "sr_stream_write_locked(res->vad_cache, (size_t)res->vad_cache_size);" in handle_pcm
-    assert "s_sr.vad_upload_active = vad_should_upload;" in handle_pcm
-
-    start_index = handle_pcm.index("bool vad_start = vad_speech && !s_sr.vad_upload_active;")
-    cache_index = handle_pcm.index("sr_stream_write_locked(res->vad_cache, (size_t)res->vad_cache_size);")
-    data_index = handle_pcm.index("sr_stream_write_locked(res->data, (size_t)res->data_size);")
-    active_index = handle_pcm.index("s_sr.vad_upload_active = vad_should_upload;")
-    assert start_index < cache_index < data_index < active_index
+    assert "#define SR_SERVICE_PRE_ROLL_MS 200U" in source
+    assert "#define SR_SERVICE_PRE_ROLL_BYTES" in source
+    assert "pre_roll_buf" in source
+    assert "pending_vad_cache" in source
+    assert "sr_pre_roll_append_locked" in audio_publish
+    assert "sr_publish_prefix_locked" not in audio_publish
+    assert "sr_publish_prefix_locked();" in publish_prefix
+    assert "s_sr.wake_latched" not in publish_prefix
+    assert "s_sr.audio_publish_enabled" not in publish_prefix
+    assert "res->vad_cache != NULL" in voice_detect
+    assert "res->vad_cache_size > 0" in voice_detect
+    assert "sr_pending_vad_cache_store_locked" in voice_detect
+    assert "sr_stream_write_locked" not in voice_detect
+    assert "s_sr.pre_roll_len = 0;" in reset_stream
+    assert "s_sr.pending_vad_cache_len = 0;" in reset_stream
 
 
 def main() -> int:
     result = "FAIL"
     reason = ""
     try:
-        test_vad_cache_is_sent_once_when_upload_segment_starts()
+        test_vad_cache_and_preroll_are_internal_to_sr()
         result = "PASS"
         return 0
     except Exception as exc:

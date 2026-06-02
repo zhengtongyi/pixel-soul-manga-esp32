@@ -19,7 +19,7 @@
 ## Host/Contract Slices
 
 1. `test_01_initial_state.py`：公开接口存在，初始 snapshot 为 `IDLE`，状态模型包含 `IDLE/LISTENING/THINKING/SPEAKING/ERROR`。
-2. `test_02_start_to_listening.py`：`session_start()` 发送 `session_start`，收到 `session_start_ack` 后发送 `wake_start` 并进入 `LISTENING`。
+2. `test_02_start_to_listening.py`：`session_start()` 发送 `session_start`，收到 `session_start_ack` 后发送 `wake_start` 并进入 `LISTENING`，但首个 `output_text` 前不打开 SR streaming。
 3. `test_03_wake_start_before_streaming.py`：`wake_start` 成功发送前不打开 streaming。
 4. `test_04_turn_new_to_thinking.py`：当前 session 的 `turn_new.data.text` 进入 `THINKING`。
 5. `test_05_output_text_to_speaking.py`：当前 turn 的 `output_text` 进入 `SPEAKING`。
@@ -27,8 +27,8 @@
 7. `test_07_timeout_closes_pipeline.py`：`WEBSOCKET_RX_IDLE_TIMEOUT` 发送 `session_close(server_message_timeout)` 并收口管道。
 8. `test_08_mismatch_and_server_busy.py`：`session_id_mismatch` 不关闭当前 session；`server_busy` 保持 active。
 9. `test_09_real_adapter_start_sends_json.py`：非 host `session_start()` 通过真实 adapter 发送 `session_start`。
-10. `test_10_real_adapter_streaming_after_wake.py`：非 host adapter 在 `wake_start` 成功发送后才打开 SR streaming。
-11. `test_11_real_adapters_registered.py`：真实 adapter 源文件进入 CMake，并连接 WebSocketTask / SRService API。
+10. `test_10_real_adapter_streaming_after_wake.py`：非 host adapter 在本地播放 drained 后保持 audio publish 关闭，等待 SR voice activity 再打开。
+11. `test_11_real_adapters_registered.py`：真实 adapter 源文件进入 CMake，并连接 WebSocketTask / SRService audio publish 和 voice prefix API。
 12. `test_12_real_adapter_starts_transport_before_json.py`：非 host `session_start()` 先启动 transport，再发送 `session_start` JSON。
 13. `test_13_rx_queue_poll_registered.py`：adapter 轮询 WebSocket rx queue，并映射 JSON / closed / error / timeout 事件。
 14. `test_14_websocket_close_error_cleanup.py`：WebSocket closed/error 事件触发本地 pipeline 收口。
@@ -37,6 +37,7 @@
 17. `test_17_session_worker_polls_rx.py`：ESP-IDF 路径创建 Session worker，轮询 WebSocket rx queue 并交给 Session 状态机处理。
 18. `test_18_turn_done_returns_to_listening.py`：当前 turn 的 `turn_done` 清 output context，并保持 streaming 回到 `LISTENING`。
 19. `test_19_session_scenario_smoke_layout.py`：固定 Session-only smoke runner、mock server、宏和入口布局。
+20. `test_26_json_dispatch_readability_static.py`：`session_handle_json()` 保持 parse + switch 的主流程，每个协议消息由独立 handler 处理。
 
 ## Session-only Smoke
 

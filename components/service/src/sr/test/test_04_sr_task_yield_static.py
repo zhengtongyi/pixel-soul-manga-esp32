@@ -39,7 +39,7 @@ def test_sr_tasks_have_explicit_yield_points() -> None:
     feed_task = extract_function(source, "sr_feed_task")
     detect_task = extract_function(source, "sr_detect_task")
 
-    assert "#define SR_SERVICE_TASK_YIELD_MS" in source
+    assert "#define SR_SERVICE_TASK_YIELD_MS           10U" in source
     assert "vTaskDelay(pdMS_TO_TICKS(SR_SERVICE_TASK_YIELD_MS));" in feed_task
     assert "vTaskDelay(pdMS_TO_TICKS(SR_SERVICE_TASK_YIELD_MS));" in detect_task
 

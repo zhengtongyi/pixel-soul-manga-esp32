@@ -20,6 +20,7 @@ typedef enum {
     APP_EVENT_SR_WAKE_WORD,
     APP_EVENT_SESSION_UPDATED,
     APP_EVENT_SESSION_ERROR,
+    APP_EVENT_GATEWAY_UPDATED,
 } app_event_type_t;
 
 typedef struct {

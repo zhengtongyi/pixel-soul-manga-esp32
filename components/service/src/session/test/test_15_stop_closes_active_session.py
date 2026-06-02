@@ -43,7 +43,13 @@ def main() -> int:
                 #include "esp_err.h"
                 #define PROTOCOL_ID_MAX_LEN 64U
                 #define PROTOCOL_JSON_MAX_LEN 1024U
-                typedef enum { PROTOCOL_MSG_UNKNOWN = 0, PROTOCOL_MSG_SESSION_START_ACK } protocol_msg_type_t;
+                #define PROTOCOL_TEXT_MAX_LEN 256U
+                typedef enum {
+                    PROTOCOL_MSG_UNKNOWN = 0,
+                    PROTOCOL_MSG_SESSION_START_ACK,
+                    PROTOCOL_MSG_TURN_NEW,
+                    PROTOCOL_MSG_OUTPUT_TEXT,
+                } protocol_msg_type_t;
                 typedef struct { char code[40]; char message[128]; bool retryable; char scope[16]; } protocol_error_t;
                 typedef struct { protocol_msg_type_t type; bool accepted; char session_id[PROTOCOL_ID_MAX_LEN]; char turn_id[PROTOCOL_ID_MAX_LEN]; protocol_error_t error; } protocol_message_t;
                 esp_err_t protocol_build_session_start(const char *client_id, const char *trace_id, char *out, size_t out_size, size_t *out_len);
@@ -86,11 +92,22 @@ def main() -> int:
                 {
                     (void)len; (void)error;
                     memset(out, 0, sizeof(*out));
-                    if (strstr(json, "session_start_ack") == NULL) return ESP_FAIL;
-                    out->type = PROTOCOL_MSG_SESSION_START_ACK;
-                    out->accepted = true;
                     snprintf(out->session_id, sizeof(out->session_id), "sess_001");
-                    return ESP_OK;
+                    snprintf(out->turn_id, sizeof(out->turn_id), "turn_001");
+                    if (strstr(json, "session_start_ack") != NULL) {
+                        out->type = PROTOCOL_MSG_SESSION_START_ACK;
+                        out->accepted = true;
+                        return ESP_OK;
+                    }
+                    if (strstr(json, "turn_new") != NULL) {
+                        out->type = PROTOCOL_MSG_TURN_NEW;
+                        return ESP_OK;
+                    }
+                    if (strstr(json, "output_text") != NULL) {
+                        out->type = PROTOCOL_MSG_OUTPUT_TEXT;
+                        return ESP_OK;
+                    }
+                    return ESP_FAIL;
                 }
                 esp_err_t session_test_on_send_json(const char *json, size_t len)
                 {
@@ -108,7 +125,11 @@ def main() -> int:
                 {
                     session_test_reset();
                     session_config_t config = {.client_id = "client_001", .websocket_uri = "ws://127.0.0.1:8765/ws"};
-                    if (session_start(&config) != ESP_OK || session_test_feed_json("{\"type\":\"session_start_ack\"}") != ESP_OK) return 1;
+                    if (session_start(&config) != ESP_OK ||
+                        session_test_feed_json("{\"type\":\"session_start_ack\"}") != ESP_OK ||
+                        session_test_feed_json("{\"type\":\"turn_new\"}") != ESP_OK ||
+                        session_test_feed_json("{\"type\":\"output_text\"}") != ESP_OK) return 1;
+                    if (session_set_audio_publish_enabled(true) != ESP_OK) return 5;
                     if (session_stop() != ESP_OK) return 2;
                     session_snapshot_t snap = session_get_snapshot();
                     if (snap.state != SESSION_STATE_IDLE || snap.session_active || snap.streaming_enabled) {

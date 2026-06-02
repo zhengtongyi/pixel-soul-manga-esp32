@@ -43,6 +43,7 @@ def main() -> int:
                 #include "esp_err.h"
                 #define PROTOCOL_ID_MAX_LEN 64U
                 #define PROTOCOL_JSON_MAX_LEN 1024U
+                #define PROTOCOL_TEXT_MAX_LEN 256U
                 typedef enum { PROTOCOL_MSG_UNKNOWN = 0, PROTOCOL_MSG_SESSION_START_ACK } protocol_msg_type_t;
                 typedef struct { char code[40]; char message[128]; bool retryable; char scope[16]; } protocol_error_t;
                 typedef struct { protocol_msg_type_t type; bool accepted; char session_id[PROTOCOL_ID_MAX_LEN]; char turn_id[PROTOCOL_ID_MAX_LEN]; protocol_error_t error; } protocol_message_t;
@@ -93,7 +94,7 @@ def main() -> int:
                     session_ws_rx_item_t closed = {.type = SESSION_WS_RX_CLOSED};
                     if (session_handle_websocket_rx(&closed) != ESP_OK) return 2;
                     session_snapshot_t snap = session_get_snapshot();
-                    if (snap.state != SESSION_STATE_IDLE || snap.session_active || snap.streaming_enabled || streaming_disable_count != 1) {
+                    if (snap.state != SESSION_STATE_IDLE || snap.session_active || snap.streaming_enabled || streaming_disable_count != 0) {
                         printf("bad closed cleanup state=%d active=%d streaming=%d disable=%d\n", snap.state, snap.session_active, snap.streaming_enabled, streaming_disable_count);
                         return 3;
                     }
@@ -101,7 +102,7 @@ def main() -> int:
                     session_ws_rx_item_t error = {.type = SESSION_WS_RX_ERROR, .error = ESP_FAIL};
                     if (session_handle_websocket_rx(&error) != ESP_OK) return 5;
                     snap = session_get_snapshot();
-                    if (snap.state != SESSION_STATE_IDLE || snap.session_active || snap.streaming_enabled || streaming_disable_count != 2) {
+                    if (snap.state != SESSION_STATE_IDLE || snap.session_active || snap.streaming_enabled || streaming_disable_count != 0) {
                         printf("bad error cleanup state=%d active=%d streaming=%d disable=%d\n", snap.state, snap.session_active, snap.streaming_enabled, streaming_disable_count);
                         return 6;
                     }

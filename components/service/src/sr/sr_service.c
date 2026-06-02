@@ -22,7 +22,7 @@
 #define SR_SERVICE_FEED_TASK_STACK_BYTES   4096U
 #define SR_SERVICE_DETECT_TASK_STACK_BYTES 4096U
 #define SR_SERVICE_TASK_PRIORITY           5U
-#define SR_SERVICE_TASK_YIELD_MS           5U
+#define SR_SERVICE_TASK_YIELD_MS           10U
 #define SR_SERVICE_READ_TIMEOUT_MS         100U
 #define SR_SERVICE_FETCH_TIMEOUT_MS        2000U
 #ifndef SR_SERVICE_MIC_GAIN_DB
@@ -49,9 +49,12 @@
 #define SR_SERVICE_VAD_MODE_NAME SR_SERVICE_STRINGIFY(SR_SERVICE_VAD_MODE)
 #define SR_SERVICE_VAD_MIN_SPEECH_MS 100
 #define SR_SERVICE_VAD_MIN_NOISE_MS 800
-#define SR_SERVICE_VAD_MIN_BRIDGE_MS 200U
-#define SR_SERVICE_VAD_MAX_BRIDGE_MS 800U
-#define SR_SERVICE_VAD_RMS_STOP_THRESHOLD 4U
+#define SR_SERVICE_PRE_ROLL_MS 200U
+#define SR_SERVICE_PCM_BYTES_PER_MS 32U
+#define SR_SERVICE_PRE_ROLL_BYTES (SR_SERVICE_PRE_ROLL_MS * SR_SERVICE_PCM_BYTES_PER_MS)
+#define SR_SERVICE_VOICE_RMS_THRESHOLD 4U
+#define SR_SERVICE_VOICE_START_MS 0U
+#define SR_SERVICE_VOICE_END_MS 800U
 #define SR_SERVICE_VAD_RMS_ATTACK_NUM 35U
 #define SR_SERVICE_VAD_RMS_RELEASE_NUM 8U
 #define SR_SERVICE_VAD_RMS_ALPHA_DEN 100U
@@ -69,8 +72,7 @@ static float s_sr_mic_gain_db = SR_SERVICE_MIC_GAIN_DB;
 typedef enum {
     SR_RUN_STOPPED = 0,
     SR_RUN_PAUSED,
-    SR_RUN_LISTENING,
-    SR_RUN_STREAMING,
+    SR_RUN_RUNNING,
     SR_RUN_ERROR,
 } sr_run_state_t;
 
@@ -100,12 +102,16 @@ typedef struct {
 
     int64_t last_tdm_log_ms;
     int64_t last_afe_log_ms;
-    int64_t last_vad_speech_ms;
     int64_t last_vad_gate_log_ms;
     uint32_t vad_rms_ema;
-    bool vad_upload_active;
+    bool wake_latched;
+    bool voice_activity_enabled;
+    bool audio_publish_enabled;
+    bool voice_activity_active;
+    int64_t voice_candidate_ms;
+    int64_t voice_last_ms;
     sr_run_state_t run_state;
-    bool reset_afe_on_next_listen;
+    bool reset_afe_pending;
     audio_input_token_t input_token;
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
@@ -116,9 +122,25 @@ typedef struct {
     TaskHandle_t detect_task;
     int16_t *feed_buf;
     size_t feed_bytes;
+    uint8_t *pre_roll_buf;
+    size_t pre_roll_len;
+    uint8_t *pending_vad_cache;
+    size_t pending_vad_cache_len;
     volatile bool stop_requested;
 #endif
 } sr_service_ctx_t;
+
+typedef struct {
+    bool wake;
+    bool voice_start;
+    bool voice_end;
+} sr_detect_events_t;
+
+typedef struct {
+    sr_detect_events_t events;
+    bool data_valid;
+    bool vad_speech;
+} sr_voice_result_t;
 
 static sr_service_ctx_t s_sr;
 
@@ -126,16 +148,23 @@ static int64_t sr_now_ms(void);
 static void sr_lock(void);
 static void sr_unlock(void);
 static void sr_enter_paused_locked(void);
-static void sr_enter_listening_locked(void);
-static void sr_enter_streaming_locked(void);
+static void sr_enter_running_locked(void);
 static bool sr_record_wake_locked(int64_t now_ms);
+static void sr_reset_wake_locked(void);
+static void sr_reset_voice_locked(void);
 static void sr_enter_error_locked(esp_err_t error);
 static sr_service_snapshot_t sr_snapshot_build_locked(void);
 #ifdef SR_SERVICE_ESP_SR_ENABLED
 static bool sr_handle_wakeup_locked(const afe_fetch_result_t *res);
-static void sr_handle_streaming_pcm_locked(const afe_fetch_result_t *res);
+static sr_detect_events_t sr_detect_locked(const afe_fetch_result_t *res);
+static sr_voice_result_t sr_detect_voice_locked(const afe_fetch_result_t *res);
+static void sr_publish_audio_locked(const afe_fetch_result_t *res, const sr_voice_result_t *voice);
 static void sr_update_vad_rms_ema_locked(bool vad_speech);
-static void sr_log_vad_gate_locked(bool vad_speech, bool upload, int64_t bridge_ms);
+static void sr_pending_vad_cache_store_locked(const afe_fetch_result_t *res);
+static void sr_pre_roll_append_locked(const void *pcm, size_t bytes);
+static void sr_publish_prefix_locked(void);
+static void sr_emit_detect_events(const sr_detect_events_t *events);
+static void sr_log_vad_gate_locked(bool vad_speech, bool upload);
 #endif
 static void sr_stream_reset_locked(void);
 static void sr_stream_write_locked(const void *pcm, size_t bytes);
@@ -144,11 +173,11 @@ static void emit_event(sr_service_event_t event);
 static void free_buffers(void);
 static void copy_text_config(sr_service_config_t *dst, const sr_service_config_t *src);
 static esp_err_t alloc_buffers_locked(void);
-static esp_err_t start_audio_input_if_needed_locked(void);
-static void stop_audio_input_if_needed(void);
+static esp_err_t sr_start_input_locked(void);
+static void sr_stop_input(void);
 static void update_levels_locked(const void *pcm, size_t bytes);
-static void log_tdm_trace_if_needed(const void *pcm, size_t bytes);
-static void log_afe_trace_if_needed(const void *pcm, size_t bytes);
+static void sr_log_tdm_trace(const void *pcm, size_t bytes);
+static void sr_log_afe_trace(const void *pcm, size_t bytes);
 static esp_err_t sr_backend_init_locked(void);
 static void sr_backend_deinit_locked(void);
 static esp_err_t sr_backend_start_tasks_locked(void);
@@ -211,7 +240,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     s_sr.rms = 0;
     s_sr.peak = 0;
     if (resolved.start_active) {
-        sr_enter_listening_locked();
+        sr_enter_running_locked();
     } else {
         sr_enter_paused_locked();
     }
@@ -222,7 +251,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
         emit_event(SR_SERVICE_EVENT_ERROR);
         return ret;
     }
-    ret = start_audio_input_if_needed_locked();
+    ret = sr_start_input_locked();
     if (ret != ESP_OK) {
         sr_enter_error_locked(ret);
         free_buffers();
@@ -234,7 +263,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     if (ret != ESP_OK) {
         sr_enter_error_locked(ret);
         sr_backend_deinit_locked();
-        stop_audio_input_if_needed();
+        sr_stop_input();
         free_buffers();
         sr_unlock();
         emit_event(SR_SERVICE_EVENT_ERROR);
@@ -248,7 +277,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
         sr_backend_wait_stopped();
         sr_lock();
         sr_backend_deinit_locked();
-        stop_audio_input_if_needed();
+        sr_stop_input();
         free_buffers();
         sr_unlock();
         emit_event(SR_SERVICE_EVENT_ERROR);
@@ -256,7 +285,7 @@ esp_err_t sr_service_start(const sr_service_config_t *config,
     }
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
-    if (s_sr.run_state == SR_RUN_LISTENING || s_sr.run_state == SR_RUN_STREAMING) {
+    if (s_sr.run_state == SR_RUN_RUNNING) {
         sr_notify_tasks();
     }
 #endif
@@ -283,7 +312,7 @@ esp_err_t sr_service_stop(void)
 
     sr_lock();
     sr_backend_deinit_locked();
-    stop_audio_input_if_needed();
+    sr_stop_input();
     free_buffers();
     s_sr.last_error = ESP_OK;
     s_sr.last_wake_ms = 0;
@@ -305,7 +334,7 @@ esp_err_t sr_service_set_active(bool active)
     }
 
     if (active) {
-        sr_enter_listening_locked();
+        sr_enter_running_locked();
     } else {
         sr_enter_paused_locked();
     }
@@ -317,26 +346,85 @@ esp_err_t sr_service_set_active(bool active)
     return ESP_OK;
 }
 
-esp_err_t sr_service_set_streaming(bool enabled)
+esp_err_t sr_service_set_audio_publish_enabled(bool enabled)
 {
     sr_lock();
     if (s_sr.run_state == SR_RUN_STOPPED ||
-        s_sr.run_state == SR_RUN_PAUSED ||
         s_sr.run_state == SR_RUN_ERROR) {
         sr_unlock();
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (enabled && s_sr.run_state == SR_RUN_LISTENING) {
-        sr_enter_streaming_locked();
-    } else if (!enabled && s_sr.run_state == SR_RUN_STREAMING) {
-        sr_enter_listening_locked();
+    if (s_sr.audio_publish_enabled != enabled) {
+        s_sr.audio_publish_enabled = enabled;
+        s_sr.ringbuf_dropped_bytes = 0;
+        s_sr.last_tx_audio_log_ms = 0;
+        s_sr.tx_audio_bytes = 0;
+        s_sr.tx_audio_last_log_bytes = 0;
+        s_sr.tx_audio_frames = 0;
     }
     sr_unlock();
 
 #ifdef SR_SERVICE_ESP_SR_ENABLED
     sr_notify_tasks();
 #endif
+    return ESP_OK;
+}
+
+esp_err_t sr_service_set_voice_activity_enabled(bool enabled)
+{
+    sr_lock();
+    if (s_sr.run_state == SR_RUN_STOPPED ||
+        s_sr.run_state == SR_RUN_ERROR) {
+        sr_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (s_sr.voice_activity_enabled != enabled) {
+        s_sr.voice_activity_enabled = enabled;
+        if (!enabled) {
+            s_sr.audio_publish_enabled = false;
+            sr_reset_voice_locked();
+        }
+        s_sr.last_vad_gate_log_ms = 0;
+        s_sr.vad_rms_ema = 0;
+        s_sr.pending_vad_cache_len = 0;
+    }
+    sr_unlock();
+
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+    sr_notify_tasks();
+#endif
+    return ESP_OK;
+}
+
+esp_err_t sr_service_publish_voice_prefix(void)
+{
+#ifdef SR_SERVICE_ESP_SR_ENABLED
+    sr_lock();
+    if (s_sr.run_state == SR_RUN_STOPPED ||
+        s_sr.run_state == SR_RUN_ERROR) {
+        sr_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    sr_publish_prefix_locked();
+    sr_unlock();
+    return ESP_OK;
+#else
+    return ESP_OK;
+#endif
+}
+
+esp_err_t sr_service_reset_wake(void)
+{
+    sr_lock();
+    if (s_sr.run_state == SR_RUN_STOPPED ||
+        s_sr.run_state == SR_RUN_ERROR) {
+        sr_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    sr_reset_wake_locked();
+    sr_unlock();
     return ESP_OK;
 }
 
@@ -350,13 +438,15 @@ sr_service_snapshot_t sr_service_get_snapshot(void)
     return snap;
 }
 
+#if defined(SR_SERVICE_HOST_TEST) || TEST_SR_TTS_ECHO_UPLOAD_ENABLED || TEST_WS1_SMOKE_ENABLED || TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED
 #ifdef SR_SERVICE_HOST_TEST
 void sr_service_test_reset(void)
 {
-    stop_audio_input_if_needed();
+    sr_stop_input();
     free_buffers();
     memset(&s_sr, 0, sizeof(s_sr));
 }
+#endif
 
 esp_err_t sr_service_test_feed_wake(void)
 {
@@ -385,26 +475,20 @@ void sr_service_test_set_mic_gain_db(float gain_db)
 static void sr_enter_paused_locked(void)
 {
     s_sr.run_state = SR_RUN_PAUSED;
-    sr_stream_reset_locked();
+    sr_reset_wake_locked();
 }
 
-static void sr_enter_listening_locked(void)
+static void sr_enter_running_locked(void)
 {
-    s_sr.run_state = SR_RUN_LISTENING;
-    s_sr.reset_afe_on_next_listen = true;
-    sr_stream_reset_locked();
-}
-
-static void sr_enter_streaming_locked(void)
-{
-    s_sr.run_state = SR_RUN_STREAMING;
+    s_sr.run_state = SR_RUN_RUNNING;
+    s_sr.reset_afe_pending = true;
     s_sr.last_error = ESP_OK;
-    sr_stream_reset_locked();
+    sr_reset_wake_locked();
 }
 
 static bool sr_record_wake_locked(int64_t now_ms)
 {
-    if (s_sr.run_state != SR_RUN_LISTENING || !s_sr.config.enable_wake_word) {
+    if (s_sr.run_state != SR_RUN_RUNNING || !s_sr.config.enable_wake_word || s_sr.wake_latched) {
         return false;
     }
     if (s_sr.last_wake_ms > 0 &&
@@ -414,7 +498,28 @@ static bool sr_record_wake_locked(int64_t now_ms)
 
     s_sr.last_wake_ms = now_ms;
     s_sr.last_error = ESP_OK;
+    s_sr.wake_latched = true;
     return true;
+}
+
+static void sr_reset_wake_locked(void)
+{
+    s_sr.wake_latched = false;
+    s_sr.voice_activity_enabled = false;
+    s_sr.audio_publish_enabled = false;
+    s_sr.last_vad_gate_log_ms = 0;
+    s_sr.vad_rms_ema = 0;
+    s_sr.pre_roll_len = 0;
+    s_sr.pending_vad_cache_len = 0;
+    sr_reset_voice_locked();
+    sr_stream_reset_locked();
+}
+
+static void sr_reset_voice_locked(void)
+{
+    s_sr.voice_activity_active = false;
+    s_sr.voice_candidate_ms = 0;
+    s_sr.voice_last_ms = 0;
 }
 
 static void sr_enter_error_locked(esp_err_t error)
@@ -430,10 +535,8 @@ static sr_service_state_t sr_snapshot_state_from_run_state(sr_run_state_t state)
         return SR_SERVICE_STATE_DISABLED;
     case SR_RUN_PAUSED:
         return SR_SERVICE_STATE_PAUSED;
-    case SR_RUN_LISTENING:
-        return SR_SERVICE_STATE_LISTENING;
-    case SR_RUN_STREAMING:
-        return SR_SERVICE_STATE_WAKE_DETECTED;
+    case SR_RUN_RUNNING:
+        return SR_SERVICE_STATE_RUNNING;
     case SR_RUN_ERROR:
         return SR_SERVICE_STATE_ERROR;
     default:
@@ -445,8 +548,12 @@ static sr_service_snapshot_t sr_snapshot_build_locked(void)
 {
     return (sr_service_snapshot_t){
         .state = sr_snapshot_state_from_run_state(s_sr.run_state),
-        .wake_ready = s_sr.config.enable_wake_word && s_sr.run_state != SR_RUN_STOPPED,
-        .active = (s_sr.run_state == SR_RUN_LISTENING || s_sr.run_state == SR_RUN_STREAMING),
+        .wake_ready = s_sr.config.enable_wake_word && s_sr.run_state == SR_RUN_RUNNING,
+        .active = (s_sr.run_state == SR_RUN_RUNNING),
+        .wake_latched = s_sr.wake_latched,
+        .voice_activity_enabled = s_sr.voice_activity_enabled,
+        .audio_publish_enabled = s_sr.audio_publish_enabled,
+        .voice_activity_active = s_sr.voice_activity_active,
         .last_error = s_sr.last_error,
         .last_wake_ms = s_sr.last_wake_ms,
         .rms = s_sr.rms,
@@ -463,54 +570,97 @@ static bool sr_handle_wakeup_locked(const afe_fetch_result_t *res)
     return sr_record_wake_locked(sr_now_ms());
 }
 
-static void sr_handle_streaming_pcm_locked(const afe_fetch_result_t *res)
+static sr_detect_events_t sr_detect_locked(const afe_fetch_result_t *res)
 {
-    bool streaming;
-    int64_t now_ms;
-    int64_t vad_silence_ms = 0;
+    sr_detect_events_t events = {0};
+    events.wake = sr_handle_wakeup_locked(res);
+    if (!s_sr.wake_latched) {
+        return events;
+    }
+    if (!s_sr.voice_activity_enabled) {
+        sr_reset_voice_locked();
+        return events;
+    }
+
+    sr_voice_result_t voice = sr_detect_voice_locked(res);
+    events.voice_start = voice.events.voice_start;
+    events.voice_end = voice.events.voice_end;
+    sr_publish_audio_locked(res, &voice);
+    return events;
+}
+
+static sr_voice_result_t sr_detect_voice_locked(const afe_fetch_result_t *res)
+{
+    sr_voice_result_t voice = {0};
 
     if (res->data == NULL || res->data_size <= 0) {
-        return;
+        return voice;
     }
 
+    voice.data_valid = true;
     update_levels_locked(res->data, (size_t)res->data_size);
 
-    streaming = s_sr.run_state == SR_RUN_STREAMING;
-    if (!streaming) {
+    voice.vad_speech = res->vad_state == VAD_SPEECH;
+    sr_update_vad_rms_ema_locked(voice.vad_speech);
+
+    bool voice_qualified = voice.vad_speech &&
+        s_sr.vad_rms_ema >= SR_SERVICE_VOICE_RMS_THRESHOLD;
+    int64_t now_ms = sr_now_ms();
+
+    if (voice_qualified) {
+        s_sr.voice_last_ms = now_ms;
+        if (s_sr.voice_candidate_ms == 0) {
+            s_sr.voice_candidate_ms = now_ms;
+        }
+    } else if (!s_sr.voice_activity_active) {
+        s_sr.voice_candidate_ms = 0;
+    }
+
+    bool voice_started = voice_qualified && !s_sr.voice_activity_active;
+#if SR_SERVICE_VOICE_START_MS > 0
+    voice_started = voice_started &&
+        (uint32_t)(now_ms - s_sr.voice_candidate_ms) >= SR_SERVICE_VOICE_START_MS;
+#endif
+    if (voice_started) {
+        s_sr.voice_activity_active = true;
+        if (res->vad_cache != NULL && res->vad_cache_size > 0) {
+            sr_pending_vad_cache_store_locked(res);
+        }
+        voice.events.voice_start = true;
+        ESP_LOGI(TAG,
+                 "SR_VOICE start rms_ema=%u threshold=%u",
+                 (unsigned)s_sr.vad_rms_ema,
+                 (unsigned)SR_SERVICE_VOICE_RMS_THRESHOLD);
+    }
+
+    bool voice_ended = !voice_qualified &&
+        s_sr.voice_activity_active &&
+        s_sr.voice_last_ms > 0 &&
+        (uint32_t)(now_ms - s_sr.voice_last_ms) >= SR_SERVICE_VOICE_END_MS;
+    if (voice_ended) {
+        sr_reset_voice_locked();
+        s_sr.pending_vad_cache_len = 0;
+        voice.events.voice_end = true;
+        ESP_LOGI(TAG,
+                 "SR_VOICE end rms_ema=%u",
+                 (unsigned)s_sr.vad_rms_ema);
+    }
+
+    return voice;
+}
+
+static void sr_publish_audio_locked(const afe_fetch_result_t *res, const sr_voice_result_t *voice)
+{
+    if (voice == NULL || !voice->data_valid) {
         return;
     }
 
-    now_ms = sr_now_ms();
-    bool vad_speech = res->vad_state == VAD_SPEECH;
-    sr_update_vad_rms_ema_locked(vad_speech);
-    if (vad_speech) {
-        s_sr.last_vad_speech_ms = now_ms;
-    } else if (s_sr.last_vad_speech_ms > 0 && now_ms >= s_sr.last_vad_speech_ms) {
-        vad_silence_ms = now_ms - s_sr.last_vad_speech_ms;
-    }
-
-    bool vad_min_bridge = !vad_speech &&
-        s_sr.vad_upload_active &&
-        s_sr.last_vad_speech_ms > 0 &&
-        vad_silence_ms <= SR_SERVICE_VAD_MIN_BRIDGE_MS;
-    bool vad_energy_bridge = !vad_speech &&
-        s_sr.vad_upload_active &&
-        s_sr.last_vad_speech_ms > 0 &&
-        s_sr.vad_rms_ema >= SR_SERVICE_VAD_RMS_STOP_THRESHOLD &&
-        vad_silence_ms <= SR_SERVICE_VAD_MAX_BRIDGE_MS;
-
-    bool vad_should_upload = vad_speech || vad_min_bridge || vad_energy_bridge;
-    bool vad_start = vad_speech && !s_sr.vad_upload_active;
-    if (vad_start && res->vad_cache != NULL && res->vad_cache_size > 0) {
-        ESP_LOGI(TAG, "SR_VAD_CACHE bytes=%u", (unsigned)res->vad_cache_size);
-        sr_stream_write_locked(res->vad_cache, (size_t)res->vad_cache_size);
-    }
-
-    if (vad_should_upload) {
+    bool should_publish = s_sr.wake_latched && s_sr.audio_publish_enabled;
+    if (should_publish) {
         sr_stream_write_locked(res->data, (size_t)res->data_size);
     }
-    sr_log_vad_gate_locked(vad_speech, vad_should_upload, vad_silence_ms);
-    s_sr.vad_upload_active = vad_should_upload;
+    sr_log_vad_gate_locked(voice->vad_speech, should_publish);
+    sr_pre_roll_append_locked(res->data, (size_t)res->data_size);
 }
 #endif
 
@@ -524,10 +674,11 @@ static void sr_stream_reset_locked(void)
     s_sr.tx_audio_bytes = 0;
     s_sr.tx_audio_last_log_bytes = 0;
     s_sr.tx_audio_frames = 0;
-    s_sr.last_vad_speech_ms = 0;
     s_sr.last_vad_gate_log_ms = 0;
     s_sr.vad_rms_ema = 0;
-    s_sr.vad_upload_active = false;
+    sr_reset_voice_locked();
+    s_sr.pre_roll_len = 0;
+    s_sr.pending_vad_cache_len = 0;
 }
 
 static void log_ringbuf_drop_locked(void)
@@ -602,30 +753,105 @@ static void sr_update_vad_rms_ema_locked(bool vad_speech)
     }
 
     s_sr.vad_rms_ema = (uint32_t)(((uint64_t)s_sr.vad_rms_ema *
-                                       (SR_SERVICE_VAD_RMS_ALPHA_DEN - alpha) +
-                                   (uint64_t)rms * alpha +
+                                        (SR_SERVICE_VAD_RMS_ALPHA_DEN - alpha) +
+                                    (uint64_t)rms * alpha +
                                    (SR_SERVICE_VAD_RMS_ALPHA_DEN / 2U)) /
-                                  SR_SERVICE_VAD_RMS_ALPHA_DEN);
+                                   SR_SERVICE_VAD_RMS_ALPHA_DEN);
 }
 
-static void sr_log_vad_gate_locked(bool vad_speech, bool upload, int64_t bridge_ms)
+static void sr_pending_vad_cache_store_locked(const afe_fetch_result_t *res)
+{
+    if (res == NULL || res->vad_cache == NULL || res->vad_cache_size <= 0 ||
+        s_sr.pending_vad_cache == NULL) {
+        return;
+    }
+
+    size_t bytes = (size_t)res->vad_cache_size;
+    if (bytes > SR_SERVICE_PRE_ROLL_BYTES) {
+        bytes = SR_SERVICE_PRE_ROLL_BYTES;
+    }
+    memcpy(s_sr.pending_vad_cache, res->vad_cache, bytes);
+    s_sr.pending_vad_cache_len = bytes;
+}
+
+static void sr_pre_roll_append_locked(const void *pcm, size_t bytes)
+{
+    if (s_sr.pre_roll_buf == NULL || pcm == NULL || bytes == 0) {
+        return;
+    }
+
+    if (bytes >= SR_SERVICE_PRE_ROLL_BYTES) {
+        memcpy(s_sr.pre_roll_buf,
+               (const uint8_t *)pcm + bytes - SR_SERVICE_PRE_ROLL_BYTES,
+               SR_SERVICE_PRE_ROLL_BYTES);
+        s_sr.pre_roll_len = SR_SERVICE_PRE_ROLL_BYTES;
+        return;
+    }
+
+    if (s_sr.pre_roll_len + bytes > SR_SERVICE_PRE_ROLL_BYTES) {
+        size_t drop = s_sr.pre_roll_len + bytes - SR_SERVICE_PRE_ROLL_BYTES;
+        memmove(s_sr.pre_roll_buf, s_sr.pre_roll_buf + drop, s_sr.pre_roll_len - drop);
+        s_sr.pre_roll_len -= drop;
+    }
+
+    memcpy(s_sr.pre_roll_buf + s_sr.pre_roll_len, pcm, bytes);
+    s_sr.pre_roll_len += bytes;
+}
+
+static void sr_publish_prefix_locked(void)
+{
+    size_t remaining = SR_SERVICE_PRE_ROLL_BYTES;
+    if (s_sr.pending_vad_cache != NULL && s_sr.pending_vad_cache_len > 0) {
+        size_t cache_bytes = s_sr.pending_vad_cache_len;
+        if (cache_bytes > remaining) {
+            cache_bytes = remaining;
+        }
+        ESP_LOGI(TAG, "SR_VAD_CACHE bytes=%u", (unsigned)cache_bytes);
+        sr_stream_write_locked(s_sr.pending_vad_cache, cache_bytes);
+        remaining -= cache_bytes;
+        s_sr.pending_vad_cache_len = 0;
+    }
+
+    if (remaining > 0 && s_sr.pre_roll_buf != NULL && s_sr.pre_roll_len > 0) {
+        size_t pre_roll_bytes = s_sr.pre_roll_len > remaining ? remaining : s_sr.pre_roll_len;
+        const uint8_t *start = s_sr.pre_roll_buf + s_sr.pre_roll_len - pre_roll_bytes;
+        ESP_LOGI(TAG, "SR_PRE_ROLL bytes=%u", (unsigned)pre_roll_bytes);
+        sr_stream_write_locked(start, pre_roll_bytes);
+    }
+}
+
+static void sr_emit_detect_events(const sr_detect_events_t *events)
+{
+    if (events == NULL) {
+        return;
+    }
+    if (events->wake) {
+        emit_event(SR_SERVICE_EVENT_WAKE_WORD);
+    }
+    if (events->voice_start) {
+        emit_event(SR_SERVICE_EVENT_VOICE_ACTIVITY_START);
+    }
+    if (events->voice_end) {
+        emit_event(SR_SERVICE_EVENT_VOICE_ACTIVITY_END);
+    }
+}
+
+static void sr_log_vad_gate_locked(bool vad_speech, bool upload)
 {
     int64_t now_ms = sr_now_ms();
 
     if (s_sr.last_vad_gate_log_ms != 0 &&
-        now_ms - s_sr.last_vad_gate_log_ms < SR_SERVICE_VAD_GATE_LOG_MS &&
-        upload == s_sr.vad_upload_active) {
+        now_ms - s_sr.last_vad_gate_log_ms < SR_SERVICE_VAD_GATE_LOG_MS) {
         return;
     }
 
     ESP_LOGI(TAG,
-             "SR_VAD_GATE vad=%d upload=%d bridge_ms=%d rms=%u rms_ema=%u threshold=%u",
+             "SR_VAD_GATE vad=%d upload=%d rms=%u rms_ema=%u threshold=%u",
              vad_speech ? 1 : 0,
              upload ? 1 : 0,
-             (int)bridge_ms,
              (unsigned)s_sr.rms,
              (unsigned)s_sr.vad_rms_ema,
-             (unsigned)SR_SERVICE_VAD_RMS_STOP_THRESHOLD);
+             (unsigned)SR_SERVICE_VOICE_RMS_THRESHOLD);
     s_sr.last_vad_gate_log_ms = now_ms;
 }
 
@@ -743,6 +969,11 @@ static esp_err_t sr_backend_init_locked(void)
     if (s_sr.feed_buf == NULL) {
         return ESP_ERR_NO_MEM;
     }
+    s_sr.pre_roll_buf = malloc(SR_SERVICE_PRE_ROLL_BYTES);
+    s_sr.pending_vad_cache = malloc(SR_SERVICE_PRE_ROLL_BYTES);
+    if (s_sr.pre_roll_buf == NULL || s_sr.pending_vad_cache == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
 
     ESP_LOGI(TAG,
              "ESP-SR AFE input=%s type=FD aec=%s filter=%d nlp=%s vad=%s speech_ms=%d noise_ms=%d chunk=%d channels=%d bytes=%u",
@@ -776,6 +1007,12 @@ static void sr_backend_deinit_locked(void)
     free(s_sr.feed_buf);
     s_sr.feed_buf = NULL;
     s_sr.feed_bytes = 0;
+    free(s_sr.pre_roll_buf);
+    s_sr.pre_roll_buf = NULL;
+    s_sr.pre_roll_len = 0;
+    free(s_sr.pending_vad_cache);
+    s_sr.pending_vad_cache = NULL;
+    s_sr.pending_vad_cache_len = 0;
 }
 
 static bool sr_service_enabled(void)
@@ -783,7 +1020,7 @@ static bool sr_service_enabled(void)
     bool enabled;
 
     sr_lock();
-    enabled = (s_sr.run_state == SR_RUN_LISTENING || s_sr.run_state == SR_RUN_STREAMING) &&
+    enabled = (s_sr.run_state == SR_RUN_RUNNING) &&
         !s_sr.stop_requested;
     sr_unlock();
     return enabled;
@@ -800,13 +1037,13 @@ static bool sr_wait_until_enabled(void)
     return false;
 }
 
-static void sr_reset_afe_on_next_listen_if_needed(void)
+static void sr_reset_afe(void)
 {
     bool reset;
 
     sr_lock();
-    reset = s_sr.reset_afe_on_next_listen;
-    s_sr.reset_afe_on_next_listen = false;
+    reset = s_sr.reset_afe_pending;
+    s_sr.reset_afe_pending = false;
     sr_unlock();
 
     if (reset && s_sr.afe_handle != NULL &&
@@ -841,7 +1078,7 @@ static void sr_feed_task(void *arg)
             continue;
         }
 
-        log_tdm_trace_if_needed(s_sr.feed_buf, s_sr.feed_bytes);
+        sr_log_tdm_trace(s_sr.feed_buf, s_sr.feed_bytes);
 
         int feed_ret = s_sr.afe_handle->feed(s_sr.afe_data, s_sr.feed_buf);
         if (feed_ret <= 0) {
@@ -862,13 +1099,13 @@ static void sr_detect_task(void *arg)
         if (!sr_wait_until_enabled()) {
             break;
         }
-        sr_reset_afe_on_next_listen_if_needed();
+        sr_reset_afe();
 
         afe_fetch_result_t *res = s_sr.afe_handle->fetch_with_delay != NULL ?
             s_sr.afe_handle->fetch_with_delay(s_sr.afe_data,
                                               pdMS_TO_TICKS(SR_SERVICE_FETCH_TIMEOUT_MS)) :
             s_sr.afe_handle->fetch(s_sr.afe_data);
-        bool wake_emitted;
+        sr_detect_events_t events;
         bool has_output_pcm;
 
         if (!sr_service_enabled()) {
@@ -886,17 +1123,14 @@ static void sr_detect_task(void *arg)
         has_output_pcm = res->data != NULL && res->data_size > 0;
 
         sr_lock();
-        wake_emitted = sr_handle_wakeup_locked(res);
-        sr_handle_streaming_pcm_locked(res);
+        events = sr_detect_locked(res);
         sr_unlock();
 
         if (has_output_pcm) {
-            log_afe_trace_if_needed(res->data, (size_t)res->data_size);
+            sr_log_afe_trace(res->data, (size_t)res->data_size);
         }
 
-        if (wake_emitted) {
-            emit_event(SR_SERVICE_EVENT_WAKE_WORD);
-        }
+        sr_emit_detect_events(&events);
         vTaskDelay(pdMS_TO_TICKS(SR_SERVICE_TASK_YIELD_MS));
     }
 
@@ -1017,11 +1251,7 @@ static void emit_event(sr_service_event_t event)
 
 static void free_buffers(void)
 {
-    if (s_sr.run_state == SR_RUN_STREAMING) {
-        sr_enter_paused_locked();
-    } else {
-        sr_stream_reset_locked();
-    }
+    sr_stream_reset_locked();
     s_sr.last_ringbuf_drop_log_ms = 0;
 }
 
@@ -1051,7 +1281,7 @@ static esp_err_t alloc_buffers_locked(void)
     return ESP_OK;
 }
 
-static esp_err_t start_audio_input_if_needed_locked(void)
+static esp_err_t sr_start_input_locked(void)
 {
     if (!s_sr.config.enable_wake_word) {
         return ESP_OK;
@@ -1074,7 +1304,7 @@ static esp_err_t start_audio_input_if_needed_locked(void)
     return audio_service_start_input(&input, &s_sr.input_token);
 }
 
-static void stop_audio_input_if_needed(void)
+static void sr_stop_input(void)
 {
     if (s_sr.config.enable_wake_word && s_sr.input_token != AUDIO_SERVICE_TOKEN_NONE) {
         (void)audio_service_stop_input(&s_sr.input_token);
@@ -1164,7 +1394,7 @@ static uint32_t tdm_rms_at(const sr_tdm_metrics_t *metrics, size_t slot)
     return isqrt_u64(metrics->sums[slot] / metrics->frames);
 }
 
-static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
+static void sr_log_tdm_trace(const void *pcm, size_t bytes)
 {
     bool output_active = audio_service_is_output_active();
     int64_t now_ms;
@@ -1193,7 +1423,7 @@ static void log_tdm_trace_if_needed(const void *pcm, size_t bytes)
              (unsigned long)metrics.peaks[3]);
 }
 
-static void log_afe_trace_if_needed(const void *pcm, size_t bytes)
+static void sr_log_afe_trace(const void *pcm, size_t bytes)
 {
     bool output_active = audio_service_is_output_active();
     int64_t now_ms;

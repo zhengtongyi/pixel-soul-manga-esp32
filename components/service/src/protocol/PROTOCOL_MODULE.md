@@ -271,6 +271,35 @@ src/protocol/test/test_protocol.c
 #define TEST_PROTOCOL_ENABLED 1
 ```
 
+## 9. turn_terminate 补充说明
+
+本轮设备侧 `KEY` 单击打断属于 `local output interrupt`：设备只停止本地 TTS、清空本地下行 PCM、回到 `LISTENING`，不新增 wire message，也不发送 `turn_terminate`。
+
+后续如果进入云端协作打断，协议消息名统一使用 `turn_terminate / turn_terminate_ack`。建议形态如下：
+
+```json
+{
+  "type": "turn_terminate",
+  "session_id": "sess_001",
+  "turn_id": "turn_002",
+  "trace_id": "key_click_interrupt_001",
+  "reason": "key_click"
+}
+```
+
+```json
+{
+  "type": "turn_terminate_ack",
+  "session_id": "sess_001",
+  "turn_id": "turn_002",
+  "trace_id": "key_click_interrupt_001",
+  "accepted": true,
+  "reason": "key_click"
+}
+```
+
+当前 `Protocol` public API 尚未提供 `protocol_build_turn_terminate()`，因为 gateway handler 尚未接入该 wire 行为。
+
 运行方式与其他组件测试一致：`app_main.c` 在测试宏开启后调用 `test_run_protocol()` 并返回，不启动正常应用。
 
 默认测试只覆盖纯函数构建/解析，不启动网络、不连接 WebSocket、不触发 ASR/TTS/Agent/provider。

@@ -36,13 +36,24 @@ typedef struct {
     session_state_t state;
     bool session_active;
     bool wake_sent;
+    bool voice_input_ready;
+    bool audio_publish_enabled;
     bool streaming_enabled;
     bool output_context_active;
+    bool output_playback_active;
+    bool output_pending_done;
+    uint32_t output_backlog_ms;
     char session_id[PROTOCOL_ID_MAX_LEN];
     char active_turn_id[PROTOCOL_ID_MAX_LEN];
+    char input_text[PROTOCOL_TEXT_MAX_LEN];
     char output_text[PROTOCOL_TEXT_MAX_LEN];
     esp_err_t last_error;
 } session_snapshot_t;
+
+typedef struct {
+    bool playback_active;
+    uint32_t backlog_ms;
+} session_output_snapshot_t;
 
 typedef enum {
     SESSION_WS_RX_JSON = 0,
@@ -61,6 +72,11 @@ typedef struct {
 esp_err_t session_start(const session_config_t *config);
 esp_err_t session_stop(void);
 esp_err_t session_stop_with_reason(const char *reason);
+esp_err_t session_set_audio_publish_enabled(bool enabled);
+esp_err_t session_publish_voice_prefix(void);
+esp_err_t session_set_output_ducking(bool enabled);
+esp_err_t session_interrupt_output_local(const char *reason);
+esp_err_t session_poll_output_state(void);
 esp_err_t session_handle_websocket_rx(const session_ws_rx_item_t *item);
 session_snapshot_t session_get_snapshot(void);
 

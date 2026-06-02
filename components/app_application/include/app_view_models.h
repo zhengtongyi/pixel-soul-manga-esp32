@@ -54,10 +54,18 @@ typedef enum {
     APP_AI_STATE_ERROR,
 } app_ai_state_t;
 
+typedef enum {
+    APP_AI_GATEWAY_UNKNOWN = 0,
+    APP_AI_GATEWAY_CHECKING,
+    APP_AI_GATEWAY_ONLINE,
+    APP_AI_GATEWAY_OFFLINE,
+} app_ai_gateway_status_t;
+
 #define APP_AI_TEXT_MAX_LEN 256
 
 typedef struct {
     app_ai_state_t state;
+    app_ai_gateway_status_t gateway_status;
     bool active;
     char text[APP_AI_TEXT_MAX_LEN];
 } app_ai_model_t;

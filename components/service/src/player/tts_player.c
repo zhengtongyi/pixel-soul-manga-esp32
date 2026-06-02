@@ -6,6 +6,7 @@
 
 #include "audio_service.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -13,6 +14,8 @@
 #define TTS_PLAYER_TASK_PRIORITY    5U
 #define TTS_PLAYER_WRITE_TIMEOUT_MS 1000U
 #define TTS_PLAYER_STOP_WAIT_MS     1000U
+#define TTS_PLAYER_PCM_BYTES_PER_MS 32U
+#define TTS_PLAYER_DRAIN_GRACE_MS     120U
 
 static const char *TAG = "tts_player";
 
@@ -24,7 +27,13 @@ struct tts_player {
     size_t pcm_bytes;
     volatile bool stop_requested;
     volatile bool running;
+    volatile int64_t last_pcm_write_ms;
 };
+
+static int64_t tts_player_now_ms(void)
+{
+    return esp_timer_get_time() / 1000;
+}
 
 static void tts_player_task(void *arg)
 {
@@ -47,6 +56,9 @@ static void tts_player_task(void *arg)
                                                  player->pcm_buf,
                                                  (size_t)read,
                                                  TTS_PLAYER_WRITE_TIMEOUT_MS);
+        if (written > 0) {
+            player->last_pcm_write_ms = tts_player_now_ms();
+        }
         if (written != read) {
             ESP_LOGW(TAG, "audio write short written=%d read=%d", written, read);
         }
@@ -122,6 +134,7 @@ esp_err_t tts_player_start(tts_player_t *player)
     }
 
     player->stop_requested = false;
+    player->last_pcm_write_ms = 0;
     player->running = true;
     if (xTaskCreate(tts_player_task,
                     "tts_player",
@@ -136,6 +149,56 @@ esp_err_t tts_player_start(tts_player_t *player)
     return ESP_OK;
 }
 
+esp_err_t tts_player_set_volume(tts_player_t *player, int volume)
+{
+    if (player == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!player->running || player->output_token == AUDIO_SERVICE_TOKEN_NONE) {
+        ESP_LOGW(TAG, "TTS_VOLUME volume=%d ret=%s", volume, esp_err_to_name(ESP_ERR_INVALID_STATE));
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t ret = audio_service_set_volume(player->output_token, volume);
+    if (ret == ESP_OK) {
+        ESP_LOGI(TAG, "TTS_VOLUME volume=%d ret=%s", volume, esp_err_to_name(ret));
+    } else {
+        ESP_LOGW(TAG, "TTS_VOLUME volume=%d ret=%s", volume, esp_err_to_name(ret));
+    }
+    return ret;
+}
+
+void tts_player_get_snapshot(tts_player_t *player, tts_player_snapshot_t *out)
+{
+    if (out == NULL) {
+        return;
+    }
+
+    tts_player_snapshot_t snapshot = {0};
+    if (player == NULL) {
+        *out = snapshot;
+        return;
+    }
+
+    int queued_bytes = rb_bytes_filled(player->config.audio_rx_ringbuf);
+    if (queued_bytes < 0) {
+        queued_bytes = 0;
+    }
+
+    snapshot.running = player->running;
+    snapshot.queued_bytes = (uint32_t)queued_bytes;
+    snapshot.backlog_ms = snapshot.queued_bytes / TTS_PLAYER_PCM_BYTES_PER_MS;
+
+    const int64_t now_ms = tts_player_now_ms();
+    const bool recently_wrote_pcm =
+        player->last_pcm_write_ms > 0 &&
+        now_ms - player->last_pcm_write_ms <= TTS_PLAYER_DRAIN_GRACE_MS;
+    snapshot.playback_active =
+        snapshot.running && (snapshot.queued_bytes > 0 || recently_wrote_pcm);
+
+    *out = snapshot;
+}
+
 esp_err_t tts_player_clear(tts_player_t *player)
 {
     if (player == NULL) {
@@ -143,6 +206,7 @@ esp_err_t tts_player_clear(tts_player_t *player)
     }
 
     /* clear 只丢弃尚未播放的 PCM，不改变 output token 和 task 生命周期。 */
+    player->last_pcm_write_ms = 0;
     return rb_reset(player->config.audio_rx_ringbuf);
 }
 
@@ -155,6 +219,7 @@ esp_err_t tts_player_stop(tts_player_t *player)
         return ESP_OK;
     }
 
+    (void)audio_service_set_volume(player->output_token, player->config.volume);
     player->stop_requested = true;
     (void)rb_unblock_reader(player->config.audio_rx_ringbuf);
 
@@ -166,6 +231,7 @@ esp_err_t tts_player_stop(tts_player_t *player)
     if (player->running) {
         return ESP_ERR_TIMEOUT;
     }
+    player->last_pcm_write_ms = 0;
     return audio_service_stop_output(&player->output_token);
 }
 

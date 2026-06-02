@@ -81,8 +81,16 @@ def main() -> int:
         require("since_output_ms" in runner, "runner does not count hard-mute guard from output boundary")
         require("wait_ready(" not in runner,
                 "runner must not wait for post-wake LISTENING before observing wake output_text")
-        require('if (output_seen &&\n            snap.session_active && snap.wake_sent && snap.streaming_enabled &&' in runner,
+        require("static bool wake_guard_ready" in runner and
+                "snap->state == SESSION_STATE_LISTENING" in runner and
+                "!snap->output_context_active" in runner,
+                "runner must wait for post-greeting input readiness")
+        require('if (output_seen &&\n            snap.session_active && snap.wake_sent &&\n' in runner,
                 "runner must not upload wake-guard noise before the wake output boundary")
+        wake_guard = runner[runner.index("static bool wake_guard_ready"):
+                            runner.index("static bool write_noise_chunk", runner.index("static bool wake_guard_ready"))]
+        require("streaming_enabled" not in wake_guard,
+                "cloud smoke input readiness must not depend on audio publish state")
         require("not_turn_id" in runner, "runner does not require uploaded-audio turn to differ from wake greeting turn")
         require("snapshot_session_matches" in runner, "runner does not assert all weather turns stay in one session")
         require("turn_id_reused" in runner, "runner does not reject reused weather turn_id")

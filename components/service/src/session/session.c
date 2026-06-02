@@ -34,6 +34,7 @@ static session_snapshot_t s_session = {
     .state = SESSION_STATE_IDLE,
     .last_error = ESP_OK,
 };
+static char s_interrupted_turn_id[PROTOCOL_ID_MAX_LEN];
 static session_update_cb_t s_session_update_cb;
 static void *s_session_update_ctx;
 #ifdef SESSION_ENABLE_WORKER
@@ -43,13 +44,28 @@ static volatile bool s_session_worker_running;
 
 static esp_err_t session_start_transport(const session_config_t *config);
 static esp_err_t session_send_json(const char *json, size_t len);
-static esp_err_t session_enable_streaming(bool enabled);
+static esp_err_t session_set_downlink_enabled(bool enabled);
+static esp_err_t session_apply_publish(bool enabled);
+static esp_err_t session_apply_prefix(void);
 static void session_clear_downlink(void);
-static esp_err_t session_stop_with_reason_internal(const char *reason);
-static esp_err_t session_close_for_timeout(void);
-static esp_err_t session_close_local_pipeline(esp_err_t reason);
-static esp_err_t session_send_session_id_mismatch(const char *session_id);
+static esp_err_t session_stop_reason(const char *reason);
+static esp_err_t session_close_timeout(void);
+static esp_err_t session_close_local(esp_err_t reason);
+static esp_err_t session_send_mismatch(const char *session_id);
+static esp_err_t session_parse_json(const char *json, protocol_message_t *msg);
 static esp_err_t session_handle_json(const char *json);
+static esp_err_t session_handle_start_ack(const protocol_message_t *msg);
+static esp_err_t session_handle_turn_new(const protocol_message_t *msg);
+static esp_err_t session_handle_output_text(const protocol_message_t *msg);
+static esp_err_t session_handle_turn_done(const protocol_message_t *msg);
+static esp_err_t session_handle_close(const protocol_message_t *msg);
+static esp_err_t session_handle_error(const protocol_message_t *msg);
+static esp_err_t session_enter_error(esp_err_t error);
+static bool session_match_session(const protocol_message_t *msg);
+static bool session_match_turn(const protocol_message_t *msg);
+static bool session_match_interrupted_turn(const protocol_message_t *msg);
+static esp_err_t session_read_output(session_output_snapshot_t *out);
+static esp_err_t session_sync_output(bool notify_if_changed);
 static void session_notify_update(void);
 static void session_reset_snapshot(void);
 #ifdef SESSION_ENABLE_WORKER
@@ -84,7 +100,7 @@ esp_err_t session_start(const session_config_t *config)
                                                  sizeof(json),
                                                  &json_len);
     if (ret != ESP_OK) {
-        (void)session_close_local_pipeline(ret);
+        (void)session_close_local(ret);
         s_session.last_error = ret;
         s_session.state = SESSION_STATE_ERROR;
         session_notify_update();
@@ -93,7 +109,7 @@ esp_err_t session_start(const session_config_t *config)
 
     ret = session_send_json(json, json_len);
     if (ret != ESP_OK) {
-        (void)session_close_local_pipeline(ret);
+        (void)session_close_local(ret);
         s_session.last_error = ret;
         s_session.state = SESSION_STATE_ERROR;
         session_notify_update();
@@ -102,7 +118,7 @@ esp_err_t session_start(const session_config_t *config)
 #ifdef SESSION_ENABLE_WORKER
     ret = session_start_worker();
     if (ret != ESP_OK) {
-        (void)session_close_local_pipeline(ret);
+        (void)session_close_local(ret);
         s_session.last_error = ret;
         s_session.state = SESSION_STATE_ERROR;
         session_notify_update();
@@ -114,15 +130,118 @@ esp_err_t session_start(const session_config_t *config)
 
 esp_err_t session_stop(void)
 {
-    return session_stop_with_reason_internal("client_request");
+    return session_stop_reason("client_request");
 }
 
 esp_err_t session_stop_with_reason(const char *reason)
 {
-    return session_stop_with_reason_internal(reason);
+    return session_stop_reason(reason);
 }
 
-static esp_err_t session_stop_with_reason_internal(const char *reason)
+esp_err_t session_set_output_ducking(bool enabled)
+{
+#ifdef SESSION_HOST_TEST
+    extern esp_err_t session_test_on_output_ducking(bool enabled) __attribute__((weak));
+    esp_err_t ret = session_test_on_output_ducking != NULL ?
+        session_test_on_output_ducking(enabled) : ESP_OK;
+#else
+#ifdef ESP_PLATFORM
+    esp_err_t ret = session_adapter_set_output_ducking(enabled);
+#else
+    esp_err_t ret = session_adapter_set_output_ducking != NULL ?
+        session_adapter_set_output_ducking(enabled) : ESP_OK;
+#endif
+#endif
+#ifdef ESP_PLATFORM
+    if (ret == ESP_OK) {
+        ESP_LOGI(TAG,
+                 "SESSION_DUCK enabled=%d state=%d output_active=%d ret=%s",
+                 enabled ? 1 : 0,
+                 s_session.state,
+                 s_session.output_context_active ? 1 : 0,
+                 esp_err_to_name(ret));
+    } else {
+        ESP_LOGW(TAG,
+                 "SESSION_DUCK enabled=%d state=%d output_active=%d ret=%s",
+                 enabled ? 1 : 0,
+                 s_session.state,
+                 s_session.output_context_active ? 1 : 0,
+                 esp_err_to_name(ret));
+    }
+#endif
+    return ret;
+}
+
+esp_err_t session_set_audio_publish_enabled(bool enabled)
+{
+    if (enabled && !s_session.voice_input_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t ret = session_apply_publish(enabled);
+    if (ret == ESP_OK) {
+        s_session.audio_publish_enabled = enabled;
+        s_session.streaming_enabled = enabled;
+    }
+    return ret;
+}
+
+esp_err_t session_publish_voice_prefix(void)
+{
+    return session_apply_prefix();
+}
+
+esp_err_t session_interrupt_output_local(const char *reason)
+{
+    (void)reason;
+
+    if (!s_session.session_active ||
+        s_session.state != SESSION_STATE_SPEAKING ||
+        !s_session.output_context_active) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (s_session.active_turn_id[0] != '\0') {
+        snprintf(s_interrupted_turn_id,
+                 sizeof(s_interrupted_turn_id),
+                 "%s",
+                 s_session.active_turn_id);
+    }
+
+    esp_err_t ret = ESP_OK;
+    if (s_session.audio_publish_enabled || s_session.streaming_enabled) {
+        ret = session_set_audio_publish_enabled(false);
+    }
+
+    esp_err_t duck_ret = session_set_output_ducking(false);
+    if (ret == ESP_OK && duck_ret != ESP_OK) {
+        ret = duck_ret;
+    }
+    esp_err_t downlink_ret = session_set_downlink_enabled(false);
+    if (ret == ESP_OK && downlink_ret != ESP_OK) {
+        ret = downlink_ret;
+    }
+
+    session_clear_downlink();
+    s_session.output_text[0] = '\0';
+    s_session.output_context_active = false;
+    s_session.output_playback_active = false;
+    s_session.output_pending_done = false;
+    s_session.output_backlog_ms = 0;
+    s_session.audio_publish_enabled = false;
+    s_session.streaming_enabled = false;
+    s_session.state = SESSION_STATE_LISTENING;
+    s_session.last_error = ESP_OK;
+    session_notify_update();
+    return ret;
+}
+
+esp_err_t session_poll_output_state(void)
+{
+    return session_sync_output(true);
+}
+
+static esp_err_t session_stop_reason(const char *reason)
 {
     esp_err_t ret = ESP_OK;
     const char *close_reason = (reason != NULL && reason[0] != '\0') ? reason : "client_request";
@@ -147,7 +266,7 @@ static esp_err_t session_stop_with_reason_internal(const char *reason)
             }
         }
     }
-    esp_err_t close_ret = session_close_local_pipeline(ESP_OK);
+    esp_err_t close_ret = session_close_local(ESP_OK);
     if (ret == ESP_OK) {
         ret = close_ret;
     }
@@ -163,19 +282,19 @@ esp_err_t session_handle_websocket_rx(const session_ws_rx_item_t *item)
 #ifdef ESP_PLATFORM
         ESP_LOGW(TAG, "SESSION_RX: idle_timeout");
 #endif
-        return session_close_for_timeout();
+        return session_close_timeout();
     }
     if (item->type == SESSION_WS_RX_CLOSED) {
 #ifdef ESP_PLATFORM
         ESP_LOGW(TAG, "SESSION_RX: closed");
 #endif
-        return session_close_local_pipeline(ESP_OK);
+        return session_close_local(ESP_OK);
     }
     if (item->type == SESSION_WS_RX_ERROR) {
 #ifdef ESP_PLATFORM
         ESP_LOGW(TAG, "SESSION_RX: error err=%s", esp_err_to_name(item->error));
 #endif
-        return session_close_local_pipeline(item->error == ESP_OK ? ESP_FAIL : item->error);
+        return session_close_local(item->error == ESP_OK ? ESP_FAIL : item->error);
     }
     if (item->type == SESSION_WS_RX_JSON) {
 #ifdef ESP_PLATFORM
@@ -199,7 +318,7 @@ void session_test_reset(void)
 
 esp_err_t session_test_feed_idle_timeout(void)
 {
-    return session_close_for_timeout();
+    return session_close_timeout();
 }
 
 esp_err_t session_test_feed_websocket_rx(const session_ws_rx_item_t *item)
@@ -215,10 +334,68 @@ esp_err_t session_test_feed_json(const char *json)
 
 static esp_err_t session_handle_json(const char *json)
 {
+    protocol_message_t msg;
+    esp_err_t ret = session_parse_json(json, &msg);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    switch (msg.type) {
+    case PROTOCOL_MSG_SESSION_START_ACK:
+        return session_handle_start_ack(&msg);
+    case PROTOCOL_MSG_TURN_NEW:
+        return session_handle_turn_new(&msg);
+    case PROTOCOL_MSG_OUTPUT_TEXT:
+        return session_handle_output_text(&msg);
+    case PROTOCOL_MSG_TURN_DONE:
+        return session_handle_turn_done(&msg);
+    case PROTOCOL_MSG_SESSION_CLOSE:
+        return session_handle_close(&msg);
+    case PROTOCOL_MSG_ERROR:
+        return session_handle_error(&msg);
+    default:
+        return ESP_ERR_INVALID_STATE;
+    }
+}
+
+static esp_err_t session_parse_json(const char *json, protocol_message_t *msg)
+{
     extern esp_err_t protocol_parse_text(const char *json,
                                          size_t len,
                                          protocol_message_t *out,
                                          protocol_error_t *error) __attribute__((weak));
+    if (protocol_parse_text == NULL) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+    if (json == NULL || msg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    protocol_error_t error;
+    esp_err_t ret = protocol_parse_text(json, strlen(json), msg, &error);
+    if (ret != ESP_OK) {
+#ifdef ESP_PLATFORM
+        ESP_LOGW(TAG,
+                 "SESSION_PARSE: fail ret=%s code=%s message=%s",
+                 esp_err_to_name(ret),
+                 error.code,
+                 error.message);
+#endif
+        return session_enter_error(ret);
+    }
+
+#ifdef ESP_PLATFORM
+    ESP_LOGI(TAG,
+             "SESSION_PARSE: type=%d session=%s turn=%s",
+             msg->type,
+             msg->session_id,
+             msg->turn_id);
+#endif
+    return ESP_OK;
+}
+
+static esp_err_t session_handle_start_ack(const protocol_message_t *msg)
+{
     extern esp_err_t protocol_build_wake_start(const char *session_id,
                                                const char *trace_id,
                                                const char *reason,
@@ -226,140 +403,163 @@ static esp_err_t session_handle_json(const char *json)
                                                char *out,
                                                size_t out_size,
                                                size_t *out_len) __attribute__((weak));
-    if (protocol_parse_text == NULL || protocol_build_wake_start == NULL) {
+    if (protocol_build_wake_start == NULL) {
         return ESP_ERR_NOT_SUPPORTED;
     }
-
-    if (json == NULL) {
-        return ESP_ERR_INVALID_ARG;
+    if (msg == NULL || !msg->accepted || msg->session_id[0] == '\0') {
+        return session_enter_error(ESP_ERR_INVALID_STATE);
     }
 
-    protocol_message_t msg;
-    protocol_error_t error;
-    esp_err_t ret = protocol_parse_text(json, strlen(json), &msg, &error);
+    char wake_json[PROTOCOL_JSON_MAX_LEN];
+    size_t wake_len = 0;
+    esp_err_t ret = protocol_build_wake_start(msg->session_id,
+                                              SESSION_TRACE_ID_WAKE,
+                                              "wake_word",
+                                              true,
+                                              wake_json,
+                                              sizeof(wake_json),
+                                              &wake_len);
     if (ret != ESP_OK) {
-#ifdef ESP_PLATFORM
-        ESP_LOGW(TAG, "SESSION_PARSE: fail ret=%s code=%s message=%s", esp_err_to_name(ret), error.code, error.message);
-#endif
-        s_session.last_error = ret;
-        s_session.state = SESSION_STATE_ERROR;
-        session_notify_update();
+        return session_enter_error(ret);
+    }
+
+    ret = session_send_json(wake_json, wake_len);
+    if (ret != ESP_OK) {
+        return session_enter_error(ret);
+    }
+
+    s_session.state = SESSION_STATE_LISTENING;
+    s_session.session_active = true;
+    s_session.wake_sent = true;
+    s_session.voice_input_ready = false;
+    s_session.audio_publish_enabled = false;
+    s_session.streaming_enabled = false;
+    snprintf(s_session.session_id, sizeof(s_session.session_id), "%s", msg->session_id);
+    s_session.last_error = ESP_OK;
+    session_notify_update();
+    return ESP_OK;
+}
+
+static esp_err_t session_handle_turn_new(const protocol_message_t *msg)
+{
+    if (!session_match_session(msg) || msg->turn_id[0] == '\0') {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    s_interrupted_turn_id[0] = '\0';
+    (void)session_set_downlink_enabled(true);
+    if (s_session.output_context_active) {
+        session_clear_downlink();
+    }
+    snprintf(s_session.active_turn_id, sizeof(s_session.active_turn_id), "%s", msg->turn_id);
+    snprintf(s_session.input_text, sizeof(s_session.input_text), "%s", msg->text);
+    s_session.output_text[0] = '\0';
+    s_session.output_context_active = true;
+    s_session.output_playback_active = false;
+    s_session.output_pending_done = false;
+    s_session.output_backlog_ms = 0;
+    s_session.state = msg->text[0] != '\0' ? SESSION_STATE_THINKING : SESSION_STATE_LISTENING;
+    s_session.last_error = ESP_OK;
+    session_notify_update();
+    return ESP_OK;
+}
+
+static esp_err_t session_handle_output_text(const protocol_message_t *msg)
+{
+    if (session_match_interrupted_turn(msg)) {
+        return ESP_OK;
+    }
+    if (!session_match_turn(msg)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    if (s_session.audio_publish_enabled) {
+        esp_err_t ret = session_set_audio_publish_enabled(false);
+        if (ret != ESP_OK) {
+            return session_enter_error(ret);
+        }
+    }
+    s_session.output_context_active = true;
+    s_session.state = SESSION_STATE_SPEAKING;
+    s_session.voice_input_ready = true;
+    snprintf(s_session.output_text, sizeof(s_session.output_text), "%s", msg->text);
+    s_session.last_error = ESP_OK;
+    session_notify_update();
+    return ESP_OK;
+}
+
+static esp_err_t session_handle_turn_done(const protocol_message_t *msg)
+{
+    if (session_match_interrupted_turn(msg)) {
+        (void)session_set_downlink_enabled(true);
+        return ESP_OK;
+    }
+    if (!session_match_turn(msg)) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    s_session.output_pending_done = true;
+    esp_err_t ret = session_sync_output(false);
+    if (ret != ESP_OK) {
         return ret;
     }
-#ifdef ESP_PLATFORM
-    ESP_LOGI(TAG, "SESSION_PARSE: type=%d session=%s turn=%s", msg.type, msg.session_id, msg.turn_id);
-#endif
+    s_session.last_error = ESP_OK;
+    session_notify_update();
+    return ESP_OK;
+}
 
-    if (msg.type == PROTOCOL_MSG_SESSION_START_ACK) {
-        if (!msg.accepted || msg.session_id[0] == '\0') {
-            s_session.last_error = ESP_ERR_INVALID_STATE;
-            s_session.state = SESSION_STATE_ERROR;
-            session_notify_update();
-            return ESP_ERR_INVALID_STATE;
-        }
+static esp_err_t session_handle_close(const protocol_message_t *msg)
+{
+    if (!session_match_session(msg)) {
+        return session_send_mismatch(msg != NULL ? msg->session_id : "");
+    }
+    return session_close_local(ESP_OK);
+}
 
-        char wake_json[PROTOCOL_JSON_MAX_LEN];
-        size_t wake_len = 0;
-        ret = protocol_build_wake_start(msg.session_id,
-                                        SESSION_TRACE_ID_WAKE,
-                                        "wake_word",
-                                        true,
-                                        wake_json,
-                                        sizeof(wake_json),
-                                        &wake_len);
-        if (ret != ESP_OK) {
-            s_session.last_error = ret;
-            s_session.state = SESSION_STATE_ERROR;
-            session_notify_update();
-            return ret;
-        }
-
-        ret = session_send_json(wake_json, wake_len);
-        if (ret != ESP_OK) {
-            s_session.last_error = ret;
-            s_session.state = SESSION_STATE_ERROR;
-            session_notify_update();
-            return ret;
-        }
-
-        ret = session_enable_streaming(true);
-        if (ret != ESP_OK) {
-            s_session.last_error = ret;
-            s_session.state = SESSION_STATE_ERROR;
-            session_notify_update();
-            return ret;
-        }
-
-        s_session.state = SESSION_STATE_LISTENING;
-        s_session.session_active = true;
-        s_session.wake_sent = true;
-        s_session.streaming_enabled = true;
-        snprintf(s_session.session_id, sizeof(s_session.session_id), "%s", msg.session_id);
+static esp_err_t session_handle_error(const protocol_message_t *msg)
+{
+    if (msg != NULL && strcmp(msg->error.code, "server_busy") == 0 && msg->error.retryable) {
         s_session.last_error = ESP_OK;
-        session_notify_update();
         return ESP_OK;
     }
 
-    if (msg.type == PROTOCOL_MSG_TURN_NEW) {
-        if (!s_session.session_active || strcmp(msg.session_id, s_session.session_id) != 0 || msg.turn_id[0] == '\0') {
-            return ESP_ERR_INVALID_STATE;
-        }
-        if (s_session.output_context_active) {
-            session_clear_downlink();
-        }
-        snprintf(s_session.active_turn_id, sizeof(s_session.active_turn_id), "%s", msg.turn_id);
-        s_session.output_text[0] = '\0';
-        s_session.output_context_active = true;
-        s_session.state = SESSION_STATE_THINKING;
-        s_session.last_error = ESP_OK;
-        session_notify_update();
-        return ESP_OK;
-    }
+    s_session.last_error = ESP_FAIL;
+    s_session.state = SESSION_STATE_ERROR;
+    s_session.output_context_active = false;
+    s_session.output_playback_active = false;
+    s_session.output_pending_done = false;
+    s_session.output_backlog_ms = 0;
+    session_clear_downlink();
+    session_notify_update();
+    return ESP_FAIL;
+}
 
-    if (msg.type == PROTOCOL_MSG_OUTPUT_TEXT) {
-        if (!s_session.session_active || strcmp(msg.session_id, s_session.session_id) != 0 ||
-            strcmp(msg.turn_id, s_session.active_turn_id) != 0) {
-            return ESP_ERR_INVALID_STATE;
-        }
-        s_session.output_context_active = true;
-        s_session.state = SESSION_STATE_SPEAKING;
-        snprintf(s_session.output_text, sizeof(s_session.output_text), "%s", msg.text);
-        s_session.last_error = ESP_OK;
-        session_notify_update();
-        return ESP_OK;
-    }
+static esp_err_t session_enter_error(esp_err_t error)
+{
+    s_session.last_error = error == ESP_OK ? ESP_FAIL : error;
+    s_session.state = SESSION_STATE_ERROR;
+    session_notify_update();
+    return s_session.last_error;
+}
 
-    if (msg.type == PROTOCOL_MSG_TURN_DONE) {
-        if (!s_session.session_active || strcmp(msg.session_id, s_session.session_id) != 0 ||
-            strcmp(msg.turn_id, s_session.active_turn_id) != 0) {
-            return ESP_ERR_INVALID_STATE;
-        }
-        s_session.output_context_active = false;
-        s_session.state = SESSION_STATE_LISTENING;
-        s_session.last_error = ESP_OK;
-        session_notify_update();
-        return ESP_OK;
-    }
+static bool session_match_session(const protocol_message_t *msg)
+{
+    return msg != NULL &&
+           s_session.session_active &&
+           strcmp(msg->session_id, s_session.session_id) == 0;
+}
 
-    if (msg.type == PROTOCOL_MSG_SESSION_CLOSE) {
-        if (!s_session.session_active || strcmp(msg.session_id, s_session.session_id) != 0) {
-            return session_send_session_id_mismatch(msg.session_id);
-        }
-        return session_close_local_pipeline(ESP_OK);
-    }
+static bool session_match_turn(const protocol_message_t *msg)
+{
+    return session_match_session(msg) &&
+           strcmp(msg->turn_id, s_session.active_turn_id) == 0;
+}
 
-    if (msg.type == PROTOCOL_MSG_ERROR) {
-        if (strcmp(msg.error.code, "server_busy") == 0 && msg.error.retryable) {
-            s_session.last_error = ESP_OK;
-            return ESP_OK;
-        }
-        s_session.last_error = ESP_FAIL;
-        s_session.state = SESSION_STATE_ERROR;
-        session_notify_update();
-        return ESP_FAIL;
-    }
-
-    return ESP_ERR_INVALID_STATE;
+static bool session_match_interrupted_turn(const protocol_message_t *msg)
+{
+    return session_match_session(msg) &&
+           s_interrupted_turn_id[0] != '\0' &&
+           strcmp(msg->turn_id, s_interrupted_turn_id) == 0;
 }
 
 static esp_err_t session_start_transport(const session_config_t *config)
@@ -385,14 +585,47 @@ static esp_err_t session_send_json(const char *json, size_t len)
 #endif
 }
 
-static esp_err_t session_enable_streaming(bool enabled)
+static esp_err_t session_set_downlink_enabled(bool enabled)
+{
+#ifdef SESSION_HOST_TEST
+    extern esp_err_t session_test_on_downlink_enabled(bool enabled) __attribute__((weak));
+    if (session_test_on_downlink_enabled != NULL) {
+        return session_test_on_downlink_enabled(enabled);
+    }
+    return ESP_OK;
+#else
+#ifdef ESP_PLATFORM
+    return session_adapter_set_downlink_enabled(enabled);
+#else
+    return session_adapter_set_downlink_enabled != NULL ?
+        session_adapter_set_downlink_enabled(enabled) : ESP_OK;
+#endif
+#endif
+}
+
+static esp_err_t session_apply_publish(bool enabled)
 {
 #ifdef SESSION_HOST_TEST
     extern void session_test_on_streaming_enabled(bool enabled);
     session_test_on_streaming_enabled(enabled);
     return ESP_OK;
 #else
-    return session_adapter_enable_streaming(enabled);
+    return session_adapter_set_audio_publish_enabled(enabled);
+#endif
+}
+
+static esp_err_t session_apply_prefix(void)
+{
+#ifdef SESSION_HOST_TEST
+    extern esp_err_t session_test_on_voice_prefix(void) __attribute__((weak));
+    return session_test_on_voice_prefix != NULL ? session_test_on_voice_prefix() : ESP_OK;
+#else
+#ifdef ESP_PLATFORM
+    return session_adapter_publish_voice_prefix();
+#else
+    return session_adapter_publish_voice_prefix != NULL ?
+        session_adapter_publish_voice_prefix() : ESP_OK;
+#endif
 #endif
 }
 
@@ -408,7 +641,60 @@ static void session_clear_downlink(void)
 #endif
 }
 
-static esp_err_t session_close_for_timeout(void)
+static esp_err_t session_read_output(session_output_snapshot_t *out)
+{
+    if (out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *out = (session_output_snapshot_t){0};
+#ifdef SESSION_HOST_TEST
+    extern esp_err_t session_test_get_output_snapshot(session_output_snapshot_t *out) __attribute__((weak));
+    return session_test_get_output_snapshot != NULL ?
+        session_test_get_output_snapshot(out) : ESP_OK;
+#else
+#ifdef ESP_PLATFORM
+    return session_adapter_get_output_snapshot(out);
+#else
+    return session_adapter_get_output_snapshot != NULL ?
+        session_adapter_get_output_snapshot(out) : ESP_OK;
+#endif
+#endif
+}
+
+static esp_err_t session_sync_output(bool notify_if_changed)
+{
+    if (!s_session.session_active) {
+        return ESP_OK;
+    }
+
+    session_output_snapshot_t output;
+    esp_err_t ret = session_read_output(&output);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+
+    bool notify_changed =
+        s_session.output_playback_active != output.playback_active;
+    s_session.output_playback_active = output.playback_active;
+    s_session.output_backlog_ms = output.backlog_ms;
+
+    if (s_session.output_pending_done &&
+        !s_session.output_playback_active &&
+        s_session.output_backlog_ms == 0) {
+        s_session.output_pending_done = false;
+        s_session.output_context_active = false;
+        s_session.state = SESSION_STATE_LISTENING;
+        notify_changed = true;
+    }
+
+    if (notify_changed && notify_if_changed) {
+        session_notify_update();
+    }
+    return ESP_OK;
+}
+
+static esp_err_t session_close_timeout(void)
 {
     esp_err_t ret = ESP_OK;
     if (s_session.session_active) {
@@ -432,8 +718,8 @@ static esp_err_t session_close_for_timeout(void)
             }
         }
     }
-    if (s_session.streaming_enabled) {
-        esp_err_t stream_ret = session_enable_streaming(false);
+    if (s_session.audio_publish_enabled) {
+        esp_err_t stream_ret = session_set_audio_publish_enabled(false);
         if (ret == ESP_OK) {
             ret = stream_ret;
         }
@@ -443,7 +729,7 @@ static esp_err_t session_close_for_timeout(void)
     return ret;
 }
 
-static esp_err_t session_send_session_id_mismatch(const char *session_id)
+static esp_err_t session_send_mismatch(const char *session_id)
 {
     extern esp_err_t protocol_build_error(const protocol_error_t *error,
                                           const char *session_id,
@@ -478,14 +764,14 @@ static esp_err_t session_send_session_id_mismatch(const char *session_id)
     return session_send_json(json, json_len);
 }
 
-static esp_err_t session_close_local_pipeline(esp_err_t reason)
+static esp_err_t session_close_local(esp_err_t reason)
 {
     esp_err_t ret = ESP_OK;
 #ifdef SESSION_ENABLE_WORKER
     session_stop_worker();
 #endif
-    if (s_session.streaming_enabled) {
-        ret = session_enable_streaming(false);
+    if (s_session.audio_publish_enabled) {
+        ret = session_set_audio_publish_enabled(false);
     }
 #ifndef SESSION_HOST_TEST
     esp_err_t downlink_ret = session_adapter_stop_downlink();
@@ -557,6 +843,7 @@ static void session_worker_task(void *arg)
             ESP_LOGW(TAG, "SESSION_WORKER: poll ret=%s", esp_err_to_name(ret));
 #endif
         }
+        (void)session_poll_output_state();
     }
     s_session_worker_task = NULL;
     vTaskDelete(NULL);
@@ -565,6 +852,7 @@ static void session_worker_task(void *arg)
 
 static void session_reset_snapshot(void)
 {
+    s_interrupted_turn_id[0] = '\0';
     s_session = (session_snapshot_t){
         .state = SESSION_STATE_IDLE,
         .last_error = ESP_OK,

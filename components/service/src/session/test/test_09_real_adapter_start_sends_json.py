@@ -91,7 +91,7 @@ def main() -> int:
                         return ESP_OK;
                     }
 
-                    esp_err_t session_adapter_enable_streaming(bool enabled)
+                    esp_err_t session_adapter_set_audio_publish_enabled(bool enabled)
                     {
                         (void)enabled;
                         return ESP_OK;

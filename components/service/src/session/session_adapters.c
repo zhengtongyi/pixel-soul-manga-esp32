@@ -6,6 +6,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "audio_service.h"
 #include "sr_service.h"
 #include "tts_player.h"
 #include "websocket_task.h"
@@ -24,11 +25,15 @@
 #define SESSION_ADAPTER_SEND_TIMEOUT_MS 1000U
 #define SESSION_ADAPTER_CLOSE_WAIT_MS   1000U
 #define SESSION_ADAPTER_CLOSE_POLL_MS   20U
+#define SESSION_OUTPUT_MUTE_VOLUME      0
+#define SESSION_PCM_BYTES_PER_MS        32U
 
 static websocket_task_t *s_session_ws_task;
 static QueueHandle_t s_session_ws_tx_queue;
 static QueueHandle_t s_session_ws_rx_queue;
 static tts_player_t *s_session_tts_player;
+static int s_session_tts_base_volume = AUDIO_SERVICE_DEFAULT_VOLUME;
+static bool s_session_output_ducking;
 #if SESSION_TEST_BYPASS_AUDIO
 static ringbuf_handle_t s_session_audio_rx_ringbuf;
 #endif
@@ -56,6 +61,8 @@ static void session_adapter_destroy_tts_player(void)
         tts_player_destroy(s_session_tts_player);
         s_session_tts_player = NULL;
     }
+    s_session_output_ducking = false;
+    s_session_tts_base_volume = AUDIO_SERVICE_DEFAULT_VOLUME;
 }
 
 static void session_adapter_cleanup_failed_start(websocket_task_t *task, bool destroy_tts)
@@ -85,6 +92,8 @@ esp_err_t session_adapter_start_transport(const session_config_t *config)
         tts_player_config_t tts_config;
         tts_player_config_init_defaults(&tts_config);
         tts_config.audio_rx_ringbuf = config->audio_rx_ringbuf;
+        s_session_tts_base_volume = tts_config.volume;
+        s_session_output_ducking = false;
         esp_err_t tts_ret = tts_player_create(&s_session_tts_player, &tts_config);
         if (tts_ret != ESP_OK) {
             return tts_ret;
@@ -214,13 +223,35 @@ esp_err_t session_adapter_close_transport(void)
     return ret;
 }
 
-esp_err_t session_adapter_enable_streaming(bool enabled)
+esp_err_t session_adapter_set_downlink_enabled(bool enabled)
 {
 #if SESSION_TEST_BYPASS_AUDIO
     (void)enabled;
     return ESP_OK;
 #else
-    return sr_service_set_streaming(enabled);
+    if (s_session_ws_task == NULL) {
+        return ESP_OK;
+    }
+    return websocket_task_set_rx_audio_enabled(s_session_ws_task, enabled);
+#endif
+}
+
+esp_err_t session_adapter_set_audio_publish_enabled(bool enabled)
+{
+#if SESSION_TEST_BYPASS_AUDIO
+    (void)enabled;
+    return ESP_OK;
+#else
+    return sr_service_set_audio_publish_enabled(enabled);
+#endif
+}
+
+esp_err_t session_adapter_publish_voice_prefix(void)
+{
+#if SESSION_TEST_BYPASS_AUDIO
+    return ESP_OK;
+#else
+    return sr_service_publish_voice_prefix();
 #endif
 }
 
@@ -254,4 +285,51 @@ esp_err_t session_adapter_stop_downlink(void)
     }
     return ret;
 #endif
+}
+
+esp_err_t session_adapter_set_output_ducking(bool enabled)
+{
+#if SESSION_TEST_BYPASS_AUDIO
+    (void)enabled;
+    return ESP_OK;
+#else
+    if (s_session_tts_player == NULL) {
+        return enabled ? ESP_ERR_INVALID_STATE : ESP_OK;
+    }
+    if (s_session_output_ducking == enabled) {
+        return ESP_OK;
+    }
+    int target_volume = enabled ? SESSION_OUTPUT_MUTE_VOLUME : s_session_tts_base_volume;
+    esp_err_t ret = tts_player_set_volume(s_session_tts_player, target_volume);
+    if (ret == ESP_OK) {
+        s_session_output_ducking = enabled;
+    }
+    return ret;
+#endif
+}
+
+esp_err_t session_adapter_get_output_snapshot(session_output_snapshot_t *out)
+{
+    if (out == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    *out = (session_output_snapshot_t){0};
+#if SESSION_TEST_BYPASS_AUDIO
+    if (s_session_audio_rx_ringbuf != NULL) {
+        int queued_bytes = rb_bytes_filled(s_session_audio_rx_ringbuf);
+        if (queued_bytes > 0) {
+            out->playback_active = true;
+            out->backlog_ms = (uint32_t)queued_bytes / SESSION_PCM_BYTES_PER_MS;
+        }
+    }
+#else
+    if (s_session_tts_player != NULL) {
+        tts_player_snapshot_t player_snapshot;
+        tts_player_get_snapshot(s_session_tts_player, &player_snapshot);
+        out->playback_active = player_snapshot.playback_active;
+        out->backlog_ms = player_snapshot.backlog_ms;
+    }
+#endif
+    return ESP_OK;
 }

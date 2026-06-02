@@ -50,6 +50,7 @@ def main() -> int:
                     #include "esp_err.h"
                     #define PROTOCOL_ID_MAX_LEN 64U
                     #define PROTOCOL_JSON_MAX_LEN 1024U
+                    #define PROTOCOL_TEXT_MAX_LEN 256U
                     typedef enum {
                         PROTOCOL_MSG_UNKNOWN = 0,
                         PROTOCOL_MSG_SESSION_START_ACK,
@@ -60,7 +61,7 @@ def main() -> int:
                         bool accepted;
                         char session_id[PROTOCOL_ID_MAX_LEN];
                         char turn_id[PROTOCOL_ID_MAX_LEN];
-                        char text[256];
+                        char text[PROTOCOL_TEXT_MAX_LEN];
                     } protocol_message_t;
                     typedef struct {
                         char code[40];
@@ -163,9 +164,13 @@ def main() -> int:
                             printf("bad ids session=%s turn=%s\n", snap.session_id, snap.active_turn_id);
                             return 5;
                         }
-                        if (!snap.streaming_enabled) {
-                            printf("streaming disabled after turn_new\n");
+                        if (strcmp(snap.input_text, "hello") != 0 || snap.output_text[0] != '\0') {
+                            printf("bad text input=%s output=%s\n", snap.input_text, snap.output_text);
                             return 6;
+                        }
+                        if (snap.streaming_enabled) {
+                            printf("streaming opened before output_text\n");
+                            return 7;
                         }
                         return 0;
                     }

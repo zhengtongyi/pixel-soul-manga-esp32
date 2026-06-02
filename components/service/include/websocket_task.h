@@ -78,6 +78,7 @@ esp_err_t websocket_task_start(websocket_task_t *task);
 void websocket_task_notify_connect(websocket_task_t *task);
 esp_err_t websocket_task_send_json(websocket_task_t *task, const char *json, size_t len, TickType_t ticks_to_wait);
 esp_err_t websocket_task_close(websocket_task_t *task, TickType_t ticks_to_wait);
+esp_err_t websocket_task_set_rx_audio_enabled(websocket_task_t *task, bool enabled);
 
 websocket_state_t websocket_task_get_state(const websocket_task_t *task);
 esp_err_t websocket_task_get_last_error(const websocket_task_t *task);

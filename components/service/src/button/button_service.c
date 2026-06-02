@@ -94,6 +94,7 @@ static void boot_long_press_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
     (void)usr_data;
+    ESP_LOGI(TAG, "BOOT long press cb");
     post_button_event(BUTTON_ID_BOOT, BUTTON_ACTION_LONG_PRESS);
 }
 

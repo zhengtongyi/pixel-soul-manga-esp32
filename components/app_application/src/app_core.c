@@ -1,5 +1,9 @@
 #include "app_core.h"
 
+#ifndef TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED
+#define TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED 0
+#endif
+
 #include "app_application.h"
 #include "app_config.h"
 #include "app_event_bus.h"
@@ -15,14 +19,25 @@
 #include "network_service.h"
 #include "sd_service.h"
 #include "sensor_service.h"
+#if TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED
+#include "session.h"
+#include "sr_service.h"
+#endif
 #include "time_service.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 
 #define APP_GAME_MAX_MERIT 999
 #define APP_AI_WAKE_PROMPT_TEXT "请说：你好，小智"
 #define APP_AI_WAIT_NETWORK_TEXT "等待网络连接"
 #define APP_AI_WAIT_CONNECTING_TEXT "WAIT CONNECTING"
+#define APP_AI_CHECK_GATEWAY_TEXT "检查AI服务..."
+#define APP_AI_GATEWAY_OFFLINE_TEXT "AI服务未连接"
+#define APP_GATEWAY_PROBE_INTERVAL_MS 30000U
+#define APP_CORE_IDLE_POLL_MS 100U
+#define APP_KEY_INTERRUPT_SMOKE_INJECT_DELAY_MS 1000U
+#define APP_KEY_INTERRUPT_SMOKE_TIMEOUT_MS      240000U
 
 typedef struct {
     app_model_snapshot_t model;
@@ -34,8 +49,21 @@ typedef struct {
 
 static const char *TAG = "app_core";
 static app_state_t s_app;
+static bool s_ai_wake_prompt_pending;
+static int64_t s_last_gateway_probe_ms;
+#if TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED
+static bool s_key_interrupt_smoke_started;
+static bool s_key_interrupt_smoke_input_ready;
+static bool s_key_interrupt_smoke_injected;
+static bool s_key_interrupt_smoke_finished;
+static int64_t s_key_interrupt_smoke_start_ms;
+static int64_t s_key_interrupt_smoke_speaking_ms;
+#endif
 
 static void dispatch_event(const app_event_t *event);
+static void request_gateway_probe(bool force);
+static void handle_gateway_updated_event(void);
+static void poll_key_interrupt_smoke(void);
 
 static void post_app_event(app_event_type_t type)
 {
@@ -62,6 +90,9 @@ static void on_app_session_event(app_session_event_t event, void *ctx)
     case APP_SESSION_EVENT_ERROR:
         post_app_event(APP_EVENT_SESSION_ERROR);
         break;
+    case APP_SESSION_EVENT_GATEWAY_UPDATED:
+        post_app_event(APP_EVENT_GATEWAY_UPDATED);
+        break;
     default:
         break;
     }
@@ -72,6 +103,7 @@ static void init_app_state(void)
     s_app.current_page = APP_PAGE_HOME;
     s_app.game.merit_count = 0;
     s_app.ai.state = APP_AI_STATE_IDLE;
+    s_app.ai.gateway_status = APP_AI_GATEWAY_UNKNOWN;
     s_app.ai.active = false;
     s_app.ai.text[0] = '\0';
     s_app.footer.mode = APP_FOOTER_MODE_PAGE_HINTS;
@@ -168,6 +200,7 @@ static void update_footer_from_ai(void)
 static void set_ai_error(const char *text)
 {
     s_app.ai.state = APP_AI_STATE_ERROR;
+    s_app.ai.gateway_status = app_session_controller_get_gateway_status();
     s_app.ai.active = false;
     snprintf(s_app.ai.text, sizeof(s_app.ai.text), "%s", text != NULL ? text : "AI ERROR");
     update_footer_from_ai();
@@ -177,11 +210,46 @@ static void set_ai_error(const char *text)
 static void show_idle_ai_status(const char *text)
 {
     s_app.ai.state = APP_AI_STATE_IDLE;
+    s_app.ai.gateway_status = app_session_controller_get_gateway_status();
     s_app.ai.active = false;
     s_app.ai.text[0] = '\0';
     s_app.footer.mode = APP_FOOTER_MODE_AI_STATUS;
     snprintf(s_app.footer.text, sizeof(s_app.footer.text), "%s", text != NULL ? text : "");
     render_ai_state();
+}
+
+static void request_gateway_probe(bool force)
+{
+    if (!APP_SESSION_ENABLED) {
+        return;
+    }
+
+    const network_snapshot_t *network = network_service_get_snapshot();
+    if (!app_model_network_ready(network)) {
+        return;
+    }
+    if (!force && app_session_controller_has_active_session()) {
+        return;
+    }
+
+    app_ai_gateway_status_t status = app_session_controller_get_gateway_status();
+    if (!force && status == APP_AI_GATEWAY_CHECKING) {
+        return;
+    }
+
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (!force &&
+        s_last_gateway_probe_ms > 0 &&
+        now_ms - s_last_gateway_probe_ms < APP_GATEWAY_PROBE_INTERVAL_MS) {
+        return;
+    }
+
+    esp_err_t ret = app_session_controller_probe_gateway_async();
+    if (ret == ESP_OK) {
+        s_last_gateway_probe_ms = now_ms;
+    } else {
+        ESP_LOGW(TAG, "gateway probe request failed: %s", esp_err_to_name(ret));
+    }
 }
 
 static void show_ai_wake_prompt(void)
@@ -198,13 +266,25 @@ static void show_ai_wake_prompt(void)
         return;
     }
 
-    esp_err_t ret = app_session_controller_activate();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "AI activate failed: %s", esp_err_to_name(ret));
-        set_ai_error("AI ERROR");
+    app_ai_gateway_status_t gateway = app_session_controller_get_gateway_status();
+    if (gateway != APP_AI_GATEWAY_ONLINE) {
+        ESP_LOGW(TAG, "AI wake prompt waits for gateway: status=%d", gateway);
+        s_ai_wake_prompt_pending = true;
+        show_idle_ai_status(APP_AI_CHECK_GATEWAY_TEXT);
+        request_gateway_probe(true);
         return;
     }
 
+    if (!app_session_controller_is_active()) {
+        esp_err_t ret = app_session_controller_activate();
+        if (ret != ESP_OK) {
+            ESP_LOGW(TAG, "AI activate failed: %s", esp_err_to_name(ret));
+            set_ai_error("AI ERROR");
+            return;
+        }
+    }
+
+    s_ai_wake_prompt_pending = false;
     show_idle_ai_status(APP_AI_WAKE_PROMPT_TEXT);
 }
 
@@ -214,6 +294,135 @@ static void handle_session_updated_event(void)
     update_footer_from_ai();
     render_ai_state();
 }
+
+static void poll_ai_runtime(void)
+{
+    if (APP_SESSION_ENABLED && app_session_controller_poll()) {
+        handle_session_updated_event();
+    }
+}
+
+#if TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED
+static void post_key_interrupt_smoke_click(void)
+{
+    app_event_t event = {
+        .type = APP_EVENT_BUTTON,
+        .timestamp_ms = esp_timer_get_time() / 1000,
+        .payload.button = {
+            .id = BUTTON_ID_KEY,
+            .action = BUTTON_ACTION_SINGLE_CLICK,
+        },
+    };
+    esp_err_t ret = app_event_bus_post(&event);
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG, "TEST_APP_KEY_INTERRUPT post key failed: %s", esp_err_to_name(ret));
+    }
+}
+
+static void key_interrupt_smoke_fail(const char *reason, esp_err_t error)
+{
+    if (s_key_interrupt_smoke_finished) {
+        return;
+    }
+    s_key_interrupt_smoke_finished = true;
+    ESP_LOGE(TAG,
+             "TEST_APP_KEY_INTERRUPT FAIL reason=%s err=%s",
+             reason != NULL ? reason : "unknown",
+             esp_err_to_name(error));
+}
+
+static void poll_key_interrupt_smoke(void)
+{
+    if (!TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED || s_key_interrupt_smoke_finished) {
+        return;
+    }
+
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+    if (s_key_interrupt_smoke_start_ms == 0) {
+        s_key_interrupt_smoke_start_ms = now_ms;
+        ESP_LOGI(TAG, "TEST_APP_KEY_INTERRUPT START");
+    }
+    if (now_ms - s_key_interrupt_smoke_start_ms >
+        (int64_t)APP_KEY_INTERRUPT_SMOKE_TIMEOUT_MS) {
+        key_interrupt_smoke_fail("timeout", ESP_ERR_TIMEOUT);
+        return;
+    }
+
+    const network_snapshot_t *network = network_service_get_snapshot();
+    if (!app_model_network_ready(network)) {
+        return;
+    }
+    if (app_session_controller_get_gateway_status() != APP_AI_GATEWAY_ONLINE) {
+        request_gateway_probe(false);
+        return;
+    }
+    if (!s_key_interrupt_smoke_started) {
+        if (!app_session_controller_is_active()) {
+            esp_err_t activate_ret = app_session_controller_activate();
+            if (activate_ret != ESP_OK) {
+                key_interrupt_smoke_fail("activate_failed", activate_ret);
+                return;
+            }
+        }
+        esp_err_t wake_ret = sr_service_test_feed_wake();
+        if (wake_ret != ESP_OK) {
+            key_interrupt_smoke_fail("wake_latch_failed", wake_ret);
+            return;
+        }
+        ESP_LOGI(TAG, "TEST_APP_KEY_INTERRUPT WAKE_LATCHED");
+        esp_err_t start_ret = app_session_controller_start();
+        if (start_ret != ESP_OK) {
+            key_interrupt_smoke_fail("session_start_failed", start_ret);
+            return;
+        }
+        s_key_interrupt_smoke_started = true;
+        ESP_LOGI(TAG, "TEST_APP_KEY_INTERRUPT SESSION_STARTED");
+    }
+
+    session_snapshot_t snap = session_get_snapshot();
+    if (!s_key_interrupt_smoke_input_ready &&
+        snap.session_active &&
+        snap.state == SESSION_STATE_LISTENING &&
+        snap.voice_input_ready) {
+        s_key_interrupt_smoke_input_ready = true;
+        ESP_LOGI(TAG,
+                 "TEST_APP_KEY_INTERRUPT INPUT_READY session=%s",
+                 snap.session_id);
+    }
+
+    if (!s_key_interrupt_smoke_injected &&
+        snap.state == SESSION_STATE_SPEAKING &&
+        snap.output_context_active &&
+        snap.input_text[0] != '\0') {
+        if (s_key_interrupt_smoke_speaking_ms == 0) {
+            s_key_interrupt_smoke_speaking_ms = now_ms;
+            ESP_LOGI(TAG,
+                     "TEST_APP_KEY_INTERRUPT SPEAKING turn=%s",
+                     snap.active_turn_id);
+            return;
+        }
+        if (now_ms - s_key_interrupt_smoke_speaking_ms >=
+            (int64_t)APP_KEY_INTERRUPT_SMOKE_INJECT_DELAY_MS) {
+            s_key_interrupt_smoke_injected = true;
+            ESP_LOGI(TAG, "TEST_APP_KEY_INTERRUPT INJECT_KEY");
+            post_key_interrupt_smoke_click();
+        }
+        return;
+    }
+
+    if (s_key_interrupt_smoke_injected &&
+        snap.state == SESSION_STATE_LISTENING &&
+        !snap.output_context_active) {
+        s_key_interrupt_smoke_finished = true;
+        ESP_LOGI(TAG, "TEST_APP_KEY_INTERRUPT PASS");
+        (void)app_session_controller_stop();
+    }
+}
+#else
+static void poll_key_interrupt_smoke(void)
+{
+}
+#endif
 
 static void handle_session_error_event(void)
 {
@@ -233,8 +442,14 @@ static void handle_sr_wake_word_event(void)
         show_idle_ai_status(APP_AI_WAIT_NETWORK_TEXT);
         return;
     }
+    if (app_session_controller_get_gateway_status() != APP_AI_GATEWAY_ONLINE) {
+        ESP_LOGW(TAG, "AI wake ignored: gateway not ready");
+        show_idle_ai_status(APP_AI_CHECK_GATEWAY_TEXT);
+        request_gateway_probe(true);
+        return;
+    }
 
-    if (app_session_controller_is_active()) {
+    if (app_session_controller_has_active_session()) {
         ESP_LOGI(TAG, "AI wake ignored: session active");
         return;
     }
@@ -303,6 +518,21 @@ static void handle_game_button(button_action_t action)
 
 static void handle_key_button(button_action_t action)
 {
+    if (action == BUTTON_ACTION_SINGLE_CLICK) {
+        esp_err_t interrupt_ret = app_session_controller_interrupt_output();
+        if (interrupt_ret == ESP_OK) {
+            handle_session_updated_event();
+            return;
+        }
+        if (interrupt_ret != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG,
+                     "KEY local output interrupt failed: %s",
+                     esp_err_to_name(interrupt_ret));
+            handle_session_updated_event();
+            return;
+        }
+    }
+
     if (action == BUTTON_ACTION_VERY_LONG_PRESS &&
         s_app.current_page == APP_PAGE_INFO) {
         ESP_LOGI(TAG, "Info KEY very long press: reset Wi-Fi and start provisioning");
@@ -340,9 +570,16 @@ static void handle_boot_button(button_action_t action)
         go_to_page(APP_PAGE_HOME);
         break;
 
-    case BUTTON_ACTION_LONG_PRESS:
-        if (app_session_controller_is_ai_active() || app_session_controller_is_active()) {
+    case BUTTON_ACTION_LONG_PRESS: {
+        bool ai_active = app_session_controller_is_active();
+        bool session_active = app_session_controller_has_active_session();
+        ESP_LOGI(TAG,
+                 "BOOT long press: ai_active=%d session_active=%d",
+                 ai_active ? 1 : 0,
+                 session_active ? 1 : 0);
+        if (ai_active || session_active) {
             ESP_LOGI(TAG, "BOOT long press: stop AI");
+            s_ai_wake_prompt_pending = false;
             esp_err_t ret = app_session_controller_stop();
             if (ret != ESP_OK) {
                 ESP_LOGW(TAG, "AI session stop failed: %s", esp_err_to_name(ret));
@@ -353,6 +590,7 @@ static void handle_boot_button(button_action_t action)
             show_ai_wake_prompt();
         }
         break;
+    }
 
     default:
         ESP_LOGW(TAG, "unhandled BOOT action: %d", action);
@@ -381,6 +619,30 @@ static void handle_button_event(const button_service_event_t *button)
     }
 }
 
+static void handle_gateway_updated_event(void)
+{
+    app_ai_gateway_status_t status = app_session_controller_get_gateway_status();
+    s_app.ai.gateway_status = status;
+
+    if (s_ai_wake_prompt_pending) {
+        if (status == APP_AI_GATEWAY_ONLINE) {
+            s_ai_wake_prompt_pending = false;
+            show_ai_wake_prompt();
+            return;
+        }
+        if (status == APP_AI_GATEWAY_OFFLINE) {
+            show_idle_ai_status(APP_AI_GATEWAY_OFFLINE_TEXT);
+            return;
+        }
+        show_idle_ai_status(APP_AI_CHECK_GATEWAY_TEXT);
+        return;
+    }
+
+    app_session_controller_get_ai_model(&s_app.ai);
+    refresh_service_model();
+    refresh_data_bound_page();
+}
+
 static void handle_network_updated_event(void)
 {
     const network_snapshot_t *snap = network_service_get_snapshot();
@@ -388,7 +650,9 @@ static void handle_network_updated_event(void)
         if (app_model_network_ready(snap)) {
             time_service_on_network_connected();
             time_service_refresh_snapshot();
+            request_gateway_probe(false);
         } else if (!snap->wifi_connected || !snap->has_ip) {
+            s_ai_wake_prompt_pending = false;
             time_service_on_network_disconnected();
         }
     }
@@ -499,11 +763,16 @@ esp_err_t app_core_start(void)
     while (true) {
         app_event_t event;
 
-        if (!app_event_bus_receive(&event, 1000)) {
+        if (!app_event_bus_receive(&event, APP_CORE_IDLE_POLL_MS)) {
+            poll_ai_runtime();
+            poll_key_interrupt_smoke();
+            request_gateway_probe(false);
             continue;
         }
 
         dispatch_event(&event);
+        poll_ai_runtime();
+        poll_key_interrupt_smoke();
     }
 
     return ESP_OK;
@@ -542,6 +811,10 @@ static void dispatch_event(const app_event_t *event)
 
     case APP_EVENT_SESSION_ERROR:
         handle_session_error_event();
+        break;
+
+    case APP_EVENT_GATEWAY_UPDATED:
+        handle_gateway_updated_event();
         break;
 
     default:

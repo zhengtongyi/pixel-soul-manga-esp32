@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T02: Session start sends session_start, handles ack, sends wake_start, and enters LISTENING."""
+"""T02: Session start sends session_start, handles ack, sends wake_start, and enters LISTENING without uplink."""
 
 from __future__ import annotations
 
@@ -53,6 +53,7 @@ def main() -> int:
                     #include "esp_err.h"
                     #define PROTOCOL_ID_MAX_LEN 64U
                     #define PROTOCOL_JSON_MAX_LEN 1024U
+                    #define PROTOCOL_TEXT_MAX_LEN 256U
                     typedef enum {
                         PROTOCOL_MSG_UNKNOWN = 0,
                         PROTOCOL_MSG_SESSION_START_ACK,
@@ -161,7 +162,7 @@ def main() -> int:
                             return 4;
                         }
                         session_snapshot_t snap = session_get_snapshot();
-                        if (snap.state != SESSION_STATE_LISTENING || !snap.session_active || !snap.wake_sent || !snap.streaming_enabled) {
+                        if (snap.state != SESSION_STATE_LISTENING || !snap.session_active || !snap.wake_sent || snap.streaming_enabled) {
                             printf("bad snapshot state=%d active=%d wake=%d streaming=%d\n", snap.state, snap.session_active, snap.wake_sent, snap.streaming_enabled);
                             return 5;
                         }
@@ -173,7 +174,7 @@ def main() -> int:
                             printf("missing wake_start sent_count=%u second=%s\n", (unsigned)sent_count, sent_json[1]);
                             return 7;
                         }
-                        if (streaming_call_count != 1) {
+                        if (streaming_call_count != 0) {
                             printf("streaming call count=%d\n", streaming_call_count);
                             return 8;
                         }

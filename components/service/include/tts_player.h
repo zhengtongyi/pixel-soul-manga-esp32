@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "esp_err.h"
@@ -20,10 +21,19 @@ typedef struct {
     int volume;
 } tts_player_config_t;
 
+typedef struct {
+    bool running;
+    bool playback_active;
+    uint32_t queued_bytes;
+    uint32_t backlog_ms;
+} tts_player_snapshot_t;
+
 void tts_player_config_init_defaults(tts_player_config_t *config);
 
 esp_err_t tts_player_create(tts_player_t **out_player, const tts_player_config_t *config);
 esp_err_t tts_player_start(tts_player_t *player);
+esp_err_t tts_player_set_volume(tts_player_t *player, int volume);
+void tts_player_get_snapshot(tts_player_t *player, tts_player_snapshot_t *out);
 esp_err_t tts_player_clear(tts_player_t *player);
 esp_err_t tts_player_stop(tts_player_t *player);
 void tts_player_destroy(tts_player_t *player);

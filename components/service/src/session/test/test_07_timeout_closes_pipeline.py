@@ -72,9 +72,12 @@ def main() -> int:
                     #include "esp_err.h"
                     #define PROTOCOL_ID_MAX_LEN 64U
                     #define PROTOCOL_JSON_MAX_LEN 1024U
+                    #define PROTOCOL_TEXT_MAX_LEN 256U
                     typedef enum {
                         PROTOCOL_MSG_UNKNOWN = 0,
                         PROTOCOL_MSG_SESSION_START_ACK,
+                        PROTOCOL_MSG_TURN_NEW,
+                        PROTOCOL_MSG_OUTPUT_TEXT,
                     } protocol_msg_type_t;
                     typedef struct {
                         protocol_msg_type_t type;
@@ -146,6 +149,18 @@ def main() -> int:
                             snprintf(out->session_id, sizeof(out->session_id), "sess_001");
                             return ESP_OK;
                         }
+                        if (strstr(json, "turn_new") != NULL) {
+                            out->type = PROTOCOL_MSG_TURN_NEW;
+                            snprintf(out->session_id, sizeof(out->session_id), "sess_001");
+                            snprintf(out->turn_id, sizeof(out->turn_id), "turn_001");
+                            return ESP_OK;
+                        }
+                        if (strstr(json, "output_text") != NULL) {
+                            out->type = PROTOCOL_MSG_OUTPUT_TEXT;
+                            snprintf(out->session_id, sizeof(out->session_id), "sess_001");
+                            snprintf(out->turn_id, sizeof(out->turn_id), "turn_001");
+                            return ESP_OK;
+                        }
                         return ESP_FAIL;
                     }
 
@@ -174,9 +189,16 @@ def main() -> int:
                             .client_id = "client_001",
                             .websocket_uri = "ws://127.0.0.1:8765/ws",
                         };
-                        if (session_start(&config) != ESP_OK || session_test_feed_json("{\"type\":\"session_start_ack\"}") != ESP_OK) {
+                        if (session_start(&config) != ESP_OK ||
+                            session_test_feed_json("{\"type\":\"session_start_ack\"}") != ESP_OK ||
+                            session_test_feed_json("{\"type\":\"turn_new\"}") != ESP_OK ||
+                            session_test_feed_json("{\"type\":\"output_text\"}") != ESP_OK) {
                             printf("setup failed\n");
                             return 1;
+                        }
+                        if (session_set_audio_publish_enabled(true) != ESP_OK) {
+                            printf("publish enable failed\n");
+                            return 6;
                         }
                         session_ws_rx_item_t timeout = {
                             .type = SESSION_WS_RX_IDLE_TIMEOUT,
@@ -192,7 +214,7 @@ def main() -> int:
                         }
                         if (streaming_enabled_calls != 1 || streaming_disabled_calls != 1) {
                             printf("bad streaming calls enable=%d disable=%d\n", streaming_enabled_calls, streaming_disabled_calls);
-                            return 4;
+                            return 7;
                         }
                         if (session_close_sent != 1) {
                             printf("session_close_sent=%d\n", session_close_sent);

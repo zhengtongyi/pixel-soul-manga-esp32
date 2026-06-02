@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T18: turn_done closes the current output context and returns to listening."""
+"""T18: turn_done waits for local playback drain before returning to listening."""
 
 from __future__ import annotations
 
@@ -43,9 +43,10 @@ def main() -> int:
                 #include "esp_err.h"
                 #define PROTOCOL_ID_MAX_LEN 64U
                 #define PROTOCOL_JSON_MAX_LEN 1024U
+                #define PROTOCOL_TEXT_MAX_LEN 256U
                 typedef enum { PROTOCOL_MSG_UNKNOWN = 0, PROTOCOL_MSG_SESSION_START_ACK, PROTOCOL_MSG_TURN_NEW, PROTOCOL_MSG_OUTPUT_TEXT, PROTOCOL_MSG_TURN_DONE } protocol_msg_type_t;
                 typedef struct { char code[40]; char message[128]; bool retryable; char scope[16]; } protocol_error_t;
-                typedef struct { protocol_msg_type_t type; bool accepted; char session_id[PROTOCOL_ID_MAX_LEN]; char turn_id[PROTOCOL_ID_MAX_LEN]; protocol_error_t error; } protocol_message_t;
+                typedef struct { protocol_msg_type_t type; bool accepted; char session_id[PROTOCOL_ID_MAX_LEN]; char turn_id[PROTOCOL_ID_MAX_LEN]; char text[PROTOCOL_TEXT_MAX_LEN]; protocol_error_t error; } protocol_message_t;
                 esp_err_t protocol_build_session_start(const char *client_id, const char *trace_id, char *out, size_t out_size, size_t *out_len);
                 esp_err_t protocol_build_wake_start(const char *session_id, const char *trace_id, const char *reason, bool cold_start_warmup, char *out, size_t out_size, size_t *out_len);
                 esp_err_t protocol_parse_text(const char *json, size_t len, protocol_message_t *out, protocol_error_t *error);
@@ -97,6 +98,13 @@ def main() -> int:
                 }
                 esp_err_t session_test_on_send_json(const char *json, size_t len) { (void)json; (void)len; return ESP_OK; }
                 void session_test_on_streaming_enabled(bool enabled) { (void)enabled; }
+                static bool playback_active = true;
+                esp_err_t session_test_get_output_snapshot(session_output_snapshot_t *out)
+                {
+                    out->playback_active = playback_active;
+                    out->backlog_ms = playback_active ? 200 : 0;
+                    return ESP_OK;
+                }
 
                 int main(void)
                 {
@@ -107,9 +115,26 @@ def main() -> int:
                     if (session_test_feed_json("{\"type\":\"output_text\"}") != ESP_OK) return 3;
                     if (session_test_feed_json("{\"type\":\"turn_done\"}") != ESP_OK) return 4;
                     session_snapshot_t snap = session_get_snapshot();
-                    if (snap.state != SESSION_STATE_LISTENING || snap.output_context_active || !snap.streaming_enabled || !snap.session_active) {
-                        printf("bad snapshot state=%d output=%d streaming=%d active=%d\n", snap.state, snap.output_context_active, snap.streaming_enabled, snap.session_active);
+                    if (snap.state != SESSION_STATE_SPEAKING || !snap.output_context_active ||
+                        !snap.output_playback_active || !snap.output_pending_done ||
+                        snap.output_backlog_ms != 200 || snap.streaming_enabled || !snap.session_active) {
+                        printf("bad pending snapshot state=%d output=%d playback=%d pending=%d backlog=%u streaming=%d active=%d\n",
+                               snap.state, snap.output_context_active, snap.output_playback_active,
+                               snap.output_pending_done, (unsigned)snap.output_backlog_ms,
+                               snap.streaming_enabled, snap.session_active);
                         return 5;
+                    }
+                    playback_active = false;
+                    if (session_poll_output_state() != ESP_OK) return 6;
+                    snap = session_get_snapshot();
+                    if (snap.state != SESSION_STATE_LISTENING || snap.output_context_active ||
+                        snap.output_playback_active || snap.output_pending_done ||
+                        snap.output_backlog_ms != 0 || snap.streaming_enabled || !snap.session_active) {
+                        printf("bad drained snapshot state=%d output=%d playback=%d pending=%d backlog=%u streaming=%d active=%d\n",
+                               snap.state, snap.output_context_active, snap.output_playback_active,
+                               snap.output_pending_done, (unsigned)snap.output_backlog_ms,
+                               snap.streaming_enabled, snap.session_active);
+                        return 7;
                     }
                     return 0;
                 }

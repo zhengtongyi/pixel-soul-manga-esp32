@@ -172,7 +172,7 @@ def main() -> int:
                             printf("bad state=%d output=%d\n", snap.state, snap.output_context_active);
                             return 3;
                         }
-                        if (!snap.streaming_enabled || streaming_enabled_calls != 1 || streaming_disabled_calls != 0) {
+                        if (snap.streaming_enabled || streaming_enabled_calls != 0 || streaming_disabled_calls != 0) {
                             printf("bad streaming snapshot=%d enabled_calls=%d disabled_calls=%d\n", snap.streaming_enabled, streaming_enabled_calls, streaming_disabled_calls);
                             return 4;
                         }

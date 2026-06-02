@@ -47,6 +47,11 @@ idf_component_register(
         esp_timer
         freertos
         log
+        lwip
 )
 
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LV_LVGL_H_INCLUDE_SIMPLE)
+
+if(DEFINED TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED=${TEST_APP_KEY_INTERRUPT_SMOKE_ENABLED})
+endif()

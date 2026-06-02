@@ -26,13 +26,7 @@ bool app_model_network_ready(const network_snapshot_t *net)
 static const char *info_ai_status_from_app_ai(const network_snapshot_t *net, const app_ai_model_t *ai)
 {
     if (!app_model_network_ready(net)) {
-        if (net != NULL &&
-            (net->status == NETWORK_STATUS_PROVISIONING ||
-             net->status == NETWORK_STATUS_CONFIG_REQUIRED ||
-             net->provisioning_active)) {
-            return "Setup Wi-Fi";
-        }
-        return "Offline";
+        return "Net Offline";
     }
 
     if (ai == NULL) {
@@ -51,6 +45,18 @@ static const char *info_ai_status_from_app_ai(const network_snapshot_t *net, con
     case APP_AI_STATE_ERROR:
         return "Error";
     case APP_AI_STATE_IDLE:
+    default:
+        break;
+    }
+
+    switch (ai->gateway_status) {
+    case APP_AI_GATEWAY_CHECKING:
+        return "Checking";
+    case APP_AI_GATEWAY_ONLINE:
+        return "Gateway Online";
+    case APP_AI_GATEWAY_OFFLINE:
+        return "Gateway Offline";
+    case APP_AI_GATEWAY_UNKNOWN:
     default:
         return "Ready";
     }

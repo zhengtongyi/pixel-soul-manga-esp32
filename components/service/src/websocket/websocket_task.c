@@ -17,7 +17,9 @@
 #define WS_URI_MAX_PATH_LEN 128
 #define WS_TX_AUDIO_LOG_INTERVAL_MS 500
 #define WS_TX_AUDIO_LOG_BYTES       16000U
-#define WS_RX_AUDIO_WRITE_TIMEOUT_MS 5000U
+#define WS_RX_AUDIO_LOG_INTERVAL_MS 500
+#define WS_RX_AUDIO_LOG_BYTES       32000U
+#define WS_RX_AUDIO_WRITE_TIMEOUT_MS 100U
 
 typedef enum {
     WEBSOCKET_FRAME_TEXT = 0,
@@ -53,9 +55,14 @@ struct websocket_task {
     uint8_t audio_tx_buf[WEBSOCKET_TASK_AUDIO_BUFFER_SIZE];
     int64_t last_rx_frame_ms;
     int64_t last_tx_audio_log_ms;
+    int64_t last_rx_audio_log_ms;
     uint32_t tx_audio_bytes;
     uint32_t tx_audio_frames;
     uint32_t tx_audio_last_log_bytes;
+    uint32_t rx_audio_bytes;
+    uint32_t rx_audio_frames;
+    uint32_t rx_audio_last_log_bytes;
+    volatile bool rx_audio_enabled;
 };
 
 static void websocket_task_main(void *arg);
@@ -75,7 +82,7 @@ static void websocket_post_closed(websocket_task_t *task);
 static void websocket_post_error(websocket_task_t *task, esp_err_t error);
 static void websocket_post_rx_idle_timeout(websocket_task_t *task);
 static int64_t websocket_now_ms(void);
-static void websocket_note_tx_binary(websocket_task_t *task, size_t len);
+static void websocket_note_tx_binary(websocket_task_t *task, size_t len, int tx_filled, int tx_available);
 static void websocket_note_rx_frame(websocket_task_t *task);
 static void websocket_maybe_post_rx_idle_timeout(websocket_task_t *task);
 static esp_err_t parse_uri(const char *uri, websocket_uri_t *out);
@@ -102,6 +109,7 @@ esp_err_t websocket_task_create(websocket_task_t **out_task, const websocket_tas
     task->config.task_priority = config->task_priority ? config->task_priority : WEBSOCKET_TASK_DEFAULT_PRIORITY;
     task->state = WS_STATE_DISCONNECTED;
     task->last_error = ESP_OK;
+    task->rx_audio_enabled = true;
 
     *out_task = task;
     return ESP_OK;
@@ -167,6 +175,16 @@ esp_err_t websocket_task_close(websocket_task_t *task, TickType_t ticks_to_wait)
         .type = WEBSOCKET_TX_CLOSE,
     };
     return xQueueSend(task->config.tx_queue, &item, ticks_to_wait) == pdTRUE ? ESP_OK : ESP_ERR_TIMEOUT;
+}
+
+esp_err_t websocket_task_set_rx_audio_enabled(websocket_task_t *task, bool enabled)
+{
+    if (task == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    task->rx_audio_enabled = enabled;
+    ESP_LOGI(TAG, "WS_RX_AUDIO enabled=%d", enabled ? 1 : 0);
+    return ESP_OK;
 }
 
 websocket_state_t websocket_task_get_state(const websocket_task_t *task)
@@ -257,11 +275,13 @@ static void websocket_audio_tx_ringbuf_get(websocket_task_t *task)
         if (n <= 0) {
             return;
         }
+        int tx_filled = rb_bytes_filled(task->config.audio_tx_ringbuf);
+        int tx_available = rb_bytes_available(task->config.audio_tx_ringbuf);
         if (websocket_send_binary(task, task->audio_tx_buf, (size_t)n) != ESP_OK) {
             websocket_close_and_disconnect(task, ESP_FAIL);
             return;
         }
-        websocket_note_tx_binary(task, (size_t)n);
+        websocket_note_tx_binary(task, (size_t)n, tx_filled, tx_available);
     }
 }
 
@@ -343,9 +363,13 @@ static esp_err_t websocket_connect(websocket_task_t *task)
 
     task->last_rx_frame_ms = websocket_now_ms();
     task->last_tx_audio_log_ms = 0;
+    task->last_rx_audio_log_ms = 0;
     task->tx_audio_bytes = 0;
     task->tx_audio_frames = 0;
     task->tx_audio_last_log_bytes = 0;
+    task->rx_audio_bytes = 0;
+    task->rx_audio_frames = 0;
+    task->rx_audio_last_log_bytes = 0;
     return ESP_OK;
 }
 
@@ -509,11 +533,59 @@ static esp_err_t websocket_write_rx_audio(websocket_task_t *task, const uint8_t 
     if (task == NULL || data == NULL || len > INT_MAX) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (!task->rx_audio_enabled) {
+        int64_t now_ms = websocket_now_ms();
+        if (task->last_rx_audio_log_ms == 0 ||
+            now_ms - task->last_rx_audio_log_ms >= WS_RX_AUDIO_LOG_INTERVAL_MS) {
+            ESP_LOGI(TAG, "WS_RX_AUDIO dropped len=%u rx_enabled=0", (unsigned)len);
+            task->last_rx_audio_log_ms = now_ms;
+        }
+        return ESP_OK;
+    }
+    int rx_filled_before = rb_bytes_filled(task->config.audio_rx_ringbuf);
+    int rx_available_before = rb_bytes_available(task->config.audio_rx_ringbuf);
+    int64_t start_ms = websocket_now_ms();
     int written = rb_write(task->config.audio_rx_ringbuf,
                            (char *)data,
                            (int)len,
                            pdMS_TO_TICKS(WS_RX_AUDIO_WRITE_TIMEOUT_MS));
-    return written == (int)len ? ESP_OK : ESP_ERR_NO_MEM;
+    int64_t waited_ms = websocket_now_ms() - start_ms;
+    int rx_filled_after = rb_bytes_filled(task->config.audio_rx_ringbuf);
+    int rx_available_after = rb_bytes_available(task->config.audio_rx_ringbuf);
+    if (written != (int)len) {
+        ESP_LOGW(TAG,
+                 "WS_RX_AUDIO write_failed len=%u written=%d waited_ms=%lld rx_filled=%d rx_avail=%d",
+                 (unsigned)len,
+                 written,
+                 (long long)waited_ms,
+                 rx_filled_after,
+                 rx_available_after);
+        return ESP_ERR_NO_MEM;
+    }
+
+    task->rx_audio_bytes += (uint32_t)written;
+    task->rx_audio_frames++;
+    uint32_t delta_bytes = task->rx_audio_bytes - task->rx_audio_last_log_bytes;
+    int64_t now_ms = websocket_now_ms();
+    if (task->last_rx_audio_log_ms == 0 ||
+        now_ms - task->last_rx_audio_log_ms >= WS_RX_AUDIO_LOG_INTERVAL_MS ||
+        delta_bytes >= WS_RX_AUDIO_LOG_BYTES ||
+        waited_ms > 20) {
+        ESP_LOGI(TAG,
+                 "WS_RX_AUDIO total_bytes=%u delta_bytes=%u frames=%u len=%u waited_ms=%lld rx_before=%d/%d rx_after=%d/%d",
+                 (unsigned)task->rx_audio_bytes,
+                 (unsigned)delta_bytes,
+                 (unsigned)task->rx_audio_frames,
+                 (unsigned)len,
+                 (long long)waited_ms,
+                 rx_filled_before,
+                 rx_available_before,
+                 rx_filled_after,
+                 rx_available_after);
+        task->last_rx_audio_log_ms = now_ms;
+        task->rx_audio_last_log_bytes = task->rx_audio_bytes;
+    }
+    return ESP_OK;
 }
 
 static void websocket_post_rx_json(websocket_task_t *task, const uint8_t *data, size_t len)
@@ -564,7 +636,7 @@ static int64_t websocket_now_ms(void)
     return esp_timer_get_time() / 1000;
 }
 
-static void websocket_note_tx_binary(websocket_task_t *task, size_t len)
+static void websocket_note_tx_binary(websocket_task_t *task, size_t len, int tx_filled, int tx_available)
 {
     int64_t now_ms = websocket_now_ms();
     task->tx_audio_bytes += (uint32_t)len;
@@ -575,10 +647,14 @@ static void websocket_note_tx_binary(websocket_task_t *task, size_t len)
         now_ms - task->last_tx_audio_log_ms >= WS_TX_AUDIO_LOG_INTERVAL_MS ||
         delta_bytes >= WS_TX_AUDIO_LOG_BYTES) {
         ESP_LOGI(TAG,
-                 "WS_TX_AUDIO total_bytes=%u delta_bytes=%u frames=%u",
+                 "WS_TX_AUDIO total_bytes=%u delta_bytes=%u frames=%u tx_filled=%d tx_avail=%d rx_filled=%d rx_avail=%d",
                  (unsigned)task->tx_audio_bytes,
                  (unsigned)delta_bytes,
-                 (unsigned)task->tx_audio_frames);
+                 (unsigned)task->tx_audio_frames,
+                 tx_filled,
+                 tx_available,
+                 rb_bytes_filled(task->config.audio_rx_ringbuf),
+                 rb_bytes_available(task->config.audio_rx_ringbuf));
         task->last_tx_audio_log_ms = now_ms;
         task->tx_audio_last_log_bytes = task->tx_audio_bytes;
     }

@@ -50,6 +50,7 @@ def main() -> int:
                     #include "esp_err.h"
                     #define PROTOCOL_ID_MAX_LEN 64U
                     #define PROTOCOL_JSON_MAX_LEN 1024U
+                    #define PROTOCOL_TEXT_MAX_LEN 256U
                     typedef enum {
                         PROTOCOL_MSG_UNKNOWN = 0,
                         PROTOCOL_MSG_SESSION_START_ACK,
@@ -175,7 +176,7 @@ def main() -> int:
                             return 2;
                         }
                         session_snapshot_t after_close = session_get_snapshot();
-                        if (after_close.state != SESSION_STATE_LISTENING || !after_close.session_active || !after_close.streaming_enabled || mismatch_error_sent != 1) {
+                        if (after_close.state != SESSION_STATE_LISTENING || !after_close.session_active || after_close.streaming_enabled || mismatch_error_sent != 1) {
                             printf("bad mismatch state=%d active=%d streaming=%d mismatch=%d\n", after_close.state, after_close.session_active, after_close.streaming_enabled, mismatch_error_sent);
                             return 3;
                         }
@@ -184,7 +185,7 @@ def main() -> int:
                             return 4;
                         }
                         session_snapshot_t after_busy = session_get_snapshot();
-                        if (after_busy.state != SESSION_STATE_LISTENING || !after_busy.session_active || !after_busy.streaming_enabled || streaming_disabled_calls != 0) {
+                        if (after_busy.state != SESSION_STATE_LISTENING || !after_busy.session_active || after_busy.streaming_enabled || streaming_disabled_calls != 0) {
                             printf("bad busy state=%d active=%d streaming=%d disabled=%d\n", after_busy.state, after_busy.session_active, after_busy.streaming_enabled, streaming_disabled_calls);
                             return 5;
                         }

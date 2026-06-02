@@ -27,8 +27,14 @@ def main() -> int:
         cmake = CMAKE.read_text(encoding="utf-8")
         require("session_adapter_send_json" in adapter, "missing session_adapter_send_json")
         require("websocket_task_send_json" in adapter, "adapter does not use WebSocketTask send API")
-        require("session_adapter_enable_streaming" in adapter, "missing session_adapter_enable_streaming")
-        require("sr_service_set_streaming" in adapter, "adapter does not use SRService streaming API")
+        require("session_adapter_set_audio_publish_enabled" in adapter, "missing audio publish adapter")
+        require("sr_service_set_audio_publish_enabled" in adapter, "adapter does not use SRService audio publish API")
+        require("session_adapter_publish_voice_prefix" in adapter,
+                "missing SR voice prefix publish adapter")
+        require("sr_service_publish_voice_prefix" in adapter,
+                "adapter does not use SRService voice prefix API")
+        require("session_adapter_get_voice_activity_active" not in adapter,
+                "Session adapter must not poll SR voice activity state")
         require('"src/session/session_adapters.c"' in cmake, "session_adapters.c is not registered in CMake")
         result = "PASS"
         return 0
