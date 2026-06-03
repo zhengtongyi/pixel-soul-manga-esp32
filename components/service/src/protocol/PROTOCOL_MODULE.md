@@ -287,7 +287,7 @@ src/protocol/test/test_protocol.c
 
 ## 9. turn_terminate
 
-设备侧 `KEY` 单击在 `SPEAKING` 期间会触发协议级 turn 终止。Session 会先本地停止 TTS、清空旧下行 PCM、回到 `LISTENING`，再发送 `turn_terminate` 通知云端取消当前 turn；本地 UX 不等待 ACK。
+设备侧 `KEY` 单击在 `SPEAKING` 期间会触发协议级 turn 终止。Session 会先本地停止 TTS、清空旧下行 PCM、关闭 audio publish 并清空已排队上行 PCM、把 `active_turn_id` 置为无效值并回到 `LISTENING`，再发送 `turn_terminate` 通知云端取消当前 turn；本地 UX 不等待 ACK。
 
 ```json
 {
@@ -312,7 +312,7 @@ src/protocol/test/test_protocol.c
 }
 ```
 
-`turn_terminate_ack.accepted=true` 表示云端已接收并使当前 turn 失效，不表示 Agent/TTS provider 已经完全退出。`accepted=false` 表示云端没有终止该 turn，例如 `no_active_turn` 或 `turn_mismatch`；设备侧仍保持本地已停止输出的状态。
+`turn_terminate_ack.accepted=true` 表示云端已接收并使当前 turn 失效，不表示 Agent/TTS provider 已经完全退出。`accepted=false` 表示云端没有终止该 turn，例如 `no_active_turn` 或 `turn_mismatch`；设备侧仍保持本地已停止输出的状态。KEY 后旧 turn 下行通过 `active_turn_id` 不匹配直接忽略，直到新的 `turn_new` 到达。
 
 运行方式与其他组件测试一致：`app_main.c` 在测试宏开启后调用 `test_run_protocol()` 并返回，不启动正常应用。
 

@@ -67,6 +67,12 @@ static void output_io_lock(void)
     }
 }
 
+static bool output_io_try_lock(void)
+{
+    return s_output_io_lock == NULL ||
+           xSemaphoreTake(s_output_io_lock, 0) == pdTRUE;
+}
+
 static void output_io_unlock(void)
 {
     if (s_output_io_lock != NULL) {
@@ -759,7 +765,9 @@ esp_err_t audio_service_stop_output(audio_output_token_t *token)
     return ESP_OK;
 }
 
-esp_err_t audio_service_set_volume(audio_output_token_t token, int volume)
+static esp_err_t audio_service_set_volume_locked(audio_output_token_t token,
+                                                 int volume,
+                                                 bool wait)
 {
     if (!s_audio.initialized) {
         return ESP_ERR_INVALID_STATE;
@@ -769,7 +777,11 @@ esp_err_t audio_service_set_volume(audio_output_token_t token, int volume)
     }
 
     int resolved = resolve_volume(volume);
-    output_io_lock();
+    if (wait) {
+        output_io_lock();
+    } else if (!output_io_try_lock()) {
+        return ESP_ERR_TIMEOUT;
+    }
     audio_lock();
 
     if (s_audio.output_state != AUDIO_LINK_OPENED || s_audio.output_token != token) {
@@ -791,4 +803,14 @@ esp_err_t audio_service_set_volume(audio_output_token_t token, int volume)
     audio_unlock();
     output_io_unlock();
     return audio_codec_err_to_esp(audio_ret);
+}
+
+esp_err_t audio_service_set_volume(audio_output_token_t token, int volume)
+{
+    return audio_service_set_volume_locked(token, volume, true);
+}
+
+esp_err_t audio_service_try_set_volume(audio_output_token_t token, int volume)
+{
+    return audio_service_set_volume_locked(token, volume, false);
 }

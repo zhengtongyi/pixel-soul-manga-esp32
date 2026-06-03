@@ -85,6 +85,7 @@ esp_err_t sr_service_set_active(bool active);
 esp_err_t sr_service_set_voice_activity_enabled(bool enabled);
 esp_err_t sr_service_set_audio_publish_enabled(bool enabled);
 esp_err_t sr_service_publish_voice_prefix(void);
+esp_err_t sr_service_clear_audio_tx(void);
 esp_err_t sr_service_reset_wake(void);
 
 sr_service_snapshot_t sr_service_get_snapshot(void);

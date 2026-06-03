@@ -43,13 +43,23 @@ def test_audio_publish_has_no_internal_post_roll_gate() -> None:
     assert "#define SR_SERVICE_VAD_RMS_ATTACK_NUM 35U" in source
     assert "#define SR_SERVICE_VAD_RMS_RELEASE_NUM 8U" in source
     assert "#define SR_SERVICE_VAD_RMS_ALPHA_DEN 100U" in source
+    assert "#define SR_SERVICE_RMS_GATE_EMA_WINDOW_MS 400U" in source
+    assert "#define SR_SERVICE_RMS_GATE_EMA_ALPHA_NUM 8U" in source
+    assert "#define SR_SERVICE_RMS_GATE_EMA_SCALE 256U" in source
+    assert "#define SR_SERVICE_RMS_GATE_INPUT_CAP 32U" in source
+    assert "#define SR_SERVICE_RMS_GATE_THRESHOLD 8U" in source
+    assert "#define SR_SERVICE_RMS_GATE_START_MS 200U" in source
     assert "SR_SERVICE_POST_ROLL_MS" not in source
     assert "voice_post_roll" not in source
     assert "int64_t last_vad_speech_ms;" not in source
     assert "uint32_t vad_rms_ema;" in source
+    assert "uint32_t rms_gate_ema_q8;" in source
     assert "s_sr.vad_rms_ema = 0;" in reset_stream
+    assert "s_sr.rms_gate_ema_q8 = 0;" in reset_stream
     assert "voice.vad_speech = res->vad_state == VAD_SPEECH;" in voice_detect
     assert "sr_update_vad_rms_ema_locked(voice.vad_speech);" in voice_detect
+    assert "sr_update_rms_gate_ema_locked();" in voice_detect
+    assert "bool voice_qualified = voice.vad_speech || voice.rms_gate;" in voice_detect
     assert "SR_SERVICE_VAD_MAX_BRIDGE_MS" not in source
     assert "sr_stream_write_locked(res->data, (size_t)res->data_size);" in audio_publish
     assert "sr_stream_write_locked" not in voice_detect

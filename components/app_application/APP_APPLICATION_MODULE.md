@@ -3,7 +3,7 @@
 ## AI Session 退出与预连接口径补充
 
 - BOOT 长按在没有 Session 时只显示 `请说：你好，小智`，不创建 Session，App AI state 保持 `IDLE`。
-- SR wake 命中后到 Session 状态更新前，Footer 可显示 `WAIT CONNECTING`，但 App AI state 仍保持 `IDLE`。
+- SR wake 命中后到云端冷启动反馈文本到达前，Footer 显示 `WAIT SESSION`；云端 `output_text` 到达后显示云端反馈文本。
 - 收到 Session 更新后，才由 `session_snapshot_t` 投影为 `LISTENING / THINKING / SPEAKING / ERROR`。
 - BOOT 长按在 Session active 或正在连接时必须停止当前 Session 任务。
 - App 层主动退出使用 `session_stop_with_reason("user_exit")`，协议帧为 `session_close(reason="user_exit")`。
@@ -15,7 +15,7 @@
 当前边界：
 
 - `app_core`：唯一业务编排中心，持有当前页面、Game 分数、AI model、Footer model 和 service 投影快照。
-- `app_session_controller`：App 层 AI Session 适配器，集中管理 SR wake、session ringbuf、`session_start/session_stop` 和 `session_snapshot_t -> app_ai_model_t`。
+- `app_ai_runtime`：App 层 AI Runtime 适配器，集中管理 SR wake、session ringbuf、`session_start/session_stop` 和 `session_snapshot_t -> app_ai_model_t`。
 - `app_model`：只做 Service snapshot + App AI model 到 ViewModel 的纯投影。
 - `app_ui`：只做 LVGL 渲染，不直接读取 Service，不决定业务状态。
 - `session service`：只负责 AI Session 协议状态机和 transport/downlink adapter，不直接更新 UI。
@@ -27,7 +27,7 @@
 ```text
 components/app_application/include/
 components/app_application/src/app_core.c
-components/app_application/src/app_session_controller.c
+components/app_application/src/app_ai_runtime.c
 components/app_application/src/app_model.c
 components/app_application/src/app_ui/
 ```
@@ -38,7 +38,7 @@ components/app_application/src/app_ui/
 | `include/app_core.h` / `src/app_core.c` | 初始化服务、注册回调、消费 AppEvent、执行页面/按键/AI Footer 决策。 |
 | `include/app_events.h` | AppEvent 类型定义。 |
 | `include/app_event_bus.h` / `src/app_event_bus.c` | App 层事件队列，统一串行化外部回调输入。 |
-| `src/app_session_controller.h/c` | App 到 Session/SR/ringbuf 的窄适配层。 |
+| `src/app_ai_runtime.h/c` | App 到 Session/SR/ringbuf 的 AI Runtime 窄适配层。 |
 | `src/app_model.h/c` | 从 Service snapshot 和 `app_ai_model_t` 构建 UI ViewModel。 |
 | `include/app_view_models.h` | Home / Game / Info / AI / Footer 的 UI model。 |
 | `src/app_ui/` | 状态栏、页面、Footer、字体和图片渲染。 |
@@ -53,7 +53,7 @@ app_application_start()
   -> app_ui_init()
   -> init_app_state()
   -> sensor/time/sd/audio/network/button init
-  -> app_session_controller_init()
+  -> app_ai_runtime_init()
        -> create audio ringbuf
        -> sr_service_start()
   -> refresh_service_model()
@@ -83,7 +83,9 @@ KEY 回到页面业务：
 
 | 场景 | 行为 |
 | --- | --- |
-| AI `SPEAKING` + KEY 单击 | 优先执行 turn 终止：本地立即停止 TTS、清空旧下行 PCM，发送 `turn_terminate(reason="key_click")`，Footer 回 `LISTENING...`。不触发 Game 计分。 |
+| AI active + KEY | KEY 只进入 AI 逻辑，不触发 Game 计分、Info 配网或其他页面业务。 |
+| AI `SPEAKING` + KEY 按下/单击/长按 | 优先执行 turn 终止：本地立即停止 TTS、清空旧下行 PCM、关闭上行并清空已排队 PCM，发送 `turn_terminate(reason="key_click")`，Footer 回 `LISTENING...`。 |
+| KEY single click while AI SPEAKING | 同上，属于协议级 `turn_terminate` 打断，不触发页面 KEY 业务。 |
 | Game + KEY 单击/长按/长按保持 | `merit_count` 加 1，最大 999，并显示 hit feedback。 |
 | Info + KEY 超长按 | 重置 Wi-Fi 凭据并进入配网。 |
 | 非 Game 普通 KEY | 保留给页面业务，当前只记录并忽略。 |
@@ -100,17 +102,17 @@ BOOT long press
 
 ```text
 SRService wake
-  -> app_session_controller callback
+  -> app_ai_runtime callback
   -> APP_EVENT_SR_WAKE_WORD
   -> app_core checks network ready
-  -> app_session_controller_start()
+  -> app_ai_runtime_start()
   -> session_start
   -> session_start_ack
   -> wake_start
   -> Session state LISTENING
   -> SR streaming remains disabled until first output_text
   -> APP_EVENT_SESSION_UPDATED
-  -> Footer LISTENING...
+  -> Footer WAIT SESSION
 
 ```
 
@@ -122,8 +124,7 @@ Server turn_new
 
 Server output_text
   -> Session saves output_text
-  -> Session marks voice_input_ready
-  -> App/SR voice activity opens audio publish later
+  -> Session opens SR Voice Activity after playback drains
   -> Session state SPEAKING
   -> APP_EVENT_SESSION_UPDATED
   -> Footer output_text
@@ -135,24 +136,30 @@ Server turn_done
 ```
 
 ```text
-KEY single click while AI SPEAKING
-  -> app_session_controller_interrupt_output()
+KEY press down / single click while AI SPEAKING
+  -> app_ai_runtime_interrupt_output()
   -> session_terminate_turn("key_click")
-  -> stop local TTS / clear downlink
+  -> stop local TTS / clear downlink / clear uplink
+  -> active_turn_id="-1"
   -> send turn_terminate(reason="key_click")
   -> Session state LISTENING
   -> Footer LISTENING...
   -> turn_terminate_ack only confirms cloud-side turn invalidation
+
+KEY while AI active but not SPEAKING
+  -> consumed by AppCore
+  -> no page/Game/Info side effects
 ```
 
-SR Voice Activity gate:
+Session Voice Activity gate:
 ```text
 Wake greeting / THINKING / SPEAKING:
-  -> sr_service_set_voice_activity_enabled(false)
+  -> Session closes voice_input_open
 
 Formal LISTENING input window:
-  -> sr_service_set_voice_activity_enabled(true)
-  -> VOICE_ACTIVITY_START publishes voice prefix and opens audio publish
+  -> Session opens voice_input_open
+  -> AppAIRuntime forwards VOICE_ACTIVITY_START to Session
+  -> Session publishes voice prefix and opens audio publish
 ```
 
 Session 收口：
@@ -189,7 +196,8 @@ AI Footer：
 | --- | --- |
 | `IDLE` | 当前页面默认提示 |
 | `WAKE_PROMPT` | `请说：你好，小智` |
-| `LISTENING` | `LISTENING...` |
+| `LISTENING` 且 `voice_input_open=false` | `WAIT SESSION` |
+| `LISTENING` 且 `voice_input_open=true` | `LISTENING...` |
 | `THINKING` | `THINKING...` |
 | `SPEAKING` | 云端 `output_text`，没有文本时显示 `SPEAKING...` |
 | `ERROR` | `AI ERROR` 或具体错误提示 |
@@ -236,8 +244,8 @@ network disconnected or no IP
 ## 8. 设计约束
 
 - `app_model` 不调用 UI、页面渲染、网络配网或时间刷新副作用。
-- `app_session_controller` 是 App 层唯一直接调用 `session_start/session_stop`、`sr_service_start` 和 `rb_create/rb_destroy` 的文件。
-- `app_core` 只通过 `app_session_controller_*` 操作 AI 会话。
+- `app_ai_runtime` 是 App 层唯一直接调用 `session_start/session_stop`、`sr_service_start` 和 `rb_create/rb_destroy` 的文件。
+- `app_core` 只通过 `app_ai_runtime_*` 操作 AI 会话。
 - `app_ui` 不读取 Service snapshot，不缓存业务 model。
 - 页面文件只渲染传入 model，不调用 Service。
 - `session service` 不直接更新 App UI，不决定按键语义。
@@ -261,7 +269,7 @@ idf.py build
 - BOOT 长按显示 `请说：你好，小智`，不发送 `session_start`。
 - WakeNet 唤醒后启动 AI Session。
 - AI Session active 时 BOOT 长按停止 Session。
-- Footer 显示 `请说：你好，小智 / LISTENING... / THINKING... / output_text / AI ERROR`。
+- Footer 显示 `请说：你好，小智 / WAIT SESSION / LISTENING... / THINKING... / output_text / AI ERROR`。
 - Info 页 AI 字段随 Session 状态变化。
 - Game 页 KEY 计分，非 Game 页 KEY 不计分。
 - Info 页 KEY 超长按进入配网。

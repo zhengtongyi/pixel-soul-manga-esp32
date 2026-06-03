@@ -27,6 +27,7 @@ struct tts_player {
     size_t pcm_bytes;
     volatile bool stop_requested;
     volatile bool running;
+    volatile uint32_t interrupt_generation;
     volatile int64_t last_pcm_write_ms;
 };
 
@@ -40,6 +41,7 @@ static void tts_player_task(void *arg)
     tts_player_t *player = arg;
 
     while (!player->stop_requested) {
+        uint32_t read_generation = player->interrupt_generation;
         int read = rb_read(player->config.audio_rx_ringbuf,
                            (char *)player->pcm_buf,
                            (int)player->pcm_bytes,
@@ -50,12 +52,18 @@ static void tts_player_task(void *arg)
         if (read <= 0) {
             continue;
         }
-
+        if (read_generation != player->interrupt_generation) {
+            continue;
+        }
         /* 播放器只搬运 PCM，session/turn 归属由上层会话模块处理。 */
         int written = audio_service_write_output(player->output_token,
                                                  player->pcm_buf,
                                                  (size_t)read,
                                                  TTS_PLAYER_WRITE_TIMEOUT_MS);
+        if (read_generation != player->interrupt_generation) {
+            player->last_pcm_write_ms = 0;
+            continue;
+        }
         if (written > 0) {
             player->last_pcm_write_ms = tts_player_now_ms();
         }
@@ -168,6 +176,15 @@ esp_err_t tts_player_set_volume(tts_player_t *player, int volume)
     return ret;
 }
 
+esp_err_t tts_player_resume(tts_player_t *player)
+{
+    if (player == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    return tts_player_set_volume(player, player->config.volume);
+}
+
 void tts_player_get_snapshot(tts_player_t *player, tts_player_snapshot_t *out)
 {
     if (out == NULL) {
@@ -208,6 +225,19 @@ esp_err_t tts_player_clear(tts_player_t *player)
     /* clear 只丢弃尚未播放的 PCM，不改变 output token 和 task 生命周期。 */
     player->last_pcm_write_ms = 0;
     return rb_reset(player->config.audio_rx_ringbuf);
+}
+
+esp_err_t tts_player_interrupt(tts_player_t *player)
+{
+    if (player == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ++player->interrupt_generation;
+    player->last_pcm_write_ms = 0;
+    esp_err_t ret = rb_reset(player->config.audio_rx_ringbuf);
+    (void)rb_unblock_reader(player->config.audio_rx_ringbuf);
+    return ret;
 }
 
 esp_err_t tts_player_stop(tts_player_t *player)

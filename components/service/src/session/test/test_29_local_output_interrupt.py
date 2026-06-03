@@ -12,6 +12,8 @@ import textwrap
 
 CASE_ID = "T29_LOCAL_OUTPUT_INTERRUPT"
 ROOT = pathlib.Path(__file__).resolve().parents[5]
+SESSION_C = ROOT / "components" / "service" / "src" / "session" / "session.c"
+SESSION_ADAPTERS_C = ROOT / "components" / "service" / "src" / "session" / "session_adapters.c"
 
 
 def require(condition: bool, reason: str) -> None:
@@ -24,6 +26,29 @@ def main() -> int:
     reason = ""
     build_output = ""
     try:
+        session_c = SESSION_C.read_text(encoding="utf-8")
+        adapters_c = SESSION_ADAPTERS_C.read_text(encoding="utf-8")
+        require("session_interrupt_downlink()" in session_c,
+                "KEY interrupt must use the interrupt downlink path")
+        require("session_clear_uplink()" in session_c,
+                "KEY interrupt must clear queued uplink PCM")
+        require("session_adapter_interrupt_downlink" in adapters_c,
+                "adapter must expose a TTS-safe downlink interrupt path")
+        require("session_adapter_clear_uplink" in adapters_c,
+                "adapter must expose an SR uplink clear path")
+        require("tts_player_resume(s_session_tts_player)" in adapters_c,
+                "reopening downlink must restore TTS base volume after ducking")
+        require("tts_player_interrupt(s_session_tts_player)" in adapters_c,
+                "downlink interrupt must use the fast TTS interrupt path")
+        interrupt_api = adapters_c[
+            adapters_c.find("esp_err_t session_adapter_interrupt_downlink(void)"):
+            adapters_c.find("esp_err_t session_adapter_stop_downlink(void)")
+        ]
+        require("tts_player_stop" not in interrupt_api and
+                "tts_player_destroy" not in interrupt_api and
+                "tts_player_create" not in interrupt_api,
+                "KEY interrupt path must not block on stop/destroy/recreate")
+
         with tempfile.TemporaryDirectory(prefix="session_t29_") as tmp_name:
             tmp = pathlib.Path(tmp_name)
             (tmp / "esp_err.h").write_text(
@@ -107,6 +132,7 @@ def main() -> int:
                     static int downlink_disable_calls;
                     static int downlink_enable_calls;
                     static int publish_disable_calls;
+                    static int uplink_clear_calls;
                     static int terminate_json_calls;
                     static int update_count;
 
@@ -241,6 +267,12 @@ def main() -> int:
                         return ESP_OK;
                     }
 
+                    esp_err_t session_test_on_uplink_clear(void)
+                    {
+                        uplink_clear_calls++;
+                        return ESP_OK;
+                    }
+
                     int main(void)
                     {
                         session_test_reset();
@@ -253,12 +285,13 @@ def main() -> int:
                         if (session_test_feed_json("{\"type\":\"session_start_ack\"}") != ESP_OK) return 2;
                         if (session_test_feed_json("{\"type\":\"turn_new\"}") != ESP_OK) return 3;
                         if (session_test_feed_json("{\"type\":\"output_text\"}") != ESP_OK) return 4;
-                        if (session_set_audio_publish_enabled(true) != ESP_OK) return 5;
+                        if (session_test_set_audio_publish(true) != ESP_OK) return 5;
 
                         send_json_calls = 0;
                         terminate_json_calls = 0;
                         downlink_enable_calls = 0;
                         downlink_disable_calls = 0;
+                        uplink_clear_calls = 0;
                         if (session_terminate_turn("key_click") != ESP_OK) return 6;
                         session_snapshot_t interrupted = session_get_snapshot();
                         if (interrupted.state != SESSION_STATE_LISTENING ||
@@ -266,21 +299,29 @@ def main() -> int:
                             interrupted.output_pending_done ||
                             interrupted.output_playback_active ||
                             interrupted.audio_publish_enabled ||
-                            interrupted.streaming_enabled) {
-                            printf("bad interrupt state=%d ctx=%d pending=%d playback=%d publish=%d stream=%d\n",
+                            interrupted.streaming_enabled ||
+                            strcmp(interrupted.active_turn_id, "-1") != 0 ||
+                            interrupted.input_text[0] != '\0') {
+                            printf("bad interrupt state=%d ctx=%d pending=%d playback=%d publish=%d stream=%d turn=%s input=%s\n",
                                    interrupted.state,
                                    interrupted.output_context_active,
                                    interrupted.output_pending_done,
                                    interrupted.output_playback_active,
                                    interrupted.audio_publish_enabled,
-                                   interrupted.streaming_enabled);
+                                   interrupted.streaming_enabled,
+                                   interrupted.active_turn_id,
+                                   interrupted.input_text);
                             return 7;
                         }
-                        if (downlink_clear_calls != 1 || downlink_disable_calls != 1 || publish_disable_calls < 1) {
-                            printf("clear=%d downlink_disable=%d publish_disable=%d\n",
+                        if (downlink_clear_calls != 1 ||
+                            downlink_disable_calls != 1 ||
+                            publish_disable_calls < 1 ||
+                            uplink_clear_calls != 1) {
+                            printf("clear=%d downlink_disable=%d publish_disable=%d uplink_clear=%d\n",
                                    downlink_clear_calls,
                                    downlink_disable_calls,
-                                   publish_disable_calls);
+                                   publish_disable_calls,
+                                   uplink_clear_calls);
                             return 8;
                         }
                         if (send_json_calls != 0 || terminate_json_calls != 1) {
@@ -316,7 +357,7 @@ def main() -> int:
                             printf("late done changed state=%d err=%d\n", late_done.state, late_done.last_error);
                             return 15;
                         }
-                        if (downlink_enable_calls != 1) {
+                        if (downlink_enable_calls != 0) {
                             printf("downlink_enable=%d\n", downlink_enable_calls);
                             return 16;
                         }
@@ -328,9 +369,14 @@ def main() -> int:
                                    after_done_text.output_context_active);
                             return 18;
                         }
+                        if (session_test_feed_json("{\"type\":\"turn_new\"}") != ESP_OK) return 18;
+                        if (downlink_enable_calls != 1) {
+                            printf("new turn downlink_enable=%d\n", downlink_enable_calls);
+                            return 19;
+                        }
                         if (update_count < 4) {
                             printf("too few updates=%d\n", update_count);
-                            return 19;
+                            return 20;
                         }
                         return 0;
                     }

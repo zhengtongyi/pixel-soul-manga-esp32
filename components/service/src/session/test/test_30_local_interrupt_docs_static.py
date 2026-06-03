@@ -18,6 +18,8 @@ SESSION_H = ROOT / "components" / "service" / "include" / "session.h"
 SESSION_C = ROOT / "components" / "service" / "src" / "session" / "session.c"
 SESSION_INTERNAL = ROOT / "components" / "service" / "src" / "session" / "session_internal.h"
 SESSION_ADAPTER = ROOT / "components" / "service" / "src" / "session" / "session_adapters.c"
+SR_H = ROOT / "components" / "service" / "include" / "sr_service.h"
+SR_C = ROOT / "components" / "service" / "src" / "sr" / "sr_service.c"
 WEBSOCKET_H = ROOT / "components" / "service" / "include" / "websocket_task.h"
 WEBSOCKET_C = ROOT / "components" / "service" / "src" / "websocket" / "websocket_task.c"
 
@@ -55,6 +57,8 @@ def main() -> int:
         session_c = SESSION_C.read_text(encoding="utf-8")
         session_internal = SESSION_INTERNAL.read_text(encoding="utf-8")
         session_adapter = SESSION_ADAPTER.read_text(encoding="utf-8")
+        sr_h = SR_H.read_text(encoding="utf-8")
+        sr_c = SR_C.read_text(encoding="utf-8")
         websocket_h = WEBSOCKET_H.read_text(encoding="utf-8")
         websocket_c = WEBSOCKET_C.read_text(encoding="utf-8")
         all_docs = "\n".join((protocol_doc, session_doc, app_doc, sr_doc))
@@ -85,12 +89,31 @@ def main() -> int:
 
         terminate_api = function_body(session_c, "session_terminate_turn")
         local_api = function_body(session_c, "session_interrupt_output_local")
+        set_publish_api = function_body(session_c, "session_set_audio_publish")
+        turn_done_api = function_body(session_c, "session_handle_turn_done")
+        clear_tx_api = function_body(sr_c, "sr_service_clear_audio_tx")
         require("protocol_build_turn_terminate" in terminate_api and "session_send_json" in terminate_api,
                 "turn terminate implementation must build and send wire JSON")
         require("session_interrupt_output_local" in terminate_api,
                 "turn terminate must reuse local immediate output stop")
+        require('snprintf(s_session.active_turn_id, sizeof(s_session.active_turn_id), "-1");' in local_api,
+                "local interrupt must invalidate active_turn_id until the next turn_new")
         require("session_set_downlink_enabled(false)" in local_api,
                 "turn terminate must close the downlink gate so late binary PCM is dropped")
+        require("session_set_audio_publish(false)" in local_api,
+                "turn terminate must close the uplink through the Session publish boundary")
+        require("session_clear_uplink()" in set_publish_api,
+                "audio publish open/close must clear queued uplink PCM")
+        interrupted_done = turn_done_api[:turn_done_api.find("if (!session_match_turn")]
+        require("session_set_downlink_enabled(true)" not in interrupted_done,
+                "interrupted old turn_done must not reopen downlink before next turn_new")
+        require("session_adapter_clear_uplink" in session_internal and
+                "sr_service_clear_audio_tx()" in session_adapter,
+                "Session adapter must bridge uplink clear to SRService")
+        require("sr_service_clear_audio_tx" in sr_h and "sr_audio_tx_reset_locked();" in clear_tx_api,
+                "SRService must expose a simple clear audio tx execution API")
+        require("pre_roll_len" not in clear_tx_api and "pending_vad_cache_len" not in clear_tx_api,
+                "clearing queued uplink PCM must not discard vad_cache/pre-roll")
         require("session_adapter_set_downlink_enabled" in session_internal and
                 "websocket_task_set_rx_audio_enabled(s_session_ws_task, enabled)" in session_adapter,
                 "Session adapter must bridge the downlink gate to WebSocketTask")

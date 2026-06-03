@@ -196,7 +196,7 @@ def main() -> int:
                             printf("setup failed\n");
                             return 1;
                         }
-                        if (session_set_audio_publish_enabled(true) != ESP_OK) {
+                        if (session_test_set_audio_publish(true) != ESP_OK) {
                             printf("publish enable failed\n");
                             return 6;
                         }

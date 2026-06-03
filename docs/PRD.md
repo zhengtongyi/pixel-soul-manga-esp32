@@ -61,7 +61,7 @@ BOOT 长按
   -> SRService 继续监听 WakeNet
 
 WakeNet 命中
-  -> AppSessionController 启动 Session
+  -> AppAIRuntime 启动 Session
   -> session_start
   -> session_start_ack
   -> wake_start
@@ -85,6 +85,7 @@ AI Footer：
 | 状态 | 显示 |
 |---|---|
 | Wake Prompt | `请说：你好，小智` |
+| Cold Start | `WAIT SESSION` |
 | Listening | `LISTENING...` |
 | Thinking | `THINKING...` |
 | Speaking | 云端 `output_text` |

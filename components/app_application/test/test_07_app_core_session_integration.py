@@ -1,5 +1,5 @@
-#!/usr/bin/env python3
-"""T07: AppCore integrates Session through AppSessionController and AppEventBus."""
+﻿#!/usr/bin/env python3
+"""T07: AppCore integrates Session through AppAIRuntime and AppEventBus."""
 
 from __future__ import annotations
 
@@ -50,19 +50,19 @@ def main() -> int:
 
         for token in (
             '#include "app_config.h"',
-            '#include "app_session_controller.h"',
+            '#include "app_ai_runtime.h"',
             "app_ai_model_t ai",
-            "on_app_session_event",
-            "app_session_controller_init",
+            "on_app_ai_runtime_event",
+            "app_ai_runtime_init",
             "handle_sr_wake_word_event",
             "handle_session_updated_event",
             "handle_session_error_event",
             "show_ai_wake_prompt",
             "update_footer_from_ai",
             "app_model_build_from_services_with_ai(&s_app.ai",
-            "app_session_controller_is_active()",
-            "app_session_controller_start()",
-            "app_session_controller_stop()",
+            "app_ai_runtime_is_active()",
+            "app_ai_runtime_start()",
+            "app_ai_runtime_stop()",
         ):
             require(token in core_c, f"AppCore missing Session integration token: {token}")
 

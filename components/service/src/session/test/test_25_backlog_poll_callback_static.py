@@ -18,11 +18,31 @@ def require(condition: bool, reason: str) -> None:
         raise AssertionError(reason)
 
 
+def function_body(source: str, name: str) -> str:
+    match = re.search(
+        rf"(?:static\s+)?(?:void|bool|esp_err_t)\s+{name}\s*\([^)]*\)\s*\{{",
+        source,
+    )
+    require(match is not None, f"missing function {name}")
+    start = match.end()
+    depth = 1
+    pos = start
+    while pos < len(source) and depth:
+        if source[pos] == "{":
+            depth += 1
+        elif source[pos] == "}":
+            depth -= 1
+        pos += 1
+    require(depth == 0, f"unterminated function {name}")
+    return source[start : pos - 1]
+
+
 def main() -> int:
     result = "FAIL"
     reason = ""
     try:
         source = SESSION_C.read_text(encoding="utf-8")
+        sync_output = function_body(source, "session_sync_output")
         require(
             re.search(
                 r"bool\s+notify_changed\s*=\s*"
@@ -41,7 +61,7 @@ def main() -> int:
             "Session output poll must not query SR voice activity state",
         )
         require(
-            "session_set_audio_publish_enabled(true)" not in source,
+            "session_set_audio_publish_enabled(true)" not in sync_output,
             "playback drain must not keep audio publish open; SR voice activity owns publish timing",
         )
         result = "PASS"

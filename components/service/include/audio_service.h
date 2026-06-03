@@ -101,6 +101,7 @@ int audio_service_write_output(audio_output_token_t token,
                                uint32_t timeout_ms);
 esp_err_t audio_service_stop_output(audio_output_token_t *token);
 esp_err_t audio_service_set_volume(audio_output_token_t token, int volume);
+esp_err_t audio_service_try_set_volume(audio_output_token_t token, int volume);
 
 #ifdef __cplusplus
 }

@@ -129,7 +129,7 @@ def main() -> int:
                         session_test_feed_json("{\"type\":\"session_start_ack\"}") != ESP_OK ||
                         session_test_feed_json("{\"type\":\"turn_new\"}") != ESP_OK ||
                         session_test_feed_json("{\"type\":\"output_text\"}") != ESP_OK) return 1;
-                    if (session_set_audio_publish_enabled(true) != ESP_OK) return 5;
+                    if (session_test_set_audio_publish(true) != ESP_OK) return 5;
                     if (session_stop() != ESP_OK) return 2;
                     session_snapshot_t snap = session_get_snapshot();
                     if (snap.state != SESSION_STATE_IDLE || snap.session_active || snap.streaming_enabled) {

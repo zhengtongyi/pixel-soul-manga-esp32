@@ -82,17 +82,17 @@ Client(Device)                              Server(Cloud)
 上行是否产生 PCM 由上层控制：
 
 ```text
-AppSessionController
+AppAIRuntime
   -> Session snapshot
-  -> SRService voice_activity_enabled
+  -> Session voice_input_open
   -> Session audio_publish_enabled
   -> SRService 写 audio_tx_ringbuf
 ```
 
 关键时机：
 
-- `wake_start` 到首个 wake greeting `output_text` 之前，`voice_input_ready=false`，不允许发布用户输入。
-- 正式 `LISTENING` 输入窗口内，Voice Activity START 后发布 voice prefix 并打开 audio publish。
+- `wake_start` 到 wake greeting 播放完成前，`voice_input_open=false`，不允许发布用户输入。
+- 正式 `LISTENING` 输入窗口内，Voice Activity START 后先清空上行 ringbuf 并打开 audio publish，再发布 voice prefix。
 - `THINKING / SPEAKING / ERROR / user_exit` 时关闭 audio publish。
 
 ## 下行输出规则
@@ -110,7 +110,9 @@ AppSessionController
 ```text
 session_terminate_turn("key_click")
   -> 清空本地下行 PCM
+  -> 关闭 audio publish 并清空已排队的上行 PCM
   -> 关闭旧 turn 下行 gate
+  -> active_turn_id = "-1"
   -> 回 LISTENING
   -> 发送 turn_terminate
 ```
@@ -138,7 +140,7 @@ session_terminate_turn("key_click")
 }
 ```
 
-`turn_terminate_ack.accepted=true` 表示云端已接收请求并使当前 turn 失效；不表示 Agent/TTS provider 已完全退出。`accepted=false` 不恢复设备旧输出，设备仍保持 `LISTENING`。
+`turn_terminate_ack.accepted=true` 表示云端已接收请求并使当前 turn 失效；不表示 Agent/TTS provider 已完全退出。`accepted=false` 不恢复设备旧输出，设备仍保持 `LISTENING`。KEY 后设备把 `active_turn_id` 置为无效值，旧 turn 的 `output_text / turn_done / turn_terminate_ack` 都通过 turn_id 不匹配直接忽略；只有新的 `turn_new` 会恢复下行 gate。
 
 ## 超时和关闭
 

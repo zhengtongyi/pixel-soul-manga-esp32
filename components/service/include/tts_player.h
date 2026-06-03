@@ -33,8 +33,10 @@ void tts_player_config_init_defaults(tts_player_config_t *config);
 esp_err_t tts_player_create(tts_player_t **out_player, const tts_player_config_t *config);
 esp_err_t tts_player_start(tts_player_t *player);
 esp_err_t tts_player_set_volume(tts_player_t *player, int volume);
+esp_err_t tts_player_resume(tts_player_t *player);
 void tts_player_get_snapshot(tts_player_t *player, tts_player_snapshot_t *out);
 esp_err_t tts_player_clear(tts_player_t *player);
+esp_err_t tts_player_interrupt(tts_player_t *player);
 esp_err_t tts_player_stop(tts_player_t *player);
 void tts_player_destroy(tts_player_t *player);
 

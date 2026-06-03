@@ -27,6 +27,14 @@ static void post_button_event(button_id_t id, button_action_t action)
     }
 }
 
+static void key_press_down_cb(void *button_handle, void *usr_data)
+{
+    (void)button_handle;
+    (void)usr_data;
+    ESP_LOGI(TAG, "KEY press down cb");
+    post_button_event(BUTTON_ID_KEY, BUTTON_ACTION_PRESS_DOWN);
+}
+
 static void key_single_click_cb(void *button_handle, void *usr_data)
 {
     (void)button_handle;
@@ -148,6 +156,7 @@ esp_err_t button_service_init(button_service_event_cb_t event_cb, void *ctx)
         return ret;
     }
 
+    ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_PRESS_DOWN, NULL, key_press_down_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_SINGLE_CLICK, NULL, key_single_click_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_START, NULL, key_long_press_cb, NULL));
     ESP_ERROR_CHECK(iot_button_register_cb(s_key_button, BUTTON_LONG_PRESS_HOLD, NULL, key_long_press_hold_cb, NULL));
@@ -165,6 +174,8 @@ const char *button_action_to_str(button_action_t action)
     switch (action) {
     case BUTTON_ACTION_NONE:
         return "NONE";
+    case BUTTON_ACTION_PRESS_DOWN:
+        return "PRESS_DOWN";
     case BUTTON_ACTION_SINGLE_CLICK:
         return "SINGLE_CLICK";
     case BUTTON_ACTION_DOUBLE_CLICK:

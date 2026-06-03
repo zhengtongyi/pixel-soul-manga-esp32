@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""T28: Wake greeting must finish before LISTENING voice activity can publish audio."""
+"""T28: Wake greeting must finish before Session opens voice input."""
 
 from __future__ import annotations
 
@@ -8,12 +8,11 @@ import re
 import sys
 
 
-CASE_ID = "T28_VOICE_INPUT_READY_GATE_STATIC"
+CASE_ID = "T28_VOICE_INPUT_OPEN_GATE_STATIC"
 ROOT = pathlib.Path(__file__).resolve().parents[5]
 SESSION_H = ROOT / "components" / "service" / "include" / "session.h"
 SESSION_C = ROOT / "components" / "service" / "src" / "session" / "session.c"
-APP_CTRL = ROOT / "components" / "app_application" / "src" / "app_session_controller.c"
-WS1_RUNNER = ROOT / "components" / "test" / "src" / "test_ws1_smoke.c"
+APP_CTRL = ROOT / "components" / "app_application" / "src" / "app_ai_runtime.c"
 
 
 def require(condition: bool, reason: str) -> None:
@@ -42,26 +41,39 @@ def main() -> int:
         header = SESSION_H.read_text(encoding="utf-8")
         session = SESSION_C.read_text(encoding="utf-8")
         app = APP_CTRL.read_text(encoding="utf-8")
-        ws1 = WS1_RUNNER.read_text(encoding="utf-8")
 
-        set_publish = function_body(session, "session_set_audio_publish_enabled")
+        set_publish = function_body(session, "session_set_audio_publish")
         start_ack = function_body(session, "session_handle_start_ack")
         output_text = function_body(session, "session_handle_output_text")
-        app_voice_start = function_body(app, "handle_voice_start")
-        ws1_sr_event = function_body(ws1, "ws1_smoke_on_sr_event")
+        sync_output = function_body(session, "session_sync_output")
+        voice_start = function_body(session, "session_handle_voice_activity_start")
+        set_voice_input = function_body(session, "session_set_voice_input")
 
-        require("bool voice_input_ready;" in header,
-                "Session snapshot must expose the formal voice input window")
-        require("s_session.voice_input_ready = false;" in start_ack,
+        require("bool voice_input_open;" in header,
+                "Session snapshot must expose the formal voice input gate")
+        require("session_set_voice_input(false);" in start_ack,
                 "wake_start must keep voice input closed before the greeting")
-        require("s_session.voice_input_ready = true;" in output_text,
-                "first output_text must open the formal voice input window")
-        require("enabled && !s_session.voice_input_ready" in set_publish,
-                "Session API must reject publish enable before the greeting output")
-        require("snap.voice_input_ready" in app_voice_start,
-                "default App controller must gate LISTENING publish on voice input readiness")
-        require("snap.voice_input_ready" in ws1_sr_event,
-                "WS1 smoke runner must gate LISTENING publish on voice input readiness")
+        require("session_set_voice_input(false);" in output_text,
+                "output_text/SPEAKING must keep voice input closed")
+        require("session_set_voice_input(true);" in sync_output,
+                "local playback drain must open the next formal input window")
+        require("voice_input_open" not in set_publish,
+                "audio publish setter must stay a pure execution switch")
+        require("session_clear_uplink()" in set_publish,
+                "audio publish open/close must clear queued uplink PCM at the Session boundary")
+        require("voice_input_open" in voice_start and
+                "SESSION_STATE_LISTENING" not in voice_start and
+                "output_context_active" not in voice_start,
+                "voice start handler must use only the Session-owned voice input gate")
+        require(voice_start.find("session_set_audio_publish(true)") <
+                voice_start.find("session_publish_voice_prefix()"),
+                "voice start must clear/open audio publish before writing vad_cache/pre-roll prefix")
+        require("session_adapter_set_voice_activity_enabled(open)" in set_voice_input,
+                "Session voice input gate must drive the SR voice activity adapter")
+        require("voice_input_ready" not in app,
+                "AppAIRuntime must not use the retired voice_input_ready field")
+        require("voice_input_open" in function_body(app, "app_ai_runtime_get_ai_model"),
+                "AppAIRuntime may use voice_input_open only for WAIT SESSION projection")
 
         result = "PASS"
         return 0

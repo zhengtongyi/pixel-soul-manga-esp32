@@ -36,7 +36,7 @@ typedef struct {
     session_state_t state;
     bool session_active;
     bool wake_sent;
-    bool voice_input_ready;
+    bool voice_input_open;
     bool audio_publish_enabled;
     bool streaming_enabled;
     bool output_context_active;
@@ -72,8 +72,8 @@ typedef struct {
 esp_err_t session_start(const session_config_t *config);
 esp_err_t session_stop(void);
 esp_err_t session_stop_with_reason(const char *reason);
-esp_err_t session_set_audio_publish_enabled(bool enabled);
-esp_err_t session_publish_voice_prefix(void);
+esp_err_t session_handle_voice_activity_start(void);
+esp_err_t session_handle_voice_activity_end(void);
 esp_err_t session_set_output_ducking(bool enabled);
 esp_err_t session_terminate_turn(const char *reason);
 esp_err_t session_poll_output_state(void);
@@ -82,6 +82,7 @@ session_snapshot_t session_get_snapshot(void);
 
 #ifdef SESSION_HOST_TEST
 void session_test_reset(void);
+esp_err_t session_test_set_audio_publish(bool enabled);
 esp_err_t session_test_feed_json(const char *json);
 esp_err_t session_test_feed_idle_timeout(void);
 esp_err_t session_test_feed_websocket_rx(const session_ws_rx_item_t *item);

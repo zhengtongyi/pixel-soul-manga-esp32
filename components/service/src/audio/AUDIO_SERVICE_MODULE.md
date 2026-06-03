@@ -435,6 +435,14 @@ esp_err_t audio_service_stop_output(audio_output_token_t *token);
 esp_err_t audio_service_set_volume(audio_output_token_t token, int volume);
 ```
 
+`audio_service_set_volume()` 会等待当前 output I/O 完成，适合普通音量调整和 ducking 恢复。播放期 KEY 打断不走音量 API；KEY 终止当前 turn 时只清空 TTS 播放 ringbuf，并依赖 Session 的 `active_turn_id` 门控阻止旧 turn 的后续音频重新进入播放队列。
+
+```c
+esp_err_t audio_service_try_set_volume(audio_output_token_t token, int volume);
+```
+
+`try_set_volume` 在 output 写入锁忙时立即返回 `ESP_ERR_TIMEOUT`，只适合“尽力调音量”场景，不能作为 KEY 本地打断的必要步骤。
+
 作用：
 
 ```text

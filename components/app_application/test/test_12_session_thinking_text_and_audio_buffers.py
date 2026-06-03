@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 """T12: Session App projection shows ASR text and uses larger audio buffers."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import sys
 
 CASE_ID = "T12_SESSION_THINKING_TEXT_AND_AUDIO_BUFFERS"
 ROOT = pathlib.Path(__file__).resolve().parents[3]
-CTRL_C = ROOT / "components" / "app_application" / "src" / "app_session_controller.c"
+CTRL_C = ROOT / "components" / "app_application" / "src" / "app_ai_runtime.c"
 SESSION_H = ROOT / "components" / "service" / "include" / "session.h"
 WS_C = ROOT / "components" / "service" / "src" / "websocket" / "websocket_task.c"
 TTS_C = ROOT / "components" / "service" / "src" / "player" / "tts_player.c"
@@ -47,16 +47,16 @@ def main() -> int:
         ws = WS_C.read_text(encoding="utf-8")
         tts = TTS_C.read_text(encoding="utf-8")
 
-        get_ai = function_body(ctrl, "app_session_controller_get_ai_model")
+        get_ai = function_body(ctrl, "app_ai_runtime_get_ai_model")
         ws_rx_write = function_body(ws, "websocket_write_rx_audio")
         ws_tx_get = function_body(ws, "websocket_audio_tx_ringbuf_get")
         tts_set_volume = function_body(tts, "tts_player_set_volume")
 
         require("char input_text[PROTOCOL_TEXT_MAX_LEN];" in session_h,
                 "session snapshot must expose ASR input_text")
-        require(re.search(r"#define\s+APP_SESSION_AUDIO_TX_BLOCKS\s+128", ctrl) is not None,
+        require(re.search(r"#define\s+APP_AI_RUNTIME_AUDIO_TX_BLOCKS\s+128", ctrl) is not None,
                 "audio tx ringbuf must be 128 blocks")
-        require(re.search(r"#define\s+APP_SESSION_AUDIO_RX_BLOCKS\s+256", ctrl) is not None,
+        require(re.search(r"#define\s+APP_AI_RUNTIME_AUDIO_RX_BLOCKS\s+256", ctrl) is not None,
                 "audio rx ringbuf must be 256 blocks")
 
         require("SESSION_STATE_THINKING" in get_ai,

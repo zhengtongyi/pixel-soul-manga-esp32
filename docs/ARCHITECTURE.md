@@ -1,4 +1,4 @@
-# 系统架构
+﻿# 系统架构
 
 Pixel Soul Manga ESP32 是运行在 ESP32-S3 上的 400x300 1bit 黑白反射屏桌面 AI 宠物终端。设备侧目标是稳定承载 UI、按键、传感器、音频、唤醒词、WebSocket IO 和 AI Session 设备状态机；云端负责 ASR、Agent、TTS 和 provider runtime。
 
@@ -16,7 +16,7 @@ Application
 flowchart TD
     subgraph APP["Application"]
         APP_CORE["AppCore\n页面、按键、Footer、AI 编排"]
-        APP_SESSION["AppSessionController\nSR/Session 适配"]
+        APP_AI_RUNTIME["AppAIRuntime\nAI Runtime 适配"]
         APP_UI["App UI\nHome/Game/Info/Footer"]
     end
 
@@ -47,15 +47,15 @@ flowchart TD
         GPIO["GPIO"]
     end
 
-    APP_CORE --> APP_SESSION
+    APP_CORE --> APP_AI_RUNTIME
     APP_CORE --> APP_UI
     APP_CORE --> BUTTON
     APP_CORE --> NETWORK
     APP_CORE --> SENSOR
     APP_CORE --> TIME
     APP_CORE --> SD
-    APP_SESSION --> SR
-    APP_SESSION --> SESSION
+    APP_AI_RUNTIME --> SR
+    APP_AI_RUNTIME --> SESSION
     SESSION --> PROTOCOL
     SESSION --> WS
     SESSION --> PLAYER
@@ -108,7 +108,7 @@ app_main()
   -> Display / LVGL 初始化
   -> AppCore 初始化
   -> Sensor / Time / SD / Audio / Network / Button 初始化
-  -> AppSessionController 初始化
+  -> AppAIRuntime 初始化
        -> 创建上下行 audio ringbuf
        -> 启动 SRService
   -> 渲染 Home
@@ -145,7 +145,7 @@ BOOT long press
   -> 不创建 Session
 
 SR WakeNet hit
-  -> AppSessionController start
+  -> AppAIRuntime start
   -> Session start
   -> WebSocketTask connect
   -> session_start
@@ -193,7 +193,7 @@ IDLE
 当前设备侧默认使用协议级 turn 终止，同时保证本地 UX 立即停播：
 
 ```text
-KEY single click while SPEAKING
+KEY press down / single click while SPEAKING
   -> session_terminate_turn("key_click")
   -> 清空本地下行 PCM
   -> 关闭旧 turn 下行 gate

@@ -8,7 +8,7 @@
 #include "app_config.h"
 #include "app_event_bus.h"
 #include "app_model.h"
-#include "app_session_controller.h"
+#include "app_ai_runtime.h"
 #include "app_ui.h"
 #include "audio_service.h"
 #include "button_service.h"
@@ -31,7 +31,7 @@
 #define APP_GAME_MAX_MERIT 999
 #define APP_AI_WAKE_PROMPT_TEXT "请说：你好，小智"
 #define APP_AI_WAIT_NETWORK_TEXT "等待网络连接"
-#define APP_AI_WAIT_CONNECTING_TEXT "WAIT CONNECTING"
+#define APP_AI_WAIT_SESSION_TEXT "WAIT SESSION"
 #define APP_AI_CHECK_GATEWAY_TEXT "检查AI服务..."
 #define APP_AI_GATEWAY_OFFLINE_TEXT "AI服务未连接"
 #define APP_GATEWAY_PROBE_INTERVAL_MS 30000U
@@ -76,21 +76,21 @@ static void post_app_event(app_event_type_t type)
     }
 }
 
-static void on_app_session_event(app_session_event_t event, void *ctx)
+static void on_app_ai_runtime_event(app_ai_runtime_event_t event, void *ctx)
 {
     (void)ctx;
 
     switch (event) {
-    case APP_SESSION_EVENT_WAKE:
+    case APP_AI_RUNTIME_EVENT_WAKE:
         post_app_event(APP_EVENT_SR_WAKE_WORD);
         break;
-    case APP_SESSION_EVENT_UPDATED:
+    case APP_AI_RUNTIME_EVENT_UPDATED:
         post_app_event(APP_EVENT_SESSION_UPDATED);
         break;
-    case APP_SESSION_EVENT_ERROR:
+    case APP_AI_RUNTIME_EVENT_ERROR:
         post_app_event(APP_EVENT_SESSION_ERROR);
         break;
-    case APP_SESSION_EVENT_GATEWAY_UPDATED:
+    case APP_AI_RUNTIME_EVENT_GATEWAY_UPDATED:
         post_app_event(APP_EVENT_GATEWAY_UPDATED);
         break;
     default:
@@ -200,7 +200,7 @@ static void update_footer_from_ai(void)
 static void set_ai_error(const char *text)
 {
     s_app.ai.state = APP_AI_STATE_ERROR;
-    s_app.ai.gateway_status = app_session_controller_get_gateway_status();
+    s_app.ai.gateway_status = app_ai_runtime_get_gateway_status();
     s_app.ai.active = false;
     snprintf(s_app.ai.text, sizeof(s_app.ai.text), "%s", text != NULL ? text : "AI ERROR");
     update_footer_from_ai();
@@ -210,7 +210,7 @@ static void set_ai_error(const char *text)
 static void show_idle_ai_status(const char *text)
 {
     s_app.ai.state = APP_AI_STATE_IDLE;
-    s_app.ai.gateway_status = app_session_controller_get_gateway_status();
+    s_app.ai.gateway_status = app_ai_runtime_get_gateway_status();
     s_app.ai.active = false;
     s_app.ai.text[0] = '\0';
     s_app.footer.mode = APP_FOOTER_MODE_AI_STATUS;
@@ -228,11 +228,11 @@ static void request_gateway_probe(bool force)
     if (!app_model_network_ready(network)) {
         return;
     }
-    if (!force && app_session_controller_has_active_session()) {
+    if (!force && app_ai_runtime_has_active_session()) {
         return;
     }
 
-    app_ai_gateway_status_t status = app_session_controller_get_gateway_status();
+    app_ai_gateway_status_t status = app_ai_runtime_get_gateway_status();
     if (!force && status == APP_AI_GATEWAY_CHECKING) {
         return;
     }
@@ -244,7 +244,7 @@ static void request_gateway_probe(bool force)
         return;
     }
 
-    esp_err_t ret = app_session_controller_probe_gateway_async();
+    esp_err_t ret = app_ai_runtime_probe_gateway_async();
     if (ret == ESP_OK) {
         s_last_gateway_probe_ms = now_ms;
     } else {
@@ -266,7 +266,7 @@ static void show_ai_wake_prompt(void)
         return;
     }
 
-    app_ai_gateway_status_t gateway = app_session_controller_get_gateway_status();
+    app_ai_gateway_status_t gateway = app_ai_runtime_get_gateway_status();
     if (gateway != APP_AI_GATEWAY_ONLINE) {
         ESP_LOGW(TAG, "AI wake prompt waits for gateway: status=%d", gateway);
         s_ai_wake_prompt_pending = true;
@@ -275,8 +275,8 @@ static void show_ai_wake_prompt(void)
         return;
     }
 
-    if (!app_session_controller_is_active()) {
-        esp_err_t ret = app_session_controller_activate();
+    if (!app_ai_runtime_is_active()) {
+        esp_err_t ret = app_ai_runtime_activate();
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "AI activate failed: %s", esp_err_to_name(ret));
             set_ai_error("AI ERROR");
@@ -290,14 +290,14 @@ static void show_ai_wake_prompt(void)
 
 static void handle_session_updated_event(void)
 {
-    app_session_controller_get_ai_model(&s_app.ai);
+    app_ai_runtime_get_ai_model(&s_app.ai);
     update_footer_from_ai();
     render_ai_state();
 }
 
 static void poll_ai_runtime(void)
 {
-    if (APP_SESSION_ENABLED && app_session_controller_poll()) {
+    if (APP_SESSION_ENABLED && app_ai_runtime_poll()) {
         handle_session_updated_event();
     }
 }
@@ -352,13 +352,13 @@ static void poll_key_interrupt_smoke(void)
     if (!app_model_network_ready(network)) {
         return;
     }
-    if (app_session_controller_get_gateway_status() != APP_AI_GATEWAY_ONLINE) {
+    if (app_ai_runtime_get_gateway_status() != APP_AI_GATEWAY_ONLINE) {
         request_gateway_probe(false);
         return;
     }
     if (!s_key_interrupt_smoke_started) {
-        if (!app_session_controller_is_active()) {
-            esp_err_t activate_ret = app_session_controller_activate();
+        if (!app_ai_runtime_is_active()) {
+            esp_err_t activate_ret = app_ai_runtime_activate();
             if (activate_ret != ESP_OK) {
                 key_interrupt_smoke_fail("activate_failed", activate_ret);
                 return;
@@ -370,7 +370,7 @@ static void poll_key_interrupt_smoke(void)
             return;
         }
         ESP_LOGI(TAG, "TEST_APP_KEY_INTERRUPT WAKE_LATCHED");
-        esp_err_t start_ret = app_session_controller_start();
+        esp_err_t start_ret = app_ai_runtime_start();
         if (start_ret != ESP_OK) {
             key_interrupt_smoke_fail("session_start_failed", start_ret);
             return;
@@ -383,7 +383,7 @@ static void poll_key_interrupt_smoke(void)
     if (!s_key_interrupt_smoke_input_ready &&
         snap.session_active &&
         snap.state == SESSION_STATE_LISTENING &&
-        snap.voice_input_ready) {
+        snap.voice_input_open) {
         s_key_interrupt_smoke_input_ready = true;
         ESP_LOGI(TAG,
                  "TEST_APP_KEY_INTERRUPT INPUT_READY session=%s",
@@ -415,7 +415,7 @@ static void poll_key_interrupt_smoke(void)
         !snap.output_context_active) {
         s_key_interrupt_smoke_finished = true;
         ESP_LOGI(TAG, "TEST_APP_KEY_INTERRUPT PASS");
-        (void)app_session_controller_stop();
+        (void)app_ai_runtime_stop();
     }
 }
 #else
@@ -442,22 +442,22 @@ static void handle_sr_wake_word_event(void)
         show_idle_ai_status(APP_AI_WAIT_NETWORK_TEXT);
         return;
     }
-    if (app_session_controller_get_gateway_status() != APP_AI_GATEWAY_ONLINE) {
+    if (app_ai_runtime_get_gateway_status() != APP_AI_GATEWAY_ONLINE) {
         ESP_LOGW(TAG, "AI wake ignored: gateway not ready");
         show_idle_ai_status(APP_AI_CHECK_GATEWAY_TEXT);
         request_gateway_probe(true);
         return;
     }
 
-    if (app_session_controller_has_active_session()) {
+    if (app_ai_runtime_has_active_session()) {
         ESP_LOGI(TAG, "AI wake ignored: session active");
         return;
     }
 
     ESP_LOGI(TAG, "SR wake: start AI session");
-    show_idle_ai_status(APP_AI_WAIT_CONNECTING_TEXT);
+    show_idle_ai_status(APP_AI_WAIT_SESSION_TEXT);
 
-    esp_err_t ret = app_session_controller_start();
+    esp_err_t ret = app_ai_runtime_start();
     if (ret != ESP_OK) {
         ESP_LOGW(TAG, "AI session start failed: %s", esp_err_to_name(ret));
         set_ai_error("AI ERROR");
@@ -516,21 +516,37 @@ static void handle_game_button(button_action_t action)
     ESP_LOGI(TAG, "merit=%u", (unsigned)s_app.game.merit_count);
 }
 
+static bool key_action_can_interrupt(button_action_t action)
+{
+    return action == BUTTON_ACTION_PRESS_DOWN ||
+           action == BUTTON_ACTION_SINGLE_CLICK ||
+           action == BUTTON_ACTION_LONG_PRESS ||
+           action == BUTTON_ACTION_LONG_HOLD;
+}
+
 static void handle_key_button(button_action_t action)
 {
-    if (action == BUTTON_ACTION_SINGLE_CLICK) {
-        esp_err_t interrupt_ret = app_session_controller_interrupt_output();
-        if (interrupt_ret == ESP_OK) {
-            handle_session_updated_event();
-            return;
+    bool ai_mode = app_ai_runtime_is_active() || app_ai_runtime_has_active_session();
+
+    if (ai_mode) {
+        if (key_action_can_interrupt(action)) {
+            esp_err_t interrupt_ret = app_ai_runtime_interrupt_output();
+            if (interrupt_ret == ESP_OK) {
+                handle_session_updated_event();
+                return;
+            }
+            if (interrupt_ret != ESP_ERR_INVALID_STATE) {
+                ESP_LOGW(TAG,
+                         "KEY turn terminate failed: %s",
+                         esp_err_to_name(interrupt_ret));
+                handle_session_updated_event();
+                return;
+            }
         }
-        if (interrupt_ret != ESP_ERR_INVALID_STATE) {
-            ESP_LOGW(TAG,
-                     "KEY turn terminate failed: %s",
-                     esp_err_to_name(interrupt_ret));
-            handle_session_updated_event();
-            return;
-        }
+        ESP_LOGI(TAG,
+                 "KEY action ignored in AI mode: %s",
+                 button_action_to_str(action));
+        return;
     }
 
     if (action == BUTTON_ACTION_VERY_LONG_PRESS &&
@@ -571,8 +587,8 @@ static void handle_boot_button(button_action_t action)
         break;
 
     case BUTTON_ACTION_LONG_PRESS: {
-        bool ai_active = app_session_controller_is_active();
-        bool session_active = app_session_controller_has_active_session();
+        bool ai_active = app_ai_runtime_is_active();
+        bool session_active = app_ai_runtime_has_active_session();
         ESP_LOGI(TAG,
                  "BOOT long press: ai_active=%d session_active=%d",
                  ai_active ? 1 : 0,
@@ -580,7 +596,7 @@ static void handle_boot_button(button_action_t action)
         if (ai_active || session_active) {
             ESP_LOGI(TAG, "BOOT long press: stop AI");
             s_ai_wake_prompt_pending = false;
-            esp_err_t ret = app_session_controller_stop();
+            esp_err_t ret = app_ai_runtime_stop();
             if (ret != ESP_OK) {
                 ESP_LOGW(TAG, "AI session stop failed: %s", esp_err_to_name(ret));
                 set_ai_error("AI ERROR");
@@ -621,7 +637,7 @@ static void handle_button_event(const button_service_event_t *button)
 
 static void handle_gateway_updated_event(void)
 {
-    app_ai_gateway_status_t status = app_session_controller_get_gateway_status();
+    app_ai_gateway_status_t status = app_ai_runtime_get_gateway_status();
     s_app.ai.gateway_status = status;
 
     if (s_ai_wake_prompt_pending) {
@@ -638,7 +654,7 @@ static void handle_gateway_updated_event(void)
         return;
     }
 
-    app_session_controller_get_ai_model(&s_app.ai);
+    app_ai_runtime_get_ai_model(&s_app.ai);
     refresh_service_model();
     refresh_data_bound_page();
 }
@@ -732,15 +748,15 @@ esp_err_t app_core_start(void)
     ESP_RETURN_ON_ERROR(button_service_init(on_button_event, NULL), TAG, "button service init failed");
 
     if (APP_SESSION_ENABLED) {
-        const app_session_controller_config_t session_config = {
+        const app_ai_runtime_config_t runtime_config = {
             .client_id = APP_SESSION_CLIENT_ID,
             .websocket_uri = APP_SESSION_WEBSOCKET_URI,
-            .event_cb = on_app_session_event,
+            .event_cb = on_app_ai_runtime_event,
             .event_ctx = NULL,
         };
-        esp_err_t session_ret = app_session_controller_init(&session_config);
-        if (session_ret != ESP_OK) {
-            ESP_LOGW(TAG, "session controller init failed: %s", esp_err_to_name(session_ret));
+        esp_err_t runtime_ret = app_ai_runtime_init(&runtime_config);
+        if (runtime_ret != ESP_OK) {
+            ESP_LOGW(TAG, "AI runtime init failed: %s", esp_err_to_name(runtime_ret));
         }
     }
 

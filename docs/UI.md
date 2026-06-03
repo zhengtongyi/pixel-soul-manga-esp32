@@ -43,6 +43,7 @@ AI Footer：
 | 状态 | 显示 |
 |---|---|
 | Wake Prompt | `请说：你好，小智` |
+| Cold Start | `WAIT SESSION` |
 | Listening | `LISTENING...` |
 | Thinking | `THINKING...` |
 | Speaking | 云端 `output_text` |
@@ -90,4 +91,3 @@ AI Footer：
 ## 图片资料
 
 UI 草图和效果图位于 [ui/](ui/README.md)。
-

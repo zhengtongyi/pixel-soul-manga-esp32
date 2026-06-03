@@ -43,7 +43,7 @@ components/service/src/session/session_adapters.c
 components/service/src/session/test/
 ```
 
-`session_internal.h` 是私有 adapter 边界，不进入 public API。默认真实 adapter 负责 WebSocketTask 生命周期、TTSPlayer 生命周期，并把 `session_set_audio_publish_enabled()` 接到 `sr_service_set_audio_publish_enabled()`，把 `session_publish_voice_prefix()` 接到 `sr_service_publish_voice_prefix()`。
+`session_internal.h` 是私有 adapter 边界，不进入 public API。默认真实 adapter 负责 WebSocketTask 生命周期、TTSPlayer 生命周期，并把 Session 内部的 audio publish / voice prefix 执行动作接到 `sr_service_set_audio_publish_enabled()` 和 `sr_service_publish_voice_prefix()`。
 
 ## 3. Public API
 
@@ -51,8 +51,6 @@ components/service/src/session/test/
 esp_err_t session_start(const session_config_t *config);
 esp_err_t session_stop(void);
 esp_err_t session_stop_with_reason(const char *reason);
-esp_err_t session_set_audio_publish_enabled(bool enabled);
-esp_err_t session_publish_voice_prefix(void);
 esp_err_t session_set_output_ducking(bool enabled);
 esp_err_t session_terminate_turn(const char *reason);
 esp_err_t session_poll_output_state(void);
@@ -60,7 +58,7 @@ session_snapshot_t session_get_snapshot(void);
 ```
 
 `session_snapshot_t.streaming_enabled` 是历史 smoke runner 的兼容别名，当前语义等同于 `audio_publish_enabled`。新代码应优先使用 `audio_publish_enabled`。
-`session_snapshot_t.voice_input_ready` 表示正式用户输入窗口已经打开；`wake_start` 到首个 `output_text` 之前必须为 false，避免 wake greeting 前的残音被上传。
+`session_snapshot_t.voice_input_open` 表示 Session 已经打开正式用户输入窗口，并同步启用 SR Voice Activity；`wake_start` 到 wake greeting 播放完成前必须为 false，避免 greeting 前残音被上传。
 
 ## 4. 单一业务状态模型
 
@@ -85,10 +83,10 @@ Session 已建立，`wake_start` 已发送，等待用户输入或等待本地�
 关键约束：
 
 ```text
-session_start_ack -> wake_start 之后，到首个 wake greeting output_text 之前，audio_publish_enabled=false
-wake_start -> 首个 output_text 之前，voice_input_ready=false，任何 publish enable 都应失败
-wake greeting 播放完成并回 LISTENING 后，audio_publish_enabled 仍为 false
-Voice Activity START 后由 App/SessionController 显式打开 audio_publish_enabled
+session_start_ack -> wake_start 之后，到 wake greeting 播放完成前，audio_publish_enabled=false
+wake_start -> wake greeting 播放完成前，voice_input_open=false，Session 不打开 SR Voice Activity
+wake greeting 播放完成并回 LISTENING 后，voice_input_open=true，audio_publish_enabled 仍为 false
+Voice Activity START 后由 Session 先清上行 ringbuf 并打开 audio_publish_enabled，再显式发布 prefix
 ```
 
 ### THINKING
@@ -115,10 +113,11 @@ turn_done:
 本地播放 drained:
   output_context_active=false
   state = LISTENING
+  voice_input_open=true
   audio_publish_enabled=false
 ```
 
-当前设备策略：AppSessionController 在 `SPEAKING` 期间关闭 SR Voice Activity。播放期自动 VAD barge-in 不是主路径；`KEY` 单击执行 `turn_terminate`，设备本地立即停播并回到 `LISTENING` 后再采集下一句用户语音。
+当前设备策略：Session 在 `SPEAKING` 期间关闭 SR Voice Activity。播放期自动 VAD barge-in 不是主路径；`KEY` 单击执行 `turn_terminate`，设备本地立即停播并回到 `LISTENING` 后再采集下一句用户语音。
 
 ### ERROR
 
@@ -177,8 +176,9 @@ precondition:
 effect:
   send turn_terminate(session_id, active_turn_id, reason)
   clear local downlink PCM
-  disable rx audio gate until old turn_done or next turn_new
-  remember terminated active_turn_id
+  close audio_publish_enabled and clear queued uplink PCM
+  disable rx audio gate until next turn_new
+  active_turn_id="-1"
   output_context_active=false
   output_pending_done=false
   output_playback_active=false
@@ -187,9 +187,9 @@ effect:
   state=LISTENING
 
 late old turn:
-  output_text(terminated turn) -> ignore
-  turn_done(terminated turn) -> ignore
-  turn_terminate_ack(terminated turn) -> accept/ignore without changing UI state
+  output_text(turn_id != active_turn_id) -> ignore
+  turn_done(turn_id != active_turn_id) -> ignore
+  turn_terminate_ack(turn_id != active_turn_id) -> ignore without changing UI state
 ```
 
 `turn_terminate_ack.accepted=true` 只表示云端已接收并使当前 turn 失效；`accepted=false` 不恢复本地旧输出。BOOT 长按退出整个 AI Session，仍使用 `session_stop_with_reason("user_exit")` 和 `session_close(reason="user_exit")`，不等同于 turn terminate。
@@ -214,11 +214,12 @@ session_start_ack -> wake_start -> wake greeting output_text 前:
   audio_publish_enabled=false
 
 LISTENING 正式输入:
-  Voice Activity START 后先发布 voice prefix，再临时打开 audio_publish_enabled
+  Session 打开 voice_input_open
+  Voice Activity START 后先清上行 ringbuf 并临时打开 audio_publish_enabled，再发布 voice prefix
 
 SPEAKING:
   audio_publish_enabled=false
-  voice_activity_enabled=false
+  voice_input_open=false
   KEY 单击发送 turn_terminate，本地立即停播后回 LISTENING
 
 close / stop / timeout / error:
@@ -263,13 +264,12 @@ Get-ChildItem components\service\src\session\test -Filter test_*.py |
 
 ## 8. 设计约束
 
-- SR `voice_activity_enabled` is controlled by AppSessionController from Session snapshots.
-- It is enabled only for formal `LISTENING && voice_input_ready` input windows.
-- It is disabled during wake greeting, `THINKING`, `SPEAKING`, close/error/user exit and turn terminate.
+- `voice_input_open` 是 Session 暴露给 SR Voice Activity 的唯一业务门控。
+- 它只在正式 `LISTENING` 输入窗口显式打开；wake greeting、`THINKING`、`SPEAKING`、close/error/user exit 和 turn terminate 都显式关闭。
 
 - `IDLE / LISTENING / THINKING / SPEAKING / ERROR` 是唯一业务状态模型。
 - `audio_publish_enabled` 是 Session 对 SR 的上行授权；不是 SR 运行态，也不是 VAD 状态。
-- `session_publish_voice_prefix()` 只用于显式补 `vad_cache/pre-roll`，调用方必须自己决定时机。
+- voice prefix 只由 Session 在 `VOICE_ACTIVITY_START` 内部显式补 `vad_cache/pre-roll`，不暴露给 App 层。
 - `streaming_enabled` 只作为兼容字段保留。
 - `wake_start` 发送成功到首个 `output_text` 前不允许上传 binary input audio。
 - `SPEAKING` 默认关闭上行和 Voice Activity；播放期打断主路径是 KEY 触发 `turn_terminate`。

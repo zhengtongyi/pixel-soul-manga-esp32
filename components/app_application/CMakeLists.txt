@@ -1,9 +1,9 @@
-idf_component_register(
+﻿idf_component_register(
     SRCS
         "src/app_core.c"
         "src/app_event_bus.c"
         "src/app_model.c"
-        "src/app_session_controller.c"
+        "src/app_ai_runtime.c"
         "src/app_types.c"
         "src/app_ui/app_ui.c"
         "src/app_ui/app_ui_common.c"

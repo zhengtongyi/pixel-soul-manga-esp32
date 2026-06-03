@@ -33,6 +33,7 @@ def main() -> int:
     try:
         config = (SERVICE / "include" / "service_config.h").read_text(encoding="utf-8")
         button_c = (SERVICE / "src" / "button" / "button_service.c").read_text(encoding="utf-8")
+        button_h = (SERVICE / "include" / "button_service.h").read_text(encoding="utf-8")
 
         boot_double_ms = macro_value(config, "SERVICE_BUTTON_DOUBLE_CLICK_MS")
         key_short_ms = macro_value(config, "SERVICE_BUTTON_SHORT_PRESS_MS")
@@ -45,6 +46,10 @@ def main() -> int:
                 "BOOT must use the bounded double-click window for single/double click detection")
         require("create_gpio_button(SERVICE_GPIO_KEY,\n                                       SERVICE_BUTTON_SHORT_PRESS_MS" in button_c,
                 "KEY must keep its shorter single-click window")
+        require("BUTTON_ACTION_PRESS_DOWN" in button_h,
+                "ButtonService must expose press-down for immediate KEY interrupt")
+        require("BUTTON_PRESS_DOWN" in button_c and "key_press_down_cb" in button_c,
+                "KEY must register BUTTON_PRESS_DOWN before waiting for single-click classification")
 
         result = "PASS"
         return 0

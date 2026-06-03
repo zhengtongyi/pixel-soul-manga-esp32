@@ -34,7 +34,6 @@ static session_snapshot_t s_session = {
     .state = SESSION_STATE_IDLE,
     .last_error = ESP_OK,
 };
-static char s_interrupted_turn_id[PROTOCOL_ID_MAX_LEN];
 static session_update_cb_t s_session_update_cb;
 static void *s_session_update_ctx;
 #ifdef SESSION_ENABLE_WORKER
@@ -45,10 +44,15 @@ static volatile bool s_session_worker_running;
 static esp_err_t session_start_transport(const session_config_t *config);
 static esp_err_t session_send_json(const char *json, size_t len);
 static esp_err_t session_set_downlink_enabled(bool enabled);
+static void session_set_voice_input(bool open);
+static esp_err_t session_set_audio_publish(bool enabled);
+static esp_err_t session_publish_voice_prefix(void);
 static esp_err_t session_apply_publish(bool enabled);
 static esp_err_t session_apply_prefix(void);
 static esp_err_t session_interrupt_output_local(const char *reason);
+static esp_err_t session_clear_uplink(void);
 static void session_clear_downlink(void);
+static esp_err_t session_interrupt_downlink(void);
 static esp_err_t session_stop_reason(const char *reason);
 static esp_err_t session_close_timeout(void);
 static esp_err_t session_close_local(esp_err_t reason);
@@ -65,7 +69,6 @@ static esp_err_t session_handle_error(const protocol_message_t *msg);
 static esp_err_t session_enter_error(esp_err_t error);
 static bool session_match_session(const protocol_message_t *msg);
 static bool session_match_turn(const protocol_message_t *msg);
-static bool session_match_interrupted_turn(const protocol_message_t *msg);
 static esp_err_t session_read_output(session_output_snapshot_t *out);
 static esp_err_t session_sync_output(bool notify_if_changed);
 static void session_notify_update(void);
@@ -174,23 +177,52 @@ esp_err_t session_set_output_ducking(bool enabled)
     return ret;
 }
 
-esp_err_t session_set_audio_publish_enabled(bool enabled)
+static esp_err_t session_set_audio_publish(bool enabled)
 {
-    if (enabled && !s_session.voice_input_ready) {
-        return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = session_clear_uplink();
+    if (ret != ESP_OK && enabled) {
+        return ret;
     }
 
-    esp_err_t ret = session_apply_publish(enabled);
-    if (ret == ESP_OK) {
+    esp_err_t apply_ret = session_apply_publish(enabled);
+    if (apply_ret != ESP_OK) {
+        ret = apply_ret;
+    }
+    if (ret == ESP_OK || !enabled) {
         s_session.audio_publish_enabled = enabled;
         s_session.streaming_enabled = enabled;
     }
     return ret;
 }
 
-esp_err_t session_publish_voice_prefix(void)
+static esp_err_t session_publish_voice_prefix(void)
 {
     return session_apply_prefix();
+}
+
+esp_err_t session_handle_voice_activity_start(void)
+{
+    if (!s_session.voice_input_open || s_session.audio_publish_enabled) {
+        return ESP_OK;
+    }
+
+    esp_err_t ret = session_set_audio_publish(true);
+    if (ret != ESP_OK) {
+        return ret;
+    }
+    ret = session_publish_voice_prefix();
+    if (ret != ESP_OK) {
+        (void)session_set_audio_publish(false);
+    }
+    return ret;
+}
+
+esp_err_t session_handle_voice_activity_end(void)
+{
+    if (!s_session.audio_publish_enabled && !s_session.streaming_enabled) {
+        return ESP_OK;
+    }
+    return session_set_audio_publish(false);
 }
 
 esp_err_t session_terminate_turn(const char *reason)
@@ -247,17 +279,7 @@ static esp_err_t session_interrupt_output_local(const char *reason)
         return ESP_ERR_INVALID_STATE;
     }
 
-    if (s_session.active_turn_id[0] != '\0') {
-        snprintf(s_interrupted_turn_id,
-                 sizeof(s_interrupted_turn_id),
-                 "%s",
-                 s_session.active_turn_id);
-    }
-
-    esp_err_t ret = ESP_OK;
-    if (s_session.audio_publish_enabled || s_session.streaming_enabled) {
-        ret = session_set_audio_publish_enabled(false);
-    }
+    esp_err_t ret = session_set_audio_publish(false);
 
     esp_err_t duck_ret = session_set_output_ducking(false);
     if (ret == ESP_OK && duck_ret != ESP_OK) {
@@ -268,7 +290,12 @@ static esp_err_t session_interrupt_output_local(const char *reason)
         ret = downlink_ret;
     }
 
-    session_clear_downlink();
+    esp_err_t interrupt_ret = session_interrupt_downlink();
+    if (ret == ESP_OK && interrupt_ret != ESP_OK) {
+        ret = interrupt_ret;
+    }
+    snprintf(s_session.active_turn_id, sizeof(s_session.active_turn_id), "-1");
+    s_session.input_text[0] = '\0';
     s_session.output_text[0] = '\0';
     s_session.output_context_active = false;
     s_session.output_playback_active = false;
@@ -278,6 +305,7 @@ static esp_err_t session_interrupt_output_local(const char *reason)
     s_session.streaming_enabled = false;
     s_session.state = SESSION_STATE_LISTENING;
     s_session.last_error = ESP_OK;
+    session_set_voice_input(true);
     session_notify_update();
     return ret;
 }
@@ -360,6 +388,11 @@ session_snapshot_t session_get_snapshot(void)
 void session_test_reset(void)
 {
     session_reset_snapshot();
+}
+
+esp_err_t session_test_set_audio_publish(bool enabled)
+{
+    return session_set_audio_publish(enabled);
 }
 
 esp_err_t session_test_feed_idle_timeout(void)
@@ -479,7 +512,7 @@ static esp_err_t session_handle_start_ack(const protocol_message_t *msg)
     s_session.state = SESSION_STATE_LISTENING;
     s_session.session_active = true;
     s_session.wake_sent = true;
-    s_session.voice_input_ready = false;
+    session_set_voice_input(false);
     s_session.audio_publish_enabled = false;
     s_session.streaming_enabled = false;
     snprintf(s_session.session_id, sizeof(s_session.session_id), "%s", msg->session_id);
@@ -494,7 +527,6 @@ static esp_err_t session_handle_turn_new(const protocol_message_t *msg)
         return ESP_ERR_INVALID_STATE;
     }
 
-    s_interrupted_turn_id[0] = '\0';
     (void)session_set_downlink_enabled(true);
     if (s_session.output_context_active) {
         session_clear_downlink();
@@ -508,42 +540,42 @@ static esp_err_t session_handle_turn_new(const protocol_message_t *msg)
     s_session.output_backlog_ms = 0;
     s_session.state = msg->text[0] != '\0' ? SESSION_STATE_THINKING : SESSION_STATE_LISTENING;
     s_session.last_error = ESP_OK;
+    session_set_voice_input(false);
     session_notify_update();
     return ESP_OK;
 }
 
 static esp_err_t session_handle_output_text(const protocol_message_t *msg)
 {
-    if (session_match_interrupted_turn(msg)) {
-        return ESP_OK;
+    if (!session_match_session(msg)) {
+        return session_send_mismatch(msg != NULL ? msg->session_id : "");
     }
     if (!session_match_turn(msg)) {
-        return ESP_ERR_INVALID_STATE;
+        return ESP_OK;
     }
 
     if (s_session.audio_publish_enabled) {
-        esp_err_t ret = session_set_audio_publish_enabled(false);
+        esp_err_t ret = session_set_audio_publish(false);
         if (ret != ESP_OK) {
             return session_enter_error(ret);
         }
     }
     s_session.output_context_active = true;
     s_session.state = SESSION_STATE_SPEAKING;
-    s_session.voice_input_ready = true;
     snprintf(s_session.output_text, sizeof(s_session.output_text), "%s", msg->text);
     s_session.last_error = ESP_OK;
+    session_set_voice_input(false);
     session_notify_update();
     return ESP_OK;
 }
 
 static esp_err_t session_handle_turn_done(const protocol_message_t *msg)
 {
-    if (session_match_interrupted_turn(msg)) {
-        (void)session_set_downlink_enabled(true);
-        return ESP_OK;
+    if (!session_match_session(msg)) {
+        return session_send_mismatch(msg != NULL ? msg->session_id : "");
     }
     if (!session_match_turn(msg)) {
-        return ESP_ERR_INVALID_STATE;
+        return ESP_OK;
     }
 
     s_session.output_pending_done = true;
@@ -562,8 +594,7 @@ static esp_err_t session_handle_turn_terminate_ack(const protocol_message_t *msg
         return session_send_mismatch(msg != NULL ? msg->session_id : "");
     }
 
-    if (session_match_interrupted_turn(msg) ||
-        strcmp(msg->turn_id, s_session.active_turn_id) == 0) {
+    if (session_match_turn(msg)) {
         s_session.last_error = ESP_OK;
     }
     return ESP_OK;
@@ -590,6 +621,7 @@ static esp_err_t session_handle_error(const protocol_message_t *msg)
     s_session.output_playback_active = false;
     s_session.output_pending_done = false;
     s_session.output_backlog_ms = 0;
+    session_set_voice_input(false);
     session_clear_downlink();
     session_notify_update();
     return ESP_FAIL;
@@ -599,6 +631,7 @@ static esp_err_t session_enter_error(esp_err_t error)
 {
     s_session.last_error = error == ESP_OK ? ESP_FAIL : error;
     s_session.state = SESSION_STATE_ERROR;
+    session_set_voice_input(false);
     session_notify_update();
     return s_session.last_error;
 }
@@ -614,13 +647,6 @@ static bool session_match_turn(const protocol_message_t *msg)
 {
     return session_match_session(msg) &&
            strcmp(msg->turn_id, s_session.active_turn_id) == 0;
-}
-
-static bool session_match_interrupted_turn(const protocol_message_t *msg)
-{
-    return session_match_session(msg) &&
-           s_interrupted_turn_id[0] != '\0' &&
-           strcmp(msg->turn_id, s_interrupted_turn_id) == 0;
 }
 
 static esp_err_t session_start_transport(const session_config_t *config)
@@ -664,6 +690,43 @@ static esp_err_t session_set_downlink_enabled(bool enabled)
 #endif
 }
 
+static void session_set_voice_input(bool open)
+{
+    if (!open && (s_session.audio_publish_enabled || s_session.streaming_enabled)) {
+        (void)session_set_audio_publish(false);
+    }
+
+    if (s_session.voice_input_open == open) {
+        return;
+    }
+
+    s_session.voice_input_open = open;
+
+    esp_err_t ret;
+#ifdef SESSION_HOST_TEST
+    extern esp_err_t session_test_on_voice_activity_enabled(bool enabled) __attribute__((weak));
+    ret = session_test_on_voice_activity_enabled != NULL ?
+        session_test_on_voice_activity_enabled(open) : ESP_OK;
+#else
+#ifdef ESP_PLATFORM
+    ret = session_adapter_set_voice_activity_enabled(open);
+#else
+    ret = session_adapter_set_voice_activity_enabled != NULL ?
+        session_adapter_set_voice_activity_enabled(open) : ESP_OK;
+#endif
+#endif
+#ifdef ESP_PLATFORM
+    if (ret != ESP_OK) {
+        ESP_LOGW(TAG,
+                 "SESSION_VOICE_ACTIVITY enabled=%d ret=%s",
+                 open ? 1 : 0,
+                 esp_err_to_name(ret));
+    }
+#else
+    (void)ret;
+#endif
+}
+
 static esp_err_t session_apply_publish(bool enabled)
 {
 #ifdef SESSION_HOST_TEST
@@ -699,6 +762,40 @@ static void session_clear_downlink(void)
     }
 #else
     (void)session_adapter_clear_downlink();
+#endif
+}
+
+static esp_err_t session_clear_uplink(void)
+{
+#ifdef SESSION_HOST_TEST
+    extern esp_err_t session_test_on_uplink_clear(void) __attribute__((weak));
+    return session_test_on_uplink_clear != NULL ?
+        session_test_on_uplink_clear() : ESP_OK;
+#else
+#ifdef ESP_PLATFORM
+    return session_adapter_clear_uplink();
+#else
+    return session_adapter_clear_uplink != NULL ?
+        session_adapter_clear_uplink() : ESP_OK;
+#endif
+#endif
+}
+
+static esp_err_t session_interrupt_downlink(void)
+{
+#ifdef SESSION_HOST_TEST
+    extern void session_test_on_downlink_clear(void) __attribute__((weak));
+    if (session_test_on_downlink_clear != NULL) {
+        session_test_on_downlink_clear();
+    }
+    return ESP_OK;
+#else
+#ifdef ESP_PLATFORM
+    return session_adapter_interrupt_downlink();
+#else
+    return session_adapter_interrupt_downlink != NULL ?
+        session_adapter_interrupt_downlink() : ESP_OK;
+#endif
 #endif
 }
 
@@ -746,6 +843,7 @@ static esp_err_t session_sync_output(bool notify_if_changed)
         s_session.output_pending_done = false;
         s_session.output_context_active = false;
         s_session.state = SESSION_STATE_LISTENING;
+        session_set_voice_input(true);
         notify_changed = true;
     }
 
@@ -779,8 +877,9 @@ static esp_err_t session_close_timeout(void)
             }
         }
     }
-    if (s_session.audio_publish_enabled) {
-        esp_err_t stream_ret = session_set_audio_publish_enabled(false);
+    session_set_voice_input(false);
+    if (s_session.audio_publish_enabled || s_session.streaming_enabled) {
+        esp_err_t stream_ret = session_set_audio_publish(false);
         if (ret == ESP_OK) {
             ret = stream_ret;
         }
@@ -831,8 +930,12 @@ static esp_err_t session_close_local(esp_err_t reason)
 #ifdef SESSION_ENABLE_WORKER
     session_stop_worker();
 #endif
-    if (s_session.audio_publish_enabled) {
-        ret = session_set_audio_publish_enabled(false);
+    session_set_voice_input(false);
+    if (s_session.audio_publish_enabled || s_session.streaming_enabled) {
+        esp_err_t stream_ret = session_set_audio_publish(false);
+        if (ret == ESP_OK) {
+            ret = stream_ret;
+        }
     }
 #ifndef SESSION_HOST_TEST
     esp_err_t downlink_ret = session_adapter_stop_downlink();
@@ -913,7 +1016,6 @@ static void session_worker_task(void *arg)
 
 static void session_reset_snapshot(void)
 {
-    s_interrupted_turn_id[0] = '\0';
     s_session = (session_snapshot_t){
         .state = SESSION_STATE_IDLE,
         .last_error = ESP_OK,

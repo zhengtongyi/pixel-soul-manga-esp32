@@ -2,9 +2,9 @@
 
 ## 1. 一句话定位
 
-`SRService` 是设备侧语音输入模块：负责听人声、辨别人声，并在上层授权时发布 AFE 后单通道 PCM。
+`SRService` 是 Session 的设备侧语音输入执行器：负责听人声、辨别人声，并在 Session 授权时发布 AFE 后单通道 PCM。
 
-SRService 不创建 AI Session，不理解 turn，不发送 WebSocket 帧，不控制 TTS 播放，也不处理 UI/BOOT 产品语义。它只暴露少量 public interface，让上层决定什么时候激活、什么时候允许发布音频、播放期使用哪套人声检测 profile。
+SRService 不创建 AI Session，不理解 turn，不发送 WebSocket 帧，不控制 TTS 播放，也不处理 UI/BOOT 产品语义。它只暴露少量 public interface，让 Session 决定什么时候激活、什么时候检测 Voice Activity、什么时候允许发布音频。
 
 当前主链路：
 
@@ -29,7 +29,7 @@ components/service/src/sr/test/
 
 | 文件 | 职责 |
 | --- | --- |
-| `sr_service.h` | 唯一 public interface：配置、运行诊断态、事件、snapshot、audio publish 授权、voice prefix 发布和 voice profile。 |
+| `sr_service.h` | 唯一 public interface：配置、运行诊断态、事件、snapshot、voice activity 开关、audio publish 授权和 voice prefix 发布。 |
 | `sr_service.c` | 完整 implementation：feed/detect task、WakeNet、VAD/RMS、pre-roll、vad_cache、授权后的 ringbuf 写入、低层诊断日志。 |
 | `test/` | SR 模块测试计划、静态检查和设备侧 smoke runner。 |
 
@@ -80,7 +80,7 @@ enabled=false:
 enabled=true:
   仅当 wake_latched && audio_publish_enabled 时写 audio_tx_ringbuf
   不再额外检查 voice_activity_active
-  写入当前 AFE mono PCM，由 Session/App 决定何时打开和关闭授权
+  写入当前 AFE mono PCM，由 Session 决定何时打开和关闭授权
 ```
 
 ### `sr_service_publish_voice_prefix()`
@@ -91,7 +91,7 @@ enabled=true:
 不判断 wake_latched
 不判断 audio_publish_enabled
 不改变 SR 状态
-由 Session/App 在打开用户人声上行前主动调用
+由 Session 在打开用户人声上行前主动调用
 ```
 
 ### `sr_service_reset_wake()`
@@ -116,11 +116,11 @@ typedef enum {
 | 事件 | 含义 |
 | --- | --- |
 | `SR_SERVICE_EVENT_WAKE_WORD` | WakeNet 命中，已 latch，本轮只发一次。 |
-| `SR_SERVICE_EVENT_VOICE_ACTIVITY_START` | 唤醒后 voice candidate 达到稳定起点；使用 VAD+RMS 判断。 |
-| `SR_SERVICE_EVENT_VOICE_ACTIVITY_END` | voice candidate 不再满足当前 profile，人声段结束。 |
+| `SR_SERVICE_EVENT_VOICE_ACTIVITY_START` | 唤醒后 ESP-SR VAD 命中，或 RMS fallback 连续满足 200ms。 |
+| `SR_SERVICE_EVENT_VOICE_ACTIVITY_END` | voice candidate 不再满足条件，人声段结束。 |
 | `SR_SERVICE_EVENT_ERROR` | input、AFE、任务或资源出现 fatal 错误。 |
 
-事件只表示 SR 观察到的事实。是否创建 session、是否静音 TTS、是否允许上传，由 App/Session 决策。
+事件只表示 SR 观察到的事实。是否启动 session 由 App 编排；是否打开 Voice Activity、是否允许上传，由 Session 决策。
 
 ## 6. Detect 三段式
 
@@ -141,8 +141,8 @@ Wake 事件有去重：`wake_latched=true` 后不会重复发 wake。
 ```text
 if wake_latched:
   读取 AFE 后 mono PCM
-  更新 RMS/peak
-  使用 ESP-SR VAD + RMS EMA 判断 voice_active
+  更新 RMS/peak 和 RMS EMA 诊断值
+  ESP-SR VAD 是主判断；VAD 漏判时，使用 400ms RMS EMA 作为 voice_active fallback
   发 VOICE_ACTIVITY_START / END 边沿事件
   缓存 vad_cache 和 pre-roll，供显式 prefix publish 使用
 ```
@@ -153,9 +153,21 @@ if wake_latched:
 VAD_MODE_0
 vad_min_speech_ms = 100
 vad_min_noise_ms = 800
-voice threshold = 4
 voice start = 0ms
 voice end = 800ms
+```
+
+RMS/peak 仍作为诊断观测值；`rms_gate_ema` 是独立的 400ms 加权均值，只在 VAD 漏判时参与 `VOICE_ACTIVITY_START / END` fallback。VAD 命中仍立即触发，RMS fallback 需要连续满足 200ms，避免短促噪音直接开启上行。Session 只根据 SR 发出的 Voice Activity event 决定何时发布 prefix、何时打开或关闭 `audio_publish_enabled`。
+
+RMS fallback 当前固定参数：
+
+```text
+window_ms = 400
+alpha ~= 1 - exp(-32 / 400) ~= 0.08
+input_cap = 32
+threshold = 8
+start_confirm_ms = 200
+storage = Q8 fixed-point
 ```
 
 ### Audio Publish
@@ -165,12 +177,12 @@ if wake_latched && audio_publish_enabled:
   写当前 AFE mono PCM
 
 每帧都会维护 pre-roll 缓存
-是否打开/关闭 audio_publish_enabled 由 Session/App 决策
+是否打开/关闭 audio_publish_enabled 由 Session 决策
 ```
 
 `audio_tx_ringbuf` 满时整帧丢弃并限频日志，不阻塞 detect task。
 
-## 7. Session/App 职责
+## 7. Session 职责
 
 ```text
 BOOT 激活 SR:
@@ -178,13 +190,13 @@ BOOT 激活 SR:
   audio_publish_enabled=false
 
 WakeNet 命中:
-  App/Session 创建 Session
+  App 请求 Session start
   session_start_ack 后发送 wake_start
   首个 output_text 前仍保持 audio_publish_enabled=false
 
 非播放期正式输入:
-  SR 发 Voice Activity START 后，Session/App 先调用 sr_service_publish_voice_prefix()
-  然后临时打开 audio_publish_enabled=true
+  SR 发 Voice Activity START 后，Session 先清 audio_tx_ringbuf 并打开 audio_publish_enabled=true
+  然后调用 sr_service_publish_voice_prefix()
 
 SPEAKING:
   voice_activity_enabled=false by default
@@ -198,6 +210,8 @@ session_close / user_exit / start_failed / SR deactivate:
 
 KEY turn terminate:
   audio_publish_enabled=false
+  Session 关闭上行授权时清 audio_tx_ringbuf
+  清 audio_tx_ringbuf 不清 pre-roll/vad_cache；完整 reset_wake 才清语音上下文
   下一轮用户语音仍由 VOICE_ACTIVITY_START 决定何时显式发布 prefix 并打开上行授权
 ```
 

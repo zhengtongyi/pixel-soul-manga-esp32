@@ -32,6 +32,8 @@ static websocket_task_t *s_session_ws_task;
 static QueueHandle_t s_session_ws_tx_queue;
 static QueueHandle_t s_session_ws_rx_queue;
 static tts_player_t *s_session_tts_player;
+static tts_player_config_t s_session_tts_config;
+static bool s_session_tts_config_ready;
 static int s_session_tts_base_volume = AUDIO_SERVICE_DEFAULT_VOLUME;
 static bool s_session_output_ducking;
 #if SESSION_TEST_BYPASS_AUDIO
@@ -63,6 +65,8 @@ static void session_adapter_destroy_tts_player(void)
     }
     s_session_output_ducking = false;
     s_session_tts_base_volume = AUDIO_SERVICE_DEFAULT_VOLUME;
+    s_session_tts_config_ready = false;
+    s_session_tts_config = (tts_player_config_t){0};
 }
 
 static void session_adapter_cleanup_failed_start(websocket_task_t *task, bool destroy_tts)
@@ -92,6 +96,8 @@ esp_err_t session_adapter_start_transport(const session_config_t *config)
         tts_player_config_t tts_config;
         tts_player_config_init_defaults(&tts_config);
         tts_config.audio_rx_ringbuf = config->audio_rx_ringbuf;
+        s_session_tts_config = tts_config;
+        s_session_tts_config_ready = true;
         s_session_tts_base_volume = tts_config.volume;
         s_session_output_ducking = false;
         esp_err_t tts_ret = tts_player_create(&s_session_tts_player, &tts_config);
@@ -229,10 +235,24 @@ esp_err_t session_adapter_set_downlink_enabled(bool enabled)
     (void)enabled;
     return ESP_OK;
 #else
+    if (enabled && s_session_tts_player != NULL) {
+        (void)tts_player_resume(s_session_tts_player);
+        s_session_output_ducking = false;
+    }
     if (s_session_ws_task == NULL) {
         return ESP_OK;
     }
     return websocket_task_set_rx_audio_enabled(s_session_ws_task, enabled);
+#endif
+}
+
+esp_err_t session_adapter_set_voice_activity_enabled(bool enabled)
+{
+#if SESSION_TEST_BYPASS_AUDIO
+    (void)enabled;
+    return ESP_OK;
+#else
+    return sr_service_set_voice_activity_enabled(enabled);
 #endif
 }
 
@@ -255,6 +275,15 @@ esp_err_t session_adapter_publish_voice_prefix(void)
 #endif
 }
 
+esp_err_t session_adapter_clear_uplink(void)
+{
+#if SESSION_TEST_BYPASS_AUDIO
+    return ESP_OK;
+#else
+    return sr_service_clear_audio_tx();
+#endif
+}
+
 esp_err_t session_adapter_clear_downlink(void)
 {
 #if SESSION_TEST_BYPASS_AUDIO
@@ -267,6 +296,26 @@ esp_err_t session_adapter_clear_downlink(void)
         return ESP_OK;
     }
     return tts_player_clear(s_session_tts_player);
+#endif
+}
+
+esp_err_t session_adapter_interrupt_downlink(void)
+{
+#if SESSION_TEST_BYPASS_AUDIO
+    if (s_session_audio_rx_ringbuf == NULL) {
+        return ESP_OK;
+    }
+    return rb_reset(s_session_audio_rx_ringbuf);
+#else
+    if (s_session_tts_player == NULL) {
+        return ESP_OK;
+    }
+    esp_err_t ret = tts_player_interrupt(s_session_tts_player);
+    s_session_output_ducking = false;
+    if (s_session_tts_config_ready) {
+        s_session_tts_base_volume = s_session_tts_config.volume;
+    }
+    return ret;
 #endif
 }
 

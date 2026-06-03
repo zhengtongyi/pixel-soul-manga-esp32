@@ -10,6 +10,7 @@ v0.5 后，UI 原型应从“四页面”更新为：
 AI Footer 至少需要以下状态原型：
 
 - Default Footer：普通操作提示。
+- Cold Start：`WAIT SESSION`。
 - Listening：`LISTENING...`。
 - Thinking：`THINKING...`。
 - Speaking：`SPEAKING...` 或 AI 文本。

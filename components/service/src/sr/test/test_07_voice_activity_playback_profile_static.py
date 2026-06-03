@@ -42,18 +42,38 @@ def test_voice_activity_events_are_stable_and_single_profile() -> None:
     assert "SR_SERVICE_EVENT_VOICE_ACTIVITY_END" in header
     assert "SR_SERVICE_VOICE_PROFILE_" not in header
     assert "sr_service_set_voice_profile" not in header
-    assert "#define SR_SERVICE_VOICE_RMS_THRESHOLD 4U" in source
-    assert "#define SR_SERVICE_VOICE_END_MS 800U" in source
+    assert "#define SR_SERVICE_VOICE_END_MS 500U" in source
     assert "PLAYBACK" not in source
-    assert "int64_t voice_candidate_ms;" in source
+    assert "int64_t rms_gate_candidate_ms;" in source
     assert "int64_t voice_last_ms;" in source
     assert "bool voice_activity_active;" in source
-    assert "SR_SERVICE_VOICE_RMS_THRESHOLD" in voice_detect
-    assert "SR_SERVICE_VOICE_START_MS" in voice_detect
+    assert "SR_SERVICE_VOICE_START_MS" not in source
     assert "SR_SERVICE_VOICE_END_MS" in voice_detect
-    assert "bool voice_qualified = voice.vad_speech &&" in voice_detect
+    assert "sr_update_vad_rms_ema_locked(voice.vad_speech);" in voice_detect
+    assert "sr_update_rms_gate_ema_locked();" in voice_detect
+    assert "voice.rms_gate = s_sr.rms_gate_ema_q8 >=" in voice_detect
+    assert "bool voice_qualified = voice.vad_speech || voice.rms_gate;" in voice_detect
+    assert "bool rms_gate_ready = voice.rms_gate &&" in voice_detect
+    assert "(uint32_t)(now_ms - s_sr.rms_gate_candidate_ms) >= SR_SERVICE_RMS_GATE_START_MS;" in voice_detect
+    assert "bool voice_started = !s_sr.voice_activity_active &&" in voice_detect
+    assert "(voice.vad_speech || rms_gate_ready);" in voice_detect
+    assert "#define SR_SERVICE_RMS_GATE_EMA_WINDOW_MS 400U" in source
+    assert "#define SR_SERVICE_RMS_GATE_EMA_ALPHA_NUM 8U" in source
+    assert "#define SR_SERVICE_RMS_GATE_EMA_SCALE 256U" in source
+    assert "#define SR_SERVICE_RMS_GATE_INPUT_CAP 32U" in source
+    assert "#define SR_SERVICE_RMS_GATE_THRESHOLD 8U" in source
+    assert "#define SR_SERVICE_RMS_GATE_START_MS 200U" in source
+    assert "rms_voice" not in voice_detect
+    assert "SR_SERVICE_VOICE_RMS_THRESHOLD" not in source
+    assert "s_sr.vad_rms_ema >=" not in voice_detect
+    assert "s_sr.rms >=" not in voice_detect
+    assert "bool voice_qualified = voice.vad_speech &&" not in voice_detect
+    assert "bool voice_qualified = voice.vad_speech || s_sr.rms >=" not in voice_detect
+    assert "bool voice_qualified = voice.vad_speech || s_sr.vad_rms_ema >=" not in voice_detect
+    assert "bool voice_qualified = voice.vad_speech ||" in voice_detect
+    assert "bool voice_qualified = voice.vad_speech &&" not in voice_detect
     assert "sr_voice_rms_candidate_locked" not in source
-    assert "s_sr.voice_candidate_ms" in voice_detect
+    assert "s_sr.rms_gate_candidate_ms" in voice_detect
     assert "s_sr.voice_last_ms" in voice_detect
     assert "SR_SERVICE_EVENT_VOICE_ACTIVITY_START" in source
     assert "SR_SERVICE_EVENT_VOICE_ACTIVITY_END" in source
@@ -61,7 +81,7 @@ def test_voice_activity_events_are_stable_and_single_profile() -> None:
     assert "sr_stream_write_locked" not in voice_detect
     assert "sr_reset_voice_locked();" in reset_stream
     assert "s_sr.voice_activity_active = false;" in reset_voice
-    assert "s_sr.voice_candidate_ms = 0;" in reset_voice
+    assert "s_sr.rms_gate_candidate_ms = 0;" in reset_voice
     assert "s_sr.voice_last_ms = 0;" in reset_voice
 
 
