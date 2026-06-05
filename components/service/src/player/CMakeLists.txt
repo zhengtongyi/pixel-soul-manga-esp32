@@ -11,4 +11,3 @@ idf_component_register(
         "./esp_tts_wav"
     REQUIRES
         hardware_driver)
-

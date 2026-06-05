@@ -39,4 +39,3 @@ app_main()
 - Wi-Fi、传感器、时间、SD 等 Service 细节。
 
 这些职责分别由 `AppApplication` 和 `Service` 模块承担。
-

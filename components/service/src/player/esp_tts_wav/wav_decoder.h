@@ -36,4 +36,3 @@ int wav_decoder_get_data_length(void* obj);
 #endif
 
 #endif
-

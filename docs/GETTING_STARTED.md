@@ -61,6 +61,8 @@ idf.py -p COMx flash monitor
 Ctrl + ]
 ```
 
+本仓库不提供本地一键部署脚本，也不提交个人串口配置。构建、烧录和串口监视由开发者在本机 ESP-IDF 环境中执行。
+
 ## 清理构建目录
 
 ```powershell
@@ -101,4 +103,3 @@ https://gitee.com/zhengtongyi/pixel-soul-cloud-new
 ```
 
 设备侧只保留协议边界和端侧实现，详见 [设备协议](PROTOCOL.md)。
-

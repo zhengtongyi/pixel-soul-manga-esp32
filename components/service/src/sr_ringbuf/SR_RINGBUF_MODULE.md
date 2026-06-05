@@ -38,4 +38,3 @@ cloud -> WebSocketTask -> audio_rx_ringbuf -> TTSPlayer
 - 不在 ringbuf 内识别音频格式。
 - reset/clear 的调用时机由 owner 决定。
 - 修改该模块后重点回归 WebSocketTask、SRService、TTSPlayer 和 Session smoke。
-

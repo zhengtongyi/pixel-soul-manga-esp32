@@ -29,7 +29,7 @@
 // xSemaphoreHandle mutex_init(void)
 // {
 //     xSemaphoreHandle xReturn = xSemaphoreCreateMutex();
-    
+
 //     configASSERT(xReturn);
 //     return xReturn;
 // }
@@ -41,7 +41,7 @@
 // {
 //     xSemaphoreHandle xReturn = NULL;
 //     vSemaphoreCreateBinary(xReturn);
-    
+
 //     configASSERT(xReturn);
 //     return xReturn;
 // }

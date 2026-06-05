@@ -262,5 +262,3 @@ void esp_skainet_player_decrease_vol(void *handle)
 
     esp_audio_set_play_vol(vol);
 }
-
-

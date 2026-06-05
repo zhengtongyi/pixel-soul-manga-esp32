@@ -51,6 +51,8 @@ idf.py build
 idf.py -p COMx flash monitor
 ```
 
+本仓库不提供一键部署脚本；涉及真实设备的 build、flash 和 monitor 由开发者按本机串口与 ESP-IDF 环境执行。
+
 具体测试宏和场景请查看：
 
 ```text

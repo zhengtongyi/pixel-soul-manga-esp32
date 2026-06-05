@@ -39,4 +39,3 @@ Service 不应依赖 App 或 UI。Service 之间可以组合，但应保持明�
 ## 阅读入口
 
 统一索引见 [docs/MODULES.md](../../docs/MODULES.md)。
-

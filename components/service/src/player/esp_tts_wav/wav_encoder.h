@@ -32,4 +32,3 @@ void wav_encoder_run(void* obj, const unsigned char* data, int length);
 #endif
 
 #endif
-

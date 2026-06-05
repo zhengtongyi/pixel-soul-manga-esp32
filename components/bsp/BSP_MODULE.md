@@ -43,4 +43,3 @@ BSP -> UI
 - 引脚变更集中在 `bsp_pins.h` / `bsp_config.h`。
 - Service 层不要绕过 BSP 直接重复初始化同一总线。
 - BSP 不负责错误恢复策略；上层决定失败后是否降级、重试或只展示 `N/A`。
-

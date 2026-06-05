@@ -108,4 +108,3 @@ void wav_encoder_run(void* obj, const unsigned char* data, int length) {
 	fwrite(data, length, 1, ww->wav);
 	ww->data_length += length;
 }
-

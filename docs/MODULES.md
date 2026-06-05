@@ -36,4 +36,3 @@
 2. 需要理解端云链路时，读 `Session -> Protocol -> WebSocketTask -> SRService -> TTSPlayer`。
 3. 需要理解产品行为时，读 `AppApplication -> ButtonService -> Session/SRService`。
 4. 需要理解硬件初始化时，读 `BSP -> Display/Audio/Sensor/Time`。
-

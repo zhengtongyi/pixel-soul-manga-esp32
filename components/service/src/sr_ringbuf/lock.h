@@ -1,4 +1,4 @@
-// Copyright 2018 Espressif Systems (Shanghai) PTE LTD 
+// Copyright 2018 Espressif Systems (Shanghai) PTE LTD
 // All rights reserved.
 
 #ifndef _LOCK_H_
