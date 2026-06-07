@@ -216,6 +216,209 @@ PowerService:
   - 百分比区间仍保留为配置，方便实机校准。
 ```
 
+## 3.2 关键方法：电池 ADC 采样
+
+采样方法的目标不是直接得到电量，而是得到“当前 ADC 引脚上的校准电压”。建议把这个动作收敛成一个小函数，例如：
+
+```c
+static esp_err_t power_read_adc_mv(uint16_t *out_adc_mv);
+```
+
+它的输入来自 PowerService 初始化时保存的 ADC 资源：
+
+```text
+adc_oneshot_unit_handle_t adc_unit
+adc_cali_handle_t adc_cali
+SERVICE_POWER_BAT_ADC_CHANNEL
+```
+
+它的输出是：
+
+```text
+out_adc_mv:
+  ADC 引脚端电压，单位 mV。
+  注意：这还不是电池实际电压。
+```
+
+采样流程：
+
+```text
+1. 确认 adc_ready=true。
+2. 调用 adc_oneshot_read(adc_unit, channel, &raw)。
+3. raw 读取失败：返回错误，不更新电池 snapshot。
+4. 调用 adc_cali_raw_to_voltage(adc_cali, raw, &adc_mv)。
+5. 校准失败：返回错误，不用 raw 值猜电压。
+6. adc_mv 合法后返回 ESP_OK。
+```
+
+伪代码：
+
+```c
+static esp_err_t power_read_adc_mv(uint16_t *out_adc_mv)
+{
+    if (!out_adc_mv || !s_power_ctx.adc_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    int raw = 0;
+    esp_err_t err = adc_oneshot_read(s_power_ctx.adc_unit,
+                                     SERVICE_POWER_BAT_ADC_CHANNEL,
+                                     &raw);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    int adc_mv = 0;
+    err = adc_cali_raw_to_voltage(s_power_ctx.adc_cali, raw, &adc_mv);
+    if (err != ESP_OK || adc_mv <= 0) {
+        return err == ESP_OK ? ESP_ERR_INVALID_RESPONSE : err;
+    }
+
+    *out_adc_mv = (uint16_t)adc_mv;
+    return ESP_OK;
+}
+```
+
+为什么 v1 用单次 oneshot 采样：
+
+```text
+1. 电池电压是慢变量，不需要 continuous ADC。
+2. 状态栏只需要粗略电量，不需要高频波形。
+3. 官方 demo 也是 oneshot 读取。
+4. 单次采样流程更短，便于先验证硬件基线。
+```
+
+如果实机发现电量跳动明显，可以在 v2 增加轻量滤波，但建议仍保持方法边界不变：
+
+```text
+v1:
+  one raw -> adc_mv
+
+v2:
+  N 次 adc_mv -> median/average -> filtered_adc_mv
+```
+
+不要让 UI 触发采样。采样属于 PowerService 的周期任务，UI/AppModel 只读取缓存 snapshot。
+
+## 3.3 关键方法：ADC 电压换算为电池电压
+
+`adc_cali_raw_to_voltage()` 得到的是 ADC 引脚端电压，不是电池原始电压。因为电池电压通常高于 ADC 允许输入范围，板子会用分压电阻把电池电压降下来再送入 ADC。
+
+分压模型：
+
+```text
+VBAT
+  -> R_up
+  -> ADC node
+  -> R_down
+  -> GND
+```
+
+公式：
+
+```text
+adc_mv = battery_mv * R_down / (R_up + R_down)
+battery_mv = adc_mv * (R_up + R_down) / R_down
+```
+
+当前文档暂按官方 demo 的 `* 3` 作为硬件基线，也就是假设：
+
+```text
+R_up = 200K
+R_down = 100K
+divider_ratio = (200K + 100K) / 100K = 3.0
+battery_mv = adc_mv * 3.0
+```
+
+建议把换算收敛为一个独立函数：
+
+```c
+static uint16_t power_adc_mv_to_battery_mv(uint16_t adc_mv);
+```
+
+伪代码：
+
+```c
+static uint16_t power_adc_mv_to_battery_mv(uint16_t adc_mv)
+{
+    float battery_mv = adc_mv * SERVICE_POWER_BAT_DIVIDER_RATIO;
+
+    if (battery_mv < 0) {
+        return 0;
+    }
+    if (battery_mv > UINT16_MAX) {
+        return UINT16_MAX;
+    }
+    return (uint16_t)(battery_mv + 0.5f);
+}
+```
+
+边界说明：
+
+```text
+adc_mv:
+  ADC 引脚端电压。
+
+battery_mv:
+  估算出的电池实际电压。
+
+SERVICE_POWER_BAT_DIVIDER_RATIO:
+  来自硬件分压电阻。当前按官方 demo 暂取 3.0f，后续需要用原理图/实测校准。
+```
+
+校准失败时不要绕过 `adc_cali_raw_to_voltage()` 直接用 raw 算电池电压。raw 与真实电压的关系受芯片、衰减、校准参数影响，直接用 raw 会让电量显示更不稳定。
+
+## 3.4 关键方法：电池电压估算百分比
+
+百分比估算是 UI 友好的投影，不是精密 SOC。建议单独收敛成：
+
+```c
+static uint8_t power_battery_mv_to_percent(uint16_t battery_mv);
+```
+
+v1 线性公式：
+
+```text
+percent = (battery_mv - empty_mv) * 100 / (full_mv - empty_mv)
+percent = clamp(percent, 0, 100)
+```
+
+默认值：
+
+```text
+empty_mv = 3000
+full_mv  = 4120
+```
+
+伪代码：
+
+```c
+static uint8_t power_battery_mv_to_percent(uint16_t battery_mv)
+{
+    if (battery_mv <= SERVICE_POWER_EMPTY_MV) {
+        return 0;
+    }
+    if (battery_mv >= SERVICE_POWER_FULL_MV) {
+        return 100;
+    }
+
+    uint32_t span = SERVICE_POWER_FULL_MV - SERVICE_POWER_EMPTY_MV;
+    uint32_t used = battery_mv - SERVICE_POWER_EMPTY_MV;
+    return (uint8_t)((used * 100U + span / 2U) / span);
+}
+```
+
+为什么不是精密电量：
+
+```text
+1. 锂电池电压和容量不是线性关系。
+2. 电压受负载、电池内阻、温度、老化影响。
+3. 当前没有 fuel gauge，也没有实机放电曲线。
+4. v1 目标只是状态栏电量粗略显示。
+```
+
+因此百分比字段应该理解为“显示估算值”，不是电池管理系统中的真实 SOC。
+
 ## 4. Snapshot 草案
 
 PowerService 对上层暴露只读 snapshot。
@@ -475,9 +678,56 @@ v2: piecewise lithium curve
 v3: fuel-gauge/PMIC reported SOC
 ```
 
-## 7. 充电状态检测
+## 7. Type-C 充电与充电状态检测
 
-v1 只支持硬件信号检测：
+当前板卡通过 Type-C 口输入电源，并由 `ETA6098` 这类充电芯片完成电池充电。需要先把“真正的充电路径”和“充电指示 LED 支路”区分开：
+
+```text
+真正充电路径:
+  Type-C VBUS
+    -> ETA6098 VIN
+    -> ETA6098 开关充电电路
+    -> L1 电感
+    -> B+ / 电池
+
+充电指示 LED 支路:
+  B+ / 电源侧
+    -> 限流电阻
+    -> CHG LED
+    -> ETA6098 STAT
+    -> 芯片内部下拉到 GND
+```
+
+`CHG` LED 支路只是一个很小电流的状态显示回路，不参与大电流充电路径。`ETA6098 STAT` 是充电芯片自己的状态指示脚，典型行为是：
+
+```text
+正在充电:
+  STAT = low
+  电流流过 限流电阻 -> CHG LED -> STAT -> GND
+  LED 亮
+
+充电完成 / 不在充电:
+  STAT = high-Z
+  LED 回路断开
+  LED 灭
+```
+
+因此当前硬件事实应写清楚：
+
+```text
+CHG LED 亮灭:
+  人眼可见，由 ETA6098 STAT 自己驱动。
+
+ESP32 charging 状态:
+  只有 STAT 或等价充电状态信号接到 ESP32 GPIO 后，固件才能读取。
+
+当前结论:
+  现有资料只确认板载 CHG LED 和充电电路。
+  尚未确认 STAT 线接到 ESP32 GPIO。
+  所以固件默认读不到 CHG LED 是否点亮。
+```
+
+PowerService v1 只支持硬件信号检测，不用电压趋势猜测充电：
 
 ```text
 SERVICE_POWER_CHG_GPIO == GPIO_NUM_NC:
@@ -489,15 +739,37 @@ SERVICE_POWER_CHG_GPIO != GPIO_NUM_NC:
   charging = (gpio_level == SERVICE_POWER_CHG_ACTIVE_LEVEL)
 ```
 
-当前硬件资料只确认板载 `CHG` 指示灯和充电电路，尚未在 BSP 中确认 `CHG/STAT` 是否接到 ESP32 GPIO。
-
 因此默认配置应保持：
 
 ```text
 SERVICE_POWER_CHG_GPIO = GPIO_NUM_NC
 ```
 
-等确认原理图或实机测得 `CHG/STAT` 接入 GPIO 后，再启用该配置。
+默认 snapshot 应保持：
+
+```text
+charge_valid=false
+charging=false
+```
+
+UI 也应保持：
+
+```text
+charging icon:
+  不显示 LV_SYMBOL_CHARGE
+```
+
+如果未来硬件希望 ESP32 也读取充电状态，需要把 `STAT` 或等价节点额外接到 GPIO，并注意：
+
+```text
+1. STAT 是开漏/高阻输出，需要明确上拉。
+2. 如果并联读取现有 CHG LED/STAT 节点，需要确认电平范围。
+3. 需要评估上拉来源和关机反灌电风险。
+4. 软件上通常按低电平表示 charging，高电平表示 not charging 或 done。
+5. 最终有效电平必须以原理图和实机测量为准。
+```
+
+换句话说，`CHG LED 亮` 和 `PowerService charging=true` 是两件事。前者是硬件 LED 指示，后者必须有 ESP32 可读取的 GPIO 依据。
 
 ## 8. UI 联动
 
@@ -626,10 +898,13 @@ v1 明确不做：
 进入代码实现前需要确认：
 
 ```text
-1. CHG/STAT 是否接到 ESP32 GPIO。
-2. 如果 CHG/STAT 已接入，充电时是高电平有效还是低电平有效。
-3. 状态栏是否有足够宽度同时容纳 Wi-Fi、charge、battery 三个图标。
-4. 百分比默认区间是否继续沿用官方 demo 的 3000mV-4120mV，还是按实机体验重新校准。
+1. BAT_ADC 的分压比例是否确认为 3.0，还是需要按原理图/实测修正。
+2. 是否需要对 ADC 采样做多次平均或中值滤波。
+3. CHG/STAT 是否接到 ESP32 GPIO；当前结论是未确认，默认不可读。
+4. 如果 CHG/STAT 已接入，充电时是高电平有效还是低电平有效。
+5. 是否允许并联读取现有 CHG LED/STAT 节点，是否存在反灌电风险。
+6. 状态栏是否有足够宽度同时容纳 Wi-Fi、charge、battery 三个图标。
+7. 百分比默认区间是否继续沿用官方 demo 的 3000mV-4120mV，还是按实机体验重新校准。
 ```
 
 如果第 3 点无法确认，v1 仍可先实现电量显示，充电图标保持配置预留和默认隐藏。
