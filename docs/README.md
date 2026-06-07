@@ -9,6 +9,16 @@
 
 演示 mp4 文件仅作为发布素材保存在本地测试产物目录，不进入设备仓库；GitHub 首页通过封面图跳转到 B 站视频。
 
+## 相关仓库
+
+| 仓库 | 职责 | GitHub | Gitee |
+| --- | --- | --- | --- |
+| 设备固件 | ESP32-S3 固件、设备侧协议和设备侧文档 | [pixel-soul-manga-esp32](https://github.com/zhengtongyi/pixel-soul-manga-esp32) | [pixel-soul-manga-esp32](https://gitee.com/zhengtongyi/pixel-soul-manga-esp32) |
+| 云端服务 | ASR、Agent、TTS 和 provider runtime | [pixel-soul-cloud-new](https://github.com/zhengtongyi/pixel-soul-cloud-new) | [pixel-soul-cloud-new](https://gitee.com/zhengtongyi/pixel-soul-cloud-new) |
+| Pi Agent Gateway | Pi Agent gateway/provider 运行仓库 | [pixel-soul-pi-agent-gateway](https://github.com/zhengtongyi/pixel-soul-pi-agent-gateway) | [pixel-soul-pi-agent-gateway](https://gitee.com/zhengtongyi/pixel-soul-pi-agent-gateway) |
+
+本设备仓库只包含 ESP32 端固件和设备侧文档；云端服务和 Pi Agent Gateway 都是独立仓库。
+
 ## 推荐阅读顺序
 
 1. [快速开始](GETTING_STARTED.md)：开发环境、依赖恢复、编译、烧录和串口监视。

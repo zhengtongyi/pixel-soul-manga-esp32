@@ -6,11 +6,13 @@ Pixel Soul Manga ESP32 是一个运行在 ESP32-S3 上的 400x300 横屏 1bit �
 
 演示视频：<https://www.bilibili.com/video/BV1LdEs62EFB/>
 
-设备仓库：<https://github.com/zhengtongyi/pixel-soul-manga-esp32>
+## 相关仓库
 
-云端仓库：<https://github.com/zhengtongyi/pixel-soul-cloud-new>
-
-Gitee 镜像：<https://gitee.com/zhengtongyi/pixel-soul-manga-esp32>
+| 仓库 | 职责 | GitHub | Gitee |
+| --- | --- | --- | --- |
+| 设备固件 | ESP32-S3 固件、设备侧协议和设备侧文档 | [pixel-soul-manga-esp32](https://github.com/zhengtongyi/pixel-soul-manga-esp32) | [pixel-soul-manga-esp32](https://gitee.com/zhengtongyi/pixel-soul-manga-esp32) |
+| 云端服务 | ASR、Agent、TTS 和 provider runtime | [pixel-soul-cloud-new](https://github.com/zhengtongyi/pixel-soul-cloud-new) | [pixel-soul-cloud-new](https://gitee.com/zhengtongyi/pixel-soul-cloud-new) |
+| Pi Agent Gateway | Pi Agent gateway/provider 运行仓库 | [pixel-soul-pi-agent-gateway](https://github.com/zhengtongyi/pixel-soul-pi-agent-gateway) | [pixel-soul-pi-agent-gateway](https://gitee.com/zhengtongyi/pixel-soul-pi-agent-gateway) |
 
 ## Demo / Showcase
 

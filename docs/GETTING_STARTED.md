@@ -96,10 +96,11 @@ idf.py -p COMx flash monitor
 
 ### 云端服务在哪里
 
-设备侧仓库不提交云端实现。云端服务位于独立仓库：
+设备侧仓库不提交云端实现。云端服务和 Pi Agent Gateway 位于独立仓库：
 
-```text
-https://gitee.com/zhengtongyi/pixel-soul-cloud-new
-```
+| 仓库 | GitHub | Gitee |
+| --- | --- | --- |
+| 云端服务 | <https://github.com/zhengtongyi/pixel-soul-cloud-new> | <https://gitee.com/zhengtongyi/pixel-soul-cloud-new> |
+| Pi Agent Gateway | <https://github.com/zhengtongyi/pixel-soul-pi-agent-gateway> | <https://gitee.com/zhengtongyi/pixel-soul-pi-agent-gateway> |
 
 设备侧只保留协议边界和端侧实现，详见 [设备协议](PROTOCOL.md)。
