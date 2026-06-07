@@ -2,6 +2,13 @@
 
 本目录保留面向公开阅读的最终文档。阶段性计划、测试流水、联调过程记录和临时展示稿不作为主阅读路径；长期有效的信息已经合并到下面这些文档。
 
+## Demo / Showcase
+
+- 演示视频：<https://www.bilibili.com/video/BV1LdEs62EFB/>
+- 演示封面：[assets/demo-cover.jpg](assets/demo-cover.jpg)
+
+演示 mp4 文件仅作为发布素材保存在本地测试产物目录，不进入设备仓库；GitHub 首页通过封面图跳转到 B 站视频。
+
 ## 推荐阅读顺序
 
 1. [快速开始](GETTING_STARTED.md)：开发环境、依赖恢复、编译、烧录和串口监视。
@@ -25,6 +32,7 @@ docs/
   MODULES.md             模块索引
   TESTING.md             测试说明
   UI.md                  UI 规范
+  assets/                README 和公开展示使用的小型图片资产
   hardware/              硬件资料
   ui/                    UI 视觉草图和图片资产说明
 ```

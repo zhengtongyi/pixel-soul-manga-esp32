@@ -1,8 +1,20 @@
 # Pixel Soul Manga ESP32
 
+[![Pixel Soul Manga ESP32 demo](docs/assets/demo-cover.jpg)](https://www.bilibili.com/video/BV1LdEs62EFB/)
+
 Pixel Soul Manga ESP32 是一个运行在 ESP32-S3 上的 400x300 横屏 1bit 黑白反射屏桌面 AI 宠物终端。设备侧负责 UI、按键、传感器、音频采集/播放、唤醒词、AFE 音频流、WebSocket IO 和 AI Session 设备状态机；ASR、Agent、TTS 与 provider runtime 位于独立云端仓库。
 
-云端仓库：<https://gitee.com/zhengtongyi/pixel-soul-cloud-new>
+演示视频：<https://www.bilibili.com/video/BV1LdEs62EFB/>
+
+设备仓库：<https://github.com/zhengtongyi/pixel-soul-manga-esp32>
+
+云端仓库：<https://github.com/zhengtongyi/pixel-soul-cloud-new>
+
+Gitee 镜像：<https://gitee.com/zhengtongyi/pixel-soul-manga-esp32>
+
+## Demo / Showcase
+
+演示视频展示了设备端反射屏 UI、BOOT/KEY 按键交互、WakeNet 唤醒、云端 ASR/Agent/TTS 会话、TTS 播放和 KEY 播放期打断等主链路。视频由 B 站承载，仓库只保留封面图和演示链接，避免把大体积 mp4 测试产物提交进设备固件仓库。
 
 ## 当前能力
 

@@ -86,6 +86,8 @@ tools/*
 tools/**/__pycache__/
 tools/**/*.pyc
 assets/
+!docs/assets/
+!docs/assets/**
 firmware/
 
 # Cloud runtime output
